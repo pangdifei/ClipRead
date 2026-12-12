@@ -1,0 +1,58 @@
+{
+  "env": {
+    "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "voiceCount": 3,
+    "onlineCount": 0,
+    "localCount": 3
+  },
+  "onlineVoice": null,
+  "localVoice": {
+    "name": "Microsoft Huihui - Chinese (Simplified, PRC)",
+    "lang": "zh-CN",
+    "localService": true
+  },
+  "results": [
+    {
+      "tag": "LOCAL",
+      "voice": "Microsoft Huihui - Chinese (Simplified, PRC)",
+      "localService": true,
+      "samples": [
+        {
+          "t": 1926,
+          "paused": false,
+          "speaking": true,
+          "ev": "after-pause"
+        },
+        {
+          "t": 2934,
+          "paused": true,
+          "speaking": true,
+          "ev": "+1s"
+        },
+        {
+          "t": 2934,
+          "paused": true,
+          "ev": "after-resume"
+        },
+        {
+          "t": 4944,
+          "paused": false,
+          "speaking": true,
+          "ev": "+2s-after-resume"
+        }
+      ],
+      "why": "completed"
+    }
+  ],
+  "log": [
+    "共 3 个语音",
+    "online=0 local=3",
+    "无在线语音",
+    "== 本地语音测试 ==",
+    "[LOCAL] onstart",
+    "[LOCAL] t+1926ms pause() -> paused=false",
+    "[LOCAL] +1s paused=true speaking=true",
+    "[LOCAL] resume() -> paused=true",
+    "[LOCAL] resume后+2s paused=false speaking=true"
+  ]
+}

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>ClipRead Stage 0 — pause/resume 专项对照</title>
+<style>
+  body { font-family: Consolas, "Microsoft YaHei", monospace; font-size:13px; margin:16px; background:#111; color:#ddd; }
+  #log { white-space:pre-wrap; background:#000; border:1px solid #444; padding:8px; }
+</style>
+</head>
+<body>
+<h1>pause/resume 专项对照（在线语音 vs 本地语音）</h1>
+<div id="log"></div>
+<script>
+"use strict";
+const lines = [];
+const log = m => { lines.push(m); document.getElementById("log").textContent = lines.join("\n"); };
+const LONG = "这是一段用于测试暂停与继续功能的较长中文文本。".repeat(30);
+
+function voicesReady() {
+  return new Promise(resolve => {
+    let v = speechSynthesis.getVoices();
+    if (v.length) return resolve(v);
+    speechSynthesis.addEventListener("voiceschanged", function h() {
+      const x = speechSynthesis.getVoices();
+      if (x.length) { speechSynthesis.removeEventListener("voiceschanged", h); resolve(x); }
+    });
+    setTimeout(() => resolve(speechSynthesis.getVoices()), 5000);
+  });
+}
+
+// 对某一个语音执行 pause/resume 实验
+function pauseExperiment(voice, tag) {
+  return new Promise(resolve => {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(LONG);
+    u.voice = voice;
+    u.lang = voice.lang;
+    const samples = [];
+    const t0 = performance.now();
+    let done = false;
+    const finish = why => {
+      if (done) return; done = true;
+      clearTimeout(guard);
+      speechSynthesis.cancel();
+      resolve({tag, voice: voice.name, localService: voice.localService, samples, why});
+    };
+    u.onstart = () => {
+      log(`[${tag}] onstart`);
+      setTimeout(() => {
+        speechSynthesis.pause();
+        samples.push({t: Math.round(performance.now()-t0), paused: speechSynthesis.paused, speaking: speechSynthesis.speaking, ev: "after-pause"});
+        log(`[${tag}] t+${Math.round(performance.now()-t0)}ms pause() -> paused=${speechSynthesis.paused}`);
+        setTimeout(() => {
+          samples.push({t: Math.round(performance.now()-t0), paused: speechSynthesis.paused, speaking: speechSynthesis.speaking, ev: "+1s"});
+          log(`[${tag}] +1s paused=${speechSynthesis.paused} speaking=${speechSynthesis.speaking}`);
+          speechSynthesis.resume();
+          samples.push({t: Math.round(performance.now()-t0), paused: speechSynthesis.paused, ev: "after-resume"});
+          log(`[${tag}] resume() -> paused=${speechSynthesis.paused}`);
+          setTimeout(() => {
+            samples.push({t: Math.round(performance.now()-t0), paused: speechSynthesis.paused, speaking: speechSynthesis.speaking, ev: "+2s-after-resume"});
+            log(`[${tag}] resume后+2s paused=${speechSynthesis.paused} speaking=${speechSynthesis.speaking}`);
+            finish("completed");
+          }, 2000);
+        }, 1000);
+      }, 1500);
+    };
+    u.onerror = e => { log(`[${tag}] onerror ${e.error}`); finish("error:"+e.error); };
+    u.onend = () => { log(`[${tag}] onend（未等到测试完成就结束，说明 pause 后继续读完了）`); finish("ended-early"); };
+    speechSynthesis.speak(u);
+    const guard = setTimeout(() => finish("timeout"), 25000);
+  });
+}
+
+async function run() {
+  const vs = await voicesReady();
+  log(`共 ${vs.length} 个语音`);
+  const onlineAll = vs.filter(v => v.localService === false);
+  const localAll  = vs.filter(v => v.localService === true);
+  log(`online=${onlineAll.length} local=${localAll.length}`);
+  // 优先普通话（zh-CN）在线语音，其次任意 zh 在线，再次任意在线
+  const online = vs.find(v => /^zh-CN$/i.test(v.lang) && v.localService === false)
+              || vs.find(v => /^zh/i.test(v.lang) && v.localService === false)
+              || onlineAll[0];
+  const local  = vs.find(v => /^zh/i.test(v.lang) && v.localService === true)
+              || localAll[0];
+  const results = [];
+  if (online) {
+    log("== 在线语音测试 ==");
+    let r = await pauseExperiment(online, "ONLINE");
+    if (r.why === "error:synthesis-failed") { log("重试一次"); r = await pauseExperiment(online, "ONLINE-retry"); }
+    results.push(r);
+  }
+  else log("无在线语音");
+  if (local) {
+    log("== 本地语音测试 ==");
+    let r2 = await pauseExperiment(local, "LOCAL");
+    if (r2.why === "error:synthesis-failed") { log("重试一次"); r2 = await pauseExperiment(local, "LOCAL-retry"); }
+    results.push(r2);
+  }
+  else log("无本地语音");
+  const payload = {
+    env: {ua: navigator.userAgent, voiceCount: vs.length, onlineCount: onlineAll.length, localCount: localAll.length},
+    onlineVoice: online ? {name: online.name, lang: online.lang, localService: online.localService} : null,
+    localVoice: local ? {name: local.name, lang: local.lang, localService: local.localService} : null,
+    results,
+    log: lines.slice()
+  };
+  try {
+    await fetch("/report", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload)});
+    log("已上报");
+  } catch(e) { log("上报失败 " + e.message); window.__RESULT__ = payload; }
+}
+window.addEventListener("load", run);
+</script>
+</body>
+</html>

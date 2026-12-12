@@ -1,0 +1,45 @@
+{
+  "env": {
+    "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "platform": "Win32",
+    "hasSpeechSynthesis": true,
+    "hasUtterance": true,
+    "voiceCount": 3
+  },
+  "voices": [
+    {
+      "name": "Microsoft Huihui - Chinese (Simplified, PRC)",
+      "lang": "zh-CN",
+      "localService": true,
+      "default": true,
+      "voiceURI": "Microsoft Huihui - Chinese (Simplified, PRC)"
+    },
+    {
+      "name": "Microsoft Kangkang - Chinese (Simplified, PRC)",
+      "lang": "zh-CN",
+      "localService": true,
+      "default": false,
+      "voiceURI": "Microsoft Kangkang - Chinese (Simplified, PRC)"
+    },
+    {
+      "name": "Microsoft Yaoyao - Chinese (Simplified, PRC)",
+      "lang": "zh-CN",
+      "localService": true,
+      "default": false,
+      "voiceURI": "Microsoft Yaoyao - Chinese (Simplified, PRC)"
+    }
+  ],
+  "autoTest": {
+    "ok": true,
+    "started": true,
+    "elapsed": 5380
+  },
+  "log": [
+    "[05:41:23.190] 开始自动测试",
+    "[05:41:23.236] getVoices() 首次返回空，等待 voiceschanged…",
+    "[05:41:23.241] getVoices() 返回 3 个语音",
+    "[05:41:23.243] 自动中文: speak() 调用",
+    "[05:41:23.883] 自动中文: onstart  (延迟 640 ms) voice=Microsoft Huihui - Chinese (Simplified, PRC)",
+    "[05:41:28.622] 自动中文: onend  (总耗时 5379 ms)"
+  ]
+}

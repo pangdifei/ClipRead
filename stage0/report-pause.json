@@ -1,0 +1,58 @@
+{
+  "env": {
+    "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "voiceCount": 322,
+    "onlineCount": 322,
+    "localCount": 0
+  },
+  "onlineVoice": {
+    "name": "Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)",
+    "lang": "zh-CN",
+    "localService": false
+  },
+  "localVoice": null,
+  "results": [
+    {
+      "tag": "ONLINE",
+      "voice": "Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)",
+      "localService": false,
+      "samples": [
+        {
+          "t": 5769,
+          "paused": false,
+          "speaking": true,
+          "ev": "after-pause"
+        },
+        {
+          "t": 6770,
+          "paused": false,
+          "speaking": true,
+          "ev": "+1s"
+        },
+        {
+          "t": 6770,
+          "paused": false,
+          "ev": "after-resume"
+        },
+        {
+          "t": 8782,
+          "paused": false,
+          "speaking": true,
+          "ev": "+2s-after-resume"
+        }
+      ],
+      "why": "completed"
+    }
+  ],
+  "log": [
+    "共 322 个语音",
+    "online=322 local=0",
+    "== 在线语音测试 ==",
+    "[ONLINE] onstart",
+    "[ONLINE] t+5769ms pause() -> paused=false",
+    "[ONLINE] +1s paused=false speaking=true",
+    "[ONLINE] resume() -> paused=false",
+    "[ONLINE] resume后+2s paused=false speaking=true",
+    "无本地语音"
+  ]
+}

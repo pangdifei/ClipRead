@@ -1,0 +1,2271 @@
+{
+  "env": {
+    "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "platform": "Win32",
+    "hasSpeechSynthesis": true,
+    "hasUtterance": true,
+    "voiceCount": 321
+  },
+  "voices": [
+    {
+      "name": "Microsoft Adri Online (Natural) - Afrikaans (South Africa)",
+      "lang": "af-ZA",
+      "localService": false,
+      "default": true,
+      "voiceURI": "Microsoft Adri Online (Natural) - Afrikaans (South Africa)"
+    },
+    {
+      "name": "Microsoft Willem Online (Natural) - Afrikaans (South Africa)",
+      "lang": "af-ZA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Willem Online (Natural) - Afrikaans (South Africa)"
+    },
+    {
+      "name": "Microsoft መቅደስ Online (Natural) - Amharic (Ethiopia)",
+      "lang": "am-ET",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft መቅደስ Online (Natural) - Amharic (Ethiopia)"
+    },
+    {
+      "name": "Microsoft አምሀ Online (Natural) - Amharic (Ethiopia)",
+      "lang": "am-ET",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft አምሀ Online (Natural) - Amharic (Ethiopia)"
+    },
+    {
+      "name": "Microsoft فاطمة Online (Natural) - Arabic (United Arab Emirates)",
+      "lang": "ar-AE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft فاطمة Online (Natural) - Arabic (United Arab Emirates)"
+    },
+    {
+      "name": "Microsoft حمدان Online (Natural) - Arabic (United Arab Emirates)",
+      "lang": "ar-AE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft حمدان Online (Natural) - Arabic (United Arab Emirates)"
+    },
+    {
+      "name": "Microsoft ليلى Online (Natural) - Arabic (Bahrain)",
+      "lang": "ar-BH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ليلى Online (Natural) - Arabic (Bahrain)"
+    },
+    {
+      "name": "Microsoft علي Online (Natural) - Arabic (Bahrain)",
+      "lang": "ar-BH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft علي Online (Natural) - Arabic (Bahrain)"
+    },
+    {
+      "name": "Microsoft أمينة Online (Natural) - Arabic (Algeria)",
+      "lang": "ar-DZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft أمينة Online (Natural) - Arabic (Algeria)"
+    },
+    {
+      "name": "Microsoft إسماعيل Online (Natural) - Arabic (Algeria)",
+      "lang": "ar-DZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft إسماعيل Online (Natural) - Arabic (Algeria)"
+    },
+    {
+      "name": "Microsoft سلمى Online (Natural) - Arabic (Egypt)",
+      "lang": "ar-EG",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft سلمى Online (Natural) - Arabic (Egypt)"
+    },
+    {
+      "name": "Microsoft شاكر Online (Natural) - Arabic (Egypt)",
+      "lang": "ar-EG",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft شاكر Online (Natural) - Arabic (Egypt)"
+    },
+    {
+      "name": "Microsoft رنا Online (Natural) - Arabic (Iraq)",
+      "lang": "ar-IQ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft رنا Online (Natural) - Arabic (Iraq)"
+    },
+    {
+      "name": "Microsoft باسل Online (Natural) - Arabic (Iraq)",
+      "lang": "ar-IQ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft باسل Online (Natural) - Arabic (Iraq)"
+    },
+    {
+      "name": "Microsoft سناء Online (Natural) - Arabic (Jordan)",
+      "lang": "ar-JO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft سناء Online (Natural) - Arabic (Jordan)"
+    },
+    {
+      "name": "Microsoft تيم Online (Natural) - Arabic (Jordan)",
+      "lang": "ar-JO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft تيم Online (Natural) - Arabic (Jordan)"
+    },
+    {
+      "name": "Microsoft نورا Online (Natural) - Arabic (Kuwait)",
+      "lang": "ar-KW",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft نورا Online (Natural) - Arabic (Kuwait)"
+    },
+    {
+      "name": "Microsoft فهد Online (Natural) - Arabic (Kuwait)",
+      "lang": "ar-KW",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft فهد Online (Natural) - Arabic (Kuwait)"
+    },
+    {
+      "name": "Microsoft ليلى Online (Natural) - Arabic (Lebanon)",
+      "lang": "ar-LB",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ليلى Online (Natural) - Arabic (Lebanon)"
+    },
+    {
+      "name": "Microsoft رامي Online (Natural) - Arabic (Lebanon)",
+      "lang": "ar-LB",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft رامي Online (Natural) - Arabic (Lebanon)"
+    },
+    {
+      "name": "Microsoft إيمان Online (Natural) - Arabic (Libya)",
+      "lang": "ar-LY",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft إيمان Online (Natural) - Arabic (Libya)"
+    },
+    {
+      "name": "Microsoft أحمد Online (Natural) - Arabic (Libya)",
+      "lang": "ar-LY",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft أحمد Online (Natural) - Arabic (Libya)"
+    },
+    {
+      "name": "Microsoft منى Online (Natural) - Arabic (Morocco)",
+      "lang": "ar-MA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft منى Online (Natural) - Arabic (Morocco)"
+    },
+    {
+      "name": "Microsoft جمال Online (Natural) - Arabic (Morocco)",
+      "lang": "ar-MA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft جمال Online (Natural) - Arabic (Morocco)"
+    },
+    {
+      "name": "Microsoft عائشة Online (Natural) - Arabic (Oman)",
+      "lang": "ar-OM",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft عائشة Online (Natural) - Arabic (Oman)"
+    },
+    {
+      "name": "Microsoft عبدالله Online (Natural) - Arabic (Oman)",
+      "lang": "ar-OM",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft عبدالله Online (Natural) - Arabic (Oman)"
+    },
+    {
+      "name": "Microsoft أمل Online (Natural) - Arabic (Qatar)",
+      "lang": "ar-QA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft أمل Online (Natural) - Arabic (Qatar)"
+    },
+    {
+      "name": "Microsoft معاذ Online (Natural) - Arabic (Qatar)",
+      "lang": "ar-QA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft معاذ Online (Natural) - Arabic (Qatar)"
+    },
+    {
+      "name": "Microsoft زارية Online (Natural) - Arabic (Saudi Arabia)",
+      "lang": "ar-SA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft زارية Online (Natural) - Arabic (Saudi Arabia)"
+    },
+    {
+      "name": "Microsoft حامد Online (Natural) - Arabic (Saudi Arabia)",
+      "lang": "ar-SA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft حامد Online (Natural) - Arabic (Saudi Arabia)"
+    },
+    {
+      "name": "Microsoft أماني Online (Natural) - Arabic (Syria)",
+      "lang": "ar-SY",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft أماني Online (Natural) - Arabic (Syria)"
+    },
+    {
+      "name": "Microsoft ليث Online (Natural) - Arabic (Syria)",
+      "lang": "ar-SY",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ليث Online (Natural) - Arabic (Syria)"
+    },
+    {
+      "name": "Microsoft ريم Online (Natural) - Arabic (Tunisia)",
+      "lang": "ar-TN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ريم Online (Natural) - Arabic (Tunisia)"
+    },
+    {
+      "name": "Microsoft هادي Online (Natural) - Arabic (Tunisia)",
+      "lang": "ar-TN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft هادي Online (Natural) - Arabic (Tunisia)"
+    },
+    {
+      "name": "Microsoft مريم Online (Natural) - Arabic (Yemen)",
+      "lang": "ar-YE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft مريم Online (Natural) - Arabic (Yemen)"
+    },
+    {
+      "name": "Microsoft صالح Online (Natural) - Arabic (Yemen)",
+      "lang": "ar-YE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft صالح Online (Natural) - Arabic (Yemen)"
+    },
+    {
+      "name": "Microsoft Banu Online (Natural) - Azerbaijani (Latin, Azerbaijan)",
+      "lang": "az-AZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Banu Online (Natural) - Azerbaijani (Latin, Azerbaijan)"
+    },
+    {
+      "name": "Microsoft Babək Online (Natural) - Azerbaijani (Latin, Azerbaijan)",
+      "lang": "az-AZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Babək Online (Natural) - Azerbaijani (Latin, Azerbaijan)"
+    },
+    {
+      "name": "Microsoft Калина Online (Natural) - Bulgarian (Bulgaria)",
+      "lang": "bg-BG",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Калина Online (Natural) - Bulgarian (Bulgaria)"
+    },
+    {
+      "name": "Microsoft Борислав Online (Natural) - Bulgarian (Bulgaria)",
+      "lang": "bg-BG",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Борислав Online (Natural) - Bulgarian (Bulgaria)"
+    },
+    {
+      "name": "Microsoft নবনীতা Online (Natural) - Bangla (Bangladesh)",
+      "lang": "bn-BD",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft নবনীতা Online (Natural) - Bangla (Bangladesh)"
+    },
+    {
+      "name": "Microsoft প্রদ্বীপ Online (Natural) - Bangla (Bangladesh)",
+      "lang": "bn-BD",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft প্রদ্বীপ Online (Natural) - Bangla (Bangladesh)"
+    },
+    {
+      "name": "Microsoft তানিশা Online (Natural) - Bengali (India)",
+      "lang": "bn-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft তানিশা Online (Natural) - Bengali (India)"
+    },
+    {
+      "name": "Microsoft ভাস্কর Online (Natural) - Bengali (India)",
+      "lang": "bn-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ভাস্কর Online (Natural) - Bengali (India)"
+    },
+    {
+      "name": "Microsoft Vesna Online (Natural) - Bosnian (Bosnia and Herzegovina)",
+      "lang": "bs-BA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Vesna Online (Natural) - Bosnian (Bosnia and Herzegovina)"
+    },
+    {
+      "name": "Microsoft Goran Online (Natural) - Bosnian (Bosnia and Herzegovina)",
+      "lang": "bs-BA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Goran Online (Natural) - Bosnian (Bosnia and Herzegovina)"
+    },
+    {
+      "name": "Microsoft Joana Online (Natural) - Catalan",
+      "lang": "ca-ES",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Joana Online (Natural) - Catalan"
+    },
+    {
+      "name": "Microsoft Enric Online (Natural) - Catalan",
+      "lang": "ca-ES",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Enric Online (Natural) - Catalan"
+    },
+    {
+      "name": "Microsoft Vlasta Online (Natural) - Czech (Czechia)",
+      "lang": "cs-CZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Vlasta Online (Natural) - Czech (Czechia)"
+    },
+    {
+      "name": "Microsoft Antonín Online (Natural) - Czech (Czechia)",
+      "lang": "cs-CZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Antonín Online (Natural) - Czech (Czechia)"
+    },
+    {
+      "name": "Microsoft Nia Online (Natural) - Welsh (United Kingdom)",
+      "lang": "cy-GB",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Nia Online (Natural) - Welsh (United Kingdom)"
+    },
+    {
+      "name": "Microsoft Aled Online (Natural) - Welsh (United Kingdom)",
+      "lang": "cy-GB",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Aled Online (Natural) - Welsh (United Kingdom)"
+    },
+    {
+      "name": "Microsoft Christel Online (Natural) - Danish (Denmark)",
+      "lang": "da-DK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Christel Online (Natural) - Danish (Denmark)"
+    },
+    {
+      "name": "Microsoft Jeppe Online (Natural) - Danish (Denmark)",
+      "lang": "da-DK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Jeppe Online (Natural) - Danish (Denmark)"
+    },
+    {
+      "name": "Microsoft Ingrid Online (Natural) - German (Austria)",
+      "lang": "de-AT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ingrid Online (Natural) - German (Austria)"
+    },
+    {
+      "name": "Microsoft Jonas Online (Natural) - German (Austria)",
+      "lang": "de-AT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Jonas Online (Natural) - German (Austria)"
+    },
+    {
+      "name": "Microsoft Leni Online (Natural) - German (Switzerland)",
+      "lang": "de-CH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Leni Online (Natural) - German (Switzerland)"
+    },
+    {
+      "name": "Microsoft Jan Online (Natural) - German (Switzerland)",
+      "lang": "de-CH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Jan Online (Natural) - German (Switzerland)"
+    },
+    {
+      "name": "Microsoft Seraphina Mehrsprachig Online (Natural) - German (Germany)",
+      "lang": "de-DE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Seraphina Mehrsprachig Online (Natural) - German (Germany)"
+    },
+    {
+      "name": "Microsoft Florian Mehrsprachig Online (Natural) - German (Germany)",
+      "lang": "de-DE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Florian Mehrsprachig Online (Natural) - German (Germany)"
+    },
+    {
+      "name": "Microsoft Katja Online (Natural) - German (Germany)",
+      "lang": "de-DE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Katja Online (Natural) - German (Germany)"
+    },
+    {
+      "name": "Microsoft Conrad Online (Natural) - German (Germany)",
+      "lang": "de-DE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Conrad Online (Natural) - German (Germany)"
+    },
+    {
+      "name": "Microsoft Amala Online (Natural) - German (Germany)",
+      "lang": "de-DE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Amala Online (Natural) - German (Germany)"
+    },
+    {
+      "name": "Microsoft Killian Online (Natural) - German (Germany)",
+      "lang": "de-DE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Killian Online (Natural) - German (Germany)"
+    },
+    {
+      "name": "Microsoft Αθηνά Online (Natural) - Greek (Greece)",
+      "lang": "el-GR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Αθηνά Online (Natural) - Greek (Greece)"
+    },
+    {
+      "name": "Microsoft Νέστορας Online (Natural) - Greek (Greece)",
+      "lang": "el-GR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Νέστορας Online (Natural) - Greek (Greece)"
+    },
+    {
+      "name": "Microsoft William Multilingual Online (Natural) - English (Australia)",
+      "lang": "en-AU",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft William Multilingual Online (Natural) - English (Australia)"
+    },
+    {
+      "name": "Microsoft Natasha Online (Natural) - English (Australia)",
+      "lang": "en-AU",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Natasha Online (Natural) - English (Australia)"
+    },
+    {
+      "name": "Microsoft Clara Online (Natural) - English (Canada)",
+      "lang": "en-CA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Clara Online (Natural) - English (Canada)"
+    },
+    {
+      "name": "Microsoft Liam Online (Natural) - English (Canada)",
+      "lang": "en-CA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Liam Online (Natural) - English (Canada)"
+    },
+    {
+      "name": "Microsoft Sonia Online (Natural) - English (United Kingdom)",
+      "lang": "en-GB",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Sonia Online (Natural) - English (United Kingdom)"
+    },
+    {
+      "name": "Microsoft Ryan Online (Natural) - English (United Kingdom)",
+      "lang": "en-GB",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ryan Online (Natural) - English (United Kingdom)"
+    },
+    {
+      "name": "Microsoft Libby Online (Natural) - English (United Kingdom)",
+      "lang": "en-GB",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Libby Online (Natural) - English (United Kingdom)"
+    },
+    {
+      "name": "Microsoft Maisie Online (Natural) - English (United Kingdom)",
+      "lang": "en-GB",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Maisie Online (Natural) - English (United Kingdom)"
+    },
+    {
+      "name": "Microsoft Thomas Online (Natural) - English (United Kingdom)",
+      "lang": "en-GB",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Thomas Online (Natural) - English (United Kingdom)"
+    },
+    {
+      "name": "Microsoft Yan Online (Natural) - English (Hong Kong SAR)",
+      "lang": "en-HK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Yan Online (Natural) - English (Hong Kong SAR)"
+    },
+    {
+      "name": "Microsoft Sam Online (Natural) - English (Hong Kong SAR)",
+      "lang": "en-HK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Sam Online (Natural) - English (Hong Kong SAR)"
+    },
+    {
+      "name": "Microsoft Emily Online (Natural) - English (Ireland)",
+      "lang": "en-IE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Emily Online (Natural) - English (Ireland)"
+    },
+    {
+      "name": "Microsoft Connor Online (Natural) - English (Ireland)",
+      "lang": "en-IE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Connor Online (Natural) - English (Ireland)"
+    },
+    {
+      "name": "Microsoft Neerja Online (Natural) - English (India)",
+      "lang": "en-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Neerja Online (Natural) - English (India)"
+    },
+    {
+      "name": "Microsoft Prabhat Online (Natural) - English (India)",
+      "lang": "en-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Prabhat Online (Natural) - English (India)"
+    },
+    {
+      "name": "Microsoft Asilia Online (Natural) - English (Kenya)",
+      "lang": "en-KE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Asilia Online (Natural) - English (Kenya)"
+    },
+    {
+      "name": "Microsoft Chilemba Online (Natural) - English (Kenya)",
+      "lang": "en-KE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Chilemba Online (Natural) - English (Kenya)"
+    },
+    {
+      "name": "Microsoft Ezinne Online (Natural) - English (Nigeria)",
+      "lang": "en-NG",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ezinne Online (Natural) - English (Nigeria)"
+    },
+    {
+      "name": "Microsoft Abeo Online (Natural) - English (Nigeria)",
+      "lang": "en-NG",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Abeo Online (Natural) - English (Nigeria)"
+    },
+    {
+      "name": "Microsoft Molly Online (Natural) - English (New Zealand)",
+      "lang": "en-NZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Molly Online (Natural) - English (New Zealand)"
+    },
+    {
+      "name": "Microsoft Mitchell Online (Natural) - English (New Zealand)",
+      "lang": "en-NZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Mitchell Online (Natural) - English (New Zealand)"
+    },
+    {
+      "name": "Microsoft Rosa Online (Natural) - English (Philippines)",
+      "lang": "en-PH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Rosa Online (Natural) - English (Philippines)"
+    },
+    {
+      "name": "Microsoft James Online (Natural) - English (Philippines)",
+      "lang": "en-PH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft James Online (Natural) - English (Philippines)"
+    },
+    {
+      "name": "Microsoft Luna Online (Natural) - English (Singapore)",
+      "lang": "en-SG",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Luna Online (Natural) - English (Singapore)"
+    },
+    {
+      "name": "Microsoft Wayne Online (Natural) - English (Singapore)",
+      "lang": "en-SG",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Wayne Online (Natural) - English (Singapore)"
+    },
+    {
+      "name": "Microsoft Imani Online (Natural) - English (Tanzania)",
+      "lang": "en-TZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Imani Online (Natural) - English (Tanzania)"
+    },
+    {
+      "name": "Microsoft Elimu Online (Natural) - English (Tanzania)",
+      "lang": "en-TZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Elimu Online (Natural) - English (Tanzania)"
+    },
+    {
+      "name": "Microsoft Ava Multilingual Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ava Multilingual Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Andrew Multilingual Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Andrew Multilingual Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Emma Multilingual Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Emma Multilingual Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Brian Multilingual Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Brian Multilingual Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Ava Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ava Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Andrew Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Andrew Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Emma Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Emma Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Brian Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Brian Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Jenny Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Jenny Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Guy Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Guy Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Aria Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Aria Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Ana Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ana Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Christopher Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Christopher Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Eric Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Eric Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Michelle Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Michelle Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Roger Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Roger Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Steffan Online (Natural) - English (United States)",
+      "lang": "en-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Steffan Online (Natural) - English (United States)"
+    },
+    {
+      "name": "Microsoft Leah Online (Natural) - English (South Africa)",
+      "lang": "en-ZA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Leah Online (Natural) - English (South Africa)"
+    },
+    {
+      "name": "Microsoft Luke Online (Natural) - English (South Africa)",
+      "lang": "en-ZA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Luke Online (Natural) - English (South Africa)"
+    },
+    {
+      "name": "Microsoft Elena Online (Natural) - Spanish (Argentina)",
+      "lang": "es-AR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Elena Online (Natural) - Spanish (Argentina)"
+    },
+    {
+      "name": "Microsoft Tomas Online (Natural) - Spanish (Argentina)",
+      "lang": "es-AR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Tomas Online (Natural) - Spanish (Argentina)"
+    },
+    {
+      "name": "Microsoft Sofia Online (Natural) - Spanish (Bolivia)",
+      "lang": "es-BO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Sofia Online (Natural) - Spanish (Bolivia)"
+    },
+    {
+      "name": "Microsoft Marcelo Online (Natural) - Spanish (Bolivia)",
+      "lang": "es-BO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Marcelo Online (Natural) - Spanish (Bolivia)"
+    },
+    {
+      "name": "Microsoft Catalina Online (Natural) - Spanish (Chile)",
+      "lang": "es-CL",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Catalina Online (Natural) - Spanish (Chile)"
+    },
+    {
+      "name": "Microsoft Lorenzo Online (Natural) - Spanish (Chile)",
+      "lang": "es-CL",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Lorenzo Online (Natural) - Spanish (Chile)"
+    },
+    {
+      "name": "Microsoft Salome Online (Natural) - Spanish (Colombia)",
+      "lang": "es-CO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Salome Online (Natural) - Spanish (Colombia)"
+    },
+    {
+      "name": "Microsoft Gonzalo Online (Natural) - Spanish (Colombia)",
+      "lang": "es-CO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Gonzalo Online (Natural) - Spanish (Colombia)"
+    },
+    {
+      "name": "Microsoft María Online (Natural) - Spanish (Costa Rica)",
+      "lang": "es-CR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft María Online (Natural) - Spanish (Costa Rica)"
+    },
+    {
+      "name": "Microsoft Juan Online (Natural) - Spanish (Costa Rica)",
+      "lang": "es-CR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Juan Online (Natural) - Spanish (Costa Rica)"
+    },
+    {
+      "name": "Microsoft Belkys Online (Natural) - Spanish (Cuba)",
+      "lang": "es-CU",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Belkys Online (Natural) - Spanish (Cuba)"
+    },
+    {
+      "name": "Microsoft Manuel Online (Natural) - Spanish (Cuba)",
+      "lang": "es-CU",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Manuel Online (Natural) - Spanish (Cuba)"
+    },
+    {
+      "name": "Microsoft Ramona Online (Natural) - Spanish (Dominican Republic)",
+      "lang": "es-DO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ramona Online (Natural) - Spanish (Dominican Republic)"
+    },
+    {
+      "name": "Microsoft Emilio Online (Natural) - Spanish (Dominican Republic)",
+      "lang": "es-DO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Emilio Online (Natural) - Spanish (Dominican Republic)"
+    },
+    {
+      "name": "Microsoft Andrea Online (Natural) - Spanish (Ecuador)",
+      "lang": "es-EC",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Andrea Online (Natural) - Spanish (Ecuador)"
+    },
+    {
+      "name": "Microsoft Luis Online (Natural) - Spanish (Ecuador)",
+      "lang": "es-EC",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Luis Online (Natural) - Spanish (Ecuador)"
+    },
+    {
+      "name": "Microsoft Elvira Online (Natural) - Spanish (Spain)",
+      "lang": "es-ES",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Elvira Online (Natural) - Spanish (Spain)"
+    },
+    {
+      "name": "Microsoft Álvaro Online (Natural) - Spanish (Spain)",
+      "lang": "es-ES",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Álvaro Online (Natural) - Spanish (Spain)"
+    },
+    {
+      "name": "Microsoft Ximena Online (Natural) - Spanish (Spain)",
+      "lang": "es-ES",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ximena Online (Natural) - Spanish (Spain)"
+    },
+    {
+      "name": "Microsoft Teresa Online (Natural) - Spanish (Equatorial Guinea)",
+      "lang": "es-GQ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Teresa Online (Natural) - Spanish (Equatorial Guinea)"
+    },
+    {
+      "name": "Microsoft Javier Online (Natural) - Spanish (Equatorial Guinea)",
+      "lang": "es-GQ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Javier Online (Natural) - Spanish (Equatorial Guinea)"
+    },
+    {
+      "name": "Microsoft Marta Online (Natural) - Spanish (Guatemala)",
+      "lang": "es-GT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Marta Online (Natural) - Spanish (Guatemala)"
+    },
+    {
+      "name": "Microsoft Andrés Online (Natural) - Spanish (Guatemala)",
+      "lang": "es-GT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Andrés Online (Natural) - Spanish (Guatemala)"
+    },
+    {
+      "name": "Microsoft Karla Online (Natural) - Spanish (Honduras)",
+      "lang": "es-HN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Karla Online (Natural) - Spanish (Honduras)"
+    },
+    {
+      "name": "Microsoft Carlos Online (Natural) - Spanish (Honduras)",
+      "lang": "es-HN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Carlos Online (Natural) - Spanish (Honduras)"
+    },
+    {
+      "name": "Microsoft Dalia Online (Natural) - Spanish (Mexico)",
+      "lang": "es-MX",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Dalia Online (Natural) - Spanish (Mexico)"
+    },
+    {
+      "name": "Microsoft Jorge Online (Natural) - Spanish (Mexico)",
+      "lang": "es-MX",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Jorge Online (Natural) - Spanish (Mexico)"
+    },
+    {
+      "name": "Microsoft Yolanda Online (Natural) - Spanish (Nicaragua)",
+      "lang": "es-NI",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Yolanda Online (Natural) - Spanish (Nicaragua)"
+    },
+    {
+      "name": "Microsoft Federico Online (Natural) - Spanish (Nicaragua)",
+      "lang": "es-NI",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Federico Online (Natural) - Spanish (Nicaragua)"
+    },
+    {
+      "name": "Microsoft Margarita Online (Natural) - Spanish (Panama)",
+      "lang": "es-PA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Margarita Online (Natural) - Spanish (Panama)"
+    },
+    {
+      "name": "Microsoft Roberto Online (Natural) - Spanish (Panama)",
+      "lang": "es-PA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Roberto Online (Natural) - Spanish (Panama)"
+    },
+    {
+      "name": "Microsoft Camila Online (Natural) - Spanish (Peru)",
+      "lang": "es-PE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Camila Online (Natural) - Spanish (Peru)"
+    },
+    {
+      "name": "Microsoft Alex Online (Natural) - Spanish (Peru)",
+      "lang": "es-PE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Alex Online (Natural) - Spanish (Peru)"
+    },
+    {
+      "name": "Microsoft Karina Online (Natural) - Spanish (Puerto Rico)",
+      "lang": "es-PR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Karina Online (Natural) - Spanish (Puerto Rico)"
+    },
+    {
+      "name": "Microsoft Víctor Online (Natural) - Spanish (Puerto Rico)",
+      "lang": "es-PR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Víctor Online (Natural) - Spanish (Puerto Rico)"
+    },
+    {
+      "name": "Microsoft Tania Online (Natural) - Spanish (Paraguay)",
+      "lang": "es-PY",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Tania Online (Natural) - Spanish (Paraguay)"
+    },
+    {
+      "name": "Microsoft Mario Online (Natural) - Spanish (Paraguay)",
+      "lang": "es-PY",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Mario Online (Natural) - Spanish (Paraguay)"
+    },
+    {
+      "name": "Microsoft Lorena Online (Natural) - Spanish (El Salvador)",
+      "lang": "es-SV",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Lorena Online (Natural) - Spanish (El Salvador)"
+    },
+    {
+      "name": "Microsoft Rodrigo Online (Natural) - Spanish (El Salvador)",
+      "lang": "es-SV",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Rodrigo Online (Natural) - Spanish (El Salvador)"
+    },
+    {
+      "name": "Microsoft Paloma Online (Natural) - Spanish (United States)",
+      "lang": "es-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Paloma Online (Natural) - Spanish (United States)"
+    },
+    {
+      "name": "Microsoft Alonso Online (Natural) - Spanish (United States)",
+      "lang": "es-US",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Alonso Online (Natural) - Spanish (United States)"
+    },
+    {
+      "name": "Microsoft Valentina Online (Natural) - Spanish (Uruguay)",
+      "lang": "es-UY",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Valentina Online (Natural) - Spanish (Uruguay)"
+    },
+    {
+      "name": "Microsoft Mateo Online (Natural) - Spanish (Uruguay)",
+      "lang": "es-UY",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Mateo Online (Natural) - Spanish (Uruguay)"
+    },
+    {
+      "name": "Microsoft Paola Online (Natural) - Spanish (Venezuela)",
+      "lang": "es-VE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Paola Online (Natural) - Spanish (Venezuela)"
+    },
+    {
+      "name": "Microsoft Sebastián Online (Natural) - Spanish (Venezuela)",
+      "lang": "es-VE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Sebastián Online (Natural) - Spanish (Venezuela)"
+    },
+    {
+      "name": "Microsoft Anu Online (Natural) - Estonian (Estonia)",
+      "lang": "et-EE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Anu Online (Natural) - Estonian (Estonia)"
+    },
+    {
+      "name": "Microsoft Kert Online (Natural) - Estonian (Estonia)",
+      "lang": "et-EE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Kert Online (Natural) - Estonian (Estonia)"
+    },
+    {
+      "name": "Microsoft دلارا Online (Natural) - Persian (Iran)",
+      "lang": "fa-IR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft دلارا Online (Natural) - Persian (Iran)"
+    },
+    {
+      "name": "Microsoft فرید Online (Natural) - Persian (Iran)",
+      "lang": "fa-IR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft فرید Online (Natural) - Persian (Iran)"
+    },
+    {
+      "name": "Microsoft Harri Online (Natural) - Finnish (Finland)",
+      "lang": "fi-FI",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Harri Online (Natural) - Finnish (Finland)"
+    },
+    {
+      "name": "Microsoft Noora Online (Natural) - Finnish (Finland)",
+      "lang": "fi-FI",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Noora Online (Natural) - Finnish (Finland)"
+    },
+    {
+      "name": "Microsoft Blessica Online (Natural) - Filipino (Philippines)",
+      "lang": "fil-PH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Blessica Online (Natural) - Filipino (Philippines)"
+    },
+    {
+      "name": "Microsoft Angelo Online (Natural) - Filipino (Philippines)",
+      "lang": "fil-PH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Angelo Online (Natural) - Filipino (Philippines)"
+    },
+    {
+      "name": "Microsoft Charline Online (Natural) - French (Belgium)",
+      "lang": "fr-BE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Charline Online (Natural) - French (Belgium)"
+    },
+    {
+      "name": "Microsoft Gerard Online (Natural) - French (Belgium)",
+      "lang": "fr-BE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Gerard Online (Natural) - French (Belgium)"
+    },
+    {
+      "name": "Microsoft Sylvie Online (Natural) - French (Canada)",
+      "lang": "fr-CA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Sylvie Online (Natural) - French (Canada)"
+    },
+    {
+      "name": "Microsoft Jean Online (Natural) - French (Canada)",
+      "lang": "fr-CA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Jean Online (Natural) - French (Canada)"
+    },
+    {
+      "name": "Microsoft Antoine Online (Natural) - French (Canada)",
+      "lang": "fr-CA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Antoine Online (Natural) - French (Canada)"
+    },
+    {
+      "name": "Microsoft Thierry Online (Natural) - French (Canada)",
+      "lang": "fr-CA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Thierry Online (Natural) - French (Canada)"
+    },
+    {
+      "name": "Microsoft Ariane Online (Natural) - French (Switzerland)",
+      "lang": "fr-CH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ariane Online (Natural) - French (Switzerland)"
+    },
+    {
+      "name": "Microsoft Fabrice Online (Natural) - French (Switzerland)",
+      "lang": "fr-CH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Fabrice Online (Natural) - French (Switzerland)"
+    },
+    {
+      "name": "Microsoft Denise Online (Natural) - French (France)",
+      "lang": "fr-FR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Denise Online (Natural) - French (France)"
+    },
+    {
+      "name": "Microsoft Henri Online (Natural) - French (France)",
+      "lang": "fr-FR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Henri Online (Natural) - French (France)"
+    },
+    {
+      "name": "Microsoft Vivienne Multilingue Online (Natural) - French (France)",
+      "lang": "fr-FR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Vivienne Multilingue Online (Natural) - French (France)"
+    },
+    {
+      "name": "Microsoft Rémy Multilingue Online (Natural) - French (France)",
+      "lang": "fr-FR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Rémy Multilingue Online (Natural) - French (France)"
+    },
+    {
+      "name": "Microsoft Eloise Online (Natural) - French (France)",
+      "lang": "fr-FR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Eloise Online (Natural) - French (France)"
+    },
+    {
+      "name": "Microsoft Orla Online (Natural) - Irish (Ireland)",
+      "lang": "ga-IE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Orla Online (Natural) - Irish (Ireland)"
+    },
+    {
+      "name": "Microsoft Colm Online (Natural) - Irish (Ireland)",
+      "lang": "ga-IE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Colm Online (Natural) - Irish (Ireland)"
+    },
+    {
+      "name": "Microsoft Sabela Online (Natural) - Galician",
+      "lang": "gl-ES",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Sabela Online (Natural) - Galician"
+    },
+    {
+      "name": "Microsoft Roi Online (Natural) - Galician",
+      "lang": "gl-ES",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Roi Online (Natural) - Galician"
+    },
+    {
+      "name": "Microsoft ધ્વની Online (Natural) - Gujarati (India)",
+      "lang": "gu-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ધ્વની Online (Natural) - Gujarati (India)"
+    },
+    {
+      "name": "Microsoft નિરંજન Online (Natural) - Gujarati (India)",
+      "lang": "gu-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft નિરંજન Online (Natural) - Gujarati (India)"
+    },
+    {
+      "name": "Microsoft הילה Online (Natural) - Hebrew (Israel)",
+      "lang": "he-IL",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft הילה Online (Natural) - Hebrew (Israel)"
+    },
+    {
+      "name": "Microsoft אברי Online (Natural) - Hebrew (Israel)",
+      "lang": "he-IL",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft אברי Online (Natural) - Hebrew (Israel)"
+    },
+    {
+      "name": "Microsoft स्वरा Online (Natural) - Hindi (India)",
+      "lang": "hi-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft स्वरा Online (Natural) - Hindi (India)"
+    },
+    {
+      "name": "Microsoft मधुर Online (Natural) - Hindi (India)",
+      "lang": "hi-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft मधुर Online (Natural) - Hindi (India)"
+    },
+    {
+      "name": "Microsoft Gabrijela Online (Natural) - Croatian (Croatia)",
+      "lang": "hr-HR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Gabrijela Online (Natural) - Croatian (Croatia)"
+    },
+    {
+      "name": "Microsoft Srećko Online (Natural) - Croatian (Croatia)",
+      "lang": "hr-HR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Srećko Online (Natural) - Croatian (Croatia)"
+    },
+    {
+      "name": "Microsoft Noémi Online (Natural) - Hungarian (Hungary)",
+      "lang": "hu-HU",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Noémi Online (Natural) - Hungarian (Hungary)"
+    },
+    {
+      "name": "Microsoft Tamás Online (Natural) - Hungarian (Hungary)",
+      "lang": "hu-HU",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Tamás Online (Natural) - Hungarian (Hungary)"
+    },
+    {
+      "name": "Microsoft Gadis Online (Natural) - Indonesian (Indonesia)",
+      "lang": "id-ID",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Gadis Online (Natural) - Indonesian (Indonesia)"
+    },
+    {
+      "name": "Microsoft Ardi Online (Natural) - Indonesian (Indonesia)",
+      "lang": "id-ID",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ardi Online (Natural) - Indonesian (Indonesia)"
+    },
+    {
+      "name": "Microsoft Guðrún Online (Natural) - Icelandic (Iceland)",
+      "lang": "is-IS",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Guðrún Online (Natural) - Icelandic (Iceland)"
+    },
+    {
+      "name": "Microsoft Gunnar Online (Natural) - Icelandic (Iceland)",
+      "lang": "is-IS",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Gunnar Online (Natural) - Icelandic (Iceland)"
+    },
+    {
+      "name": "Microsoft Elsa Online (Natural) - Italian (Italy)",
+      "lang": "it-IT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Elsa Online (Natural) - Italian (Italy)"
+    },
+    {
+      "name": "Microsoft Isabella Online (Natural) - Italian (Italy)",
+      "lang": "it-IT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Isabella Online (Natural) - Italian (Italy)"
+    },
+    {
+      "name": "Microsoft Diego Online (Natural) - Italian (Italy)",
+      "lang": "it-IT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Diego Online (Natural) - Italian (Italy)"
+    },
+    {
+      "name": "Microsoft Giuseppe Multilingual Online (Natural) - Italian (Italy)",
+      "lang": "it-IT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Giuseppe Multilingual Online (Natural) - Italian (Italy)"
+    },
+    {
+      "name": "Microsoft ᓯᕿᓂᖅ Online (Natural) - Inuktitut (Syllabics, Canada)",
+      "lang": "iu-Cans-CA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ᓯᕿᓂᖅ Online (Natural) - Inuktitut (Syllabics, Canada)"
+    },
+    {
+      "name": "Microsoft ᑕᖅᑭᖅ Online (Natural) - Inuktitut (Syllabics, Canada)",
+      "lang": "iu-Cans-CA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ᑕᖅᑭᖅ Online (Natural) - Inuktitut (Syllabics, Canada)"
+    },
+    {
+      "name": "Microsoft ᓯᕿᓂᖅ Online (Natural) - Inuktitut (Latin, Canada)",
+      "lang": "iu-Latn-CA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ᓯᕿᓂᖅ Online (Natural) - Inuktitut (Latin, Canada)"
+    },
+    {
+      "name": "Microsoft ᑕᖅᑭᖅ Online (Natural) - Inuktitut (Latin, Canada)",
+      "lang": "iu-Latn-CA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ᑕᖅᑭᖅ Online (Natural) - Inuktitut (Latin, Canada)"
+    },
+    {
+      "name": "Microsoft 七海 Online (Natural) - Japanese (Japan)",
+      "lang": "ja-JP",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 七海 Online (Natural) - Japanese (Japan)"
+    },
+    {
+      "name": "Microsoft 圭太 Online (Natural) - Japanese (Japan)",
+      "lang": "ja-JP",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 圭太 Online (Natural) - Japanese (Japan)"
+    },
+    {
+      "name": "Microsoft Siti Online (Natural) - Javanese (Latin, Indonesia)",
+      "lang": "jv-ID",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Siti Online (Natural) - Javanese (Latin, Indonesia)"
+    },
+    {
+      "name": "Microsoft Dimas Online (Natural) - Javanese (Latin, Indonesia)",
+      "lang": "jv-ID",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Dimas Online (Natural) - Javanese (Latin, Indonesia)"
+    },
+    {
+      "name": "Microsoft ეკა Online (Natural) - Georgian (Georgia)",
+      "lang": "ka-GE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ეკა Online (Natural) - Georgian (Georgia)"
+    },
+    {
+      "name": "Microsoft გიორგი Online (Natural) - Georgian (Georgia)",
+      "lang": "ka-GE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft გიორგი Online (Natural) - Georgian (Georgia)"
+    },
+    {
+      "name": "Microsoft Айгүл Online (Natural) - Kazakh (Kazakhstan)",
+      "lang": "kk-KZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Айгүл Online (Natural) - Kazakh (Kazakhstan)"
+    },
+    {
+      "name": "Microsoft Дәулет Online (Natural) - Kazakh (Kazakhstan)",
+      "lang": "kk-KZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Дәулет Online (Natural) - Kazakh (Kazakhstan)"
+    },
+    {
+      "name": "Microsoft ស្រីមុំ Online (Natural) - Khmer (Cambodia)",
+      "lang": "km-KH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ស្រីមុំ Online (Natural) - Khmer (Cambodia)"
+    },
+    {
+      "name": "Microsoft ពិសិដ្ឋ Online (Natural) - Khmer (Cambodia)",
+      "lang": "km-KH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ពិសិដ្ឋ Online (Natural) - Khmer (Cambodia)"
+    },
+    {
+      "name": "Microsoft ಸಪ್ನಾ Online (Natural) - Kannada (India)",
+      "lang": "kn-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ಸಪ್ನಾ Online (Natural) - Kannada (India)"
+    },
+    {
+      "name": "Microsoft ಗಗನ್ Online (Natural) - Kannada (India)",
+      "lang": "kn-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ಗಗನ್ Online (Natural) - Kannada (India)"
+    },
+    {
+      "name": "Microsoft 선히 Online (Natural) - Korean (Korea)",
+      "lang": "ko-KR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 선히 Online (Natural) - Korean (Korea)"
+    },
+    {
+      "name": "Microsoft 인준 Online (Natural) - Korean (Korea)",
+      "lang": "ko-KR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 인준 Online (Natural) - Korean (Korea)"
+    },
+    {
+      "name": "Microsoft Hyunsu Multilingual Online (Natural) - Korean (Korea)",
+      "lang": "ko-KR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Hyunsu Multilingual Online (Natural) - Korean (Korea)"
+    },
+    {
+      "name": "Microsoft ແກ້ວມະນີ Online (Natural) - Lao (Laos)",
+      "lang": "lo-LA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ແກ້ວມະນີ Online (Natural) - Lao (Laos)"
+    },
+    {
+      "name": "Microsoft ຈັນທະວົງ Online (Natural) - Lao (Laos)",
+      "lang": "lo-LA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ຈັນທະວົງ Online (Natural) - Lao (Laos)"
+    },
+    {
+      "name": "Microsoft Ona Online (Natural) - Lithuanian (Lithuania)",
+      "lang": "lt-LT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ona Online (Natural) - Lithuanian (Lithuania)"
+    },
+    {
+      "name": "Microsoft Leonas Online (Natural) - Lithuanian (Lithuania)",
+      "lang": "lt-LT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Leonas Online (Natural) - Lithuanian (Lithuania)"
+    },
+    {
+      "name": "Microsoft Everita Online (Natural) - Latvian (Latvia)",
+      "lang": "lv-LV",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Everita Online (Natural) - Latvian (Latvia)"
+    },
+    {
+      "name": "Microsoft Nils Online (Natural) - Latvian (Latvia)",
+      "lang": "lv-LV",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Nils Online (Natural) - Latvian (Latvia)"
+    },
+    {
+      "name": "Microsoft Марија Online (Natural) - Macedonian (North Macedonia)",
+      "lang": "mk-MK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Марија Online (Natural) - Macedonian (North Macedonia)"
+    },
+    {
+      "name": "Microsoft Александар Online (Natural) - Macedonian (North Macedonia)",
+      "lang": "mk-MK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Александар Online (Natural) - Macedonian (North Macedonia)"
+    },
+    {
+      "name": "Microsoft ശോഭന Online (Natural) - Malayalam (India)",
+      "lang": "ml-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft ശോഭന Online (Natural) - Malayalam (India)"
+    },
+    {
+      "name": "Microsoft മിഥുൻ Online (Natural) - Malayalam (India)",
+      "lang": "ml-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft മിഥുൻ Online (Natural) - Malayalam (India)"
+    },
+    {
+      "name": "Microsoft Есүй Online (Natural) - Mongolian (Mongolia)",
+      "lang": "mn-MN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Есүй Online (Natural) - Mongolian (Mongolia)"
+    },
+    {
+      "name": "Microsoft Батаа Online (Natural) - Mongolian (Mongolia)",
+      "lang": "mn-MN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Батаа Online (Natural) - Mongolian (Mongolia)"
+    },
+    {
+      "name": "Microsoft आरोही Online (Natural) - Marathi (India)",
+      "lang": "mr-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft आरोही Online (Natural) - Marathi (India)"
+    },
+    {
+      "name": "Microsoft मनोहर Online (Natural) - Marathi (India)",
+      "lang": "mr-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft मनोहर Online (Natural) - Marathi (India)"
+    },
+    {
+      "name": "Microsoft Yasmin Online (Natural) - Malay (Malaysia)",
+      "lang": "ms-MY",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Yasmin Online (Natural) - Malay (Malaysia)"
+    },
+    {
+      "name": "Microsoft Osman Online (Natural) - Malay (Malaysia)",
+      "lang": "ms-MY",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Osman Online (Natural) - Malay (Malaysia)"
+    },
+    {
+      "name": "Microsoft Grace Online (Natural) - Maltese (Malta)",
+      "lang": "mt-MT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Grace Online (Natural) - Maltese (Malta)"
+    },
+    {
+      "name": "Microsoft Joseph Online (Natural) - Maltese (Malta)",
+      "lang": "mt-MT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Joseph Online (Natural) - Maltese (Malta)"
+    },
+    {
+      "name": "Microsoft နီလာ Online (Natural) - Burmese (Myanmar)",
+      "lang": "my-MM",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft နီလာ Online (Natural) - Burmese (Myanmar)"
+    },
+    {
+      "name": "Microsoft သီဟ Online (Natural) - Burmese (Myanmar)",
+      "lang": "my-MM",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft သီဟ Online (Natural) - Burmese (Myanmar)"
+    },
+    {
+      "name": "Microsoft Pernille Online (Natural) - Norwegian Bokmål (Norway)",
+      "lang": "nb-NO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Pernille Online (Natural) - Norwegian Bokmål (Norway)"
+    },
+    {
+      "name": "Microsoft Finn Online (Natural) - Norwegian Bokmål (Norway)",
+      "lang": "nb-NO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Finn Online (Natural) - Norwegian Bokmål (Norway)"
+    },
+    {
+      "name": "Microsoft हेमकला Online (Natural) - Nepali (Nepal)",
+      "lang": "ne-NP",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft हेमकला Online (Natural) - Nepali (Nepal)"
+    },
+    {
+      "name": "Microsoft सागर Online (Natural) - Nepali (Nepal)",
+      "lang": "ne-NP",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft सागर Online (Natural) - Nepali (Nepal)"
+    },
+    {
+      "name": "Microsoft Dena Online (Natural) - Dutch (Belgium)",
+      "lang": "nl-BE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Dena Online (Natural) - Dutch (Belgium)"
+    },
+    {
+      "name": "Microsoft Arnaud Online (Natural) - Dutch (Belgium)",
+      "lang": "nl-BE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Arnaud Online (Natural) - Dutch (Belgium)"
+    },
+    {
+      "name": "Microsoft Fenna Online (Natural) - Dutch (Netherlands)",
+      "lang": "nl-NL",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Fenna Online (Natural) - Dutch (Netherlands)"
+    },
+    {
+      "name": "Microsoft Maarten Online (Natural) - Dutch (Netherlands)",
+      "lang": "nl-NL",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Maarten Online (Natural) - Dutch (Netherlands)"
+    },
+    {
+      "name": "Microsoft Colette Online (Natural) - Dutch (Netherlands)",
+      "lang": "nl-NL",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Colette Online (Natural) - Dutch (Netherlands)"
+    },
+    {
+      "name": "Microsoft Marek Online (Natural) - Polish (Poland)",
+      "lang": "pl-PL",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Marek Online (Natural) - Polish (Poland)"
+    },
+    {
+      "name": "Microsoft Zofia Online (Natural) - Polish (Poland)",
+      "lang": "pl-PL",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Zofia Online (Natural) - Polish (Poland)"
+    },
+    {
+      "name": "Microsoft لطيفه Online (Natural) - Pashto (Afghanistan)",
+      "lang": "ps-AF",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft لطيفه Online (Natural) - Pashto (Afghanistan)"
+    },
+    {
+      "name": "Microsoft  ګل نواز Online (Natural) - Pashto (Afghanistan)",
+      "lang": "ps-AF",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft  ګل نواز Online (Natural) - Pashto (Afghanistan)"
+    },
+    {
+      "name": "Microsoft Francisca Online (Natural) - Portuguese (Brazil)",
+      "lang": "pt-BR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Francisca Online (Natural) - Portuguese (Brazil)"
+    },
+    {
+      "name": "Microsoft Antônio Online (Natural) - Portuguese (Brazil)",
+      "lang": "pt-BR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Antônio Online (Natural) - Portuguese (Brazil)"
+    },
+    {
+      "name": "Microsoft Thalita multilíngue Online (Natural) - Portuguese (Brazil)",
+      "lang": "pt-BR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Thalita multilíngue Online (Natural) - Portuguese (Brazil)"
+    },
+    {
+      "name": "Microsoft Raquel Online (Natural) - Portuguese (Portugal)",
+      "lang": "pt-PT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Raquel Online (Natural) - Portuguese (Portugal)"
+    },
+    {
+      "name": "Microsoft Duarte Online (Natural) - Portuguese (Portugal)",
+      "lang": "pt-PT",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Duarte Online (Natural) - Portuguese (Portugal)"
+    },
+    {
+      "name": "Microsoft Alina Online (Natural) - Romanian (Romania)",
+      "lang": "ro-RO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Alina Online (Natural) - Romanian (Romania)"
+    },
+    {
+      "name": "Microsoft Emil Online (Natural) - Romanian (Romania)",
+      "lang": "ro-RO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Emil Online (Natural) - Romanian (Romania)"
+    },
+    {
+      "name": "Microsoft Светлана Online (Natural) - Russian (Russia)",
+      "lang": "ru-RU",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Светлана Online (Natural) - Russian (Russia)"
+    },
+    {
+      "name": "Microsoft Дмитрий Online (Natural) - Russian (Russia)",
+      "lang": "ru-RU",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Дмитрий Online (Natural) - Russian (Russia)"
+    },
+    {
+      "name": "Microsoft තිළිණි Online (Natural) - Sinhala (Sri Lanka)",
+      "lang": "si-LK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft තිළිණි Online (Natural) - Sinhala (Sri Lanka)"
+    },
+    {
+      "name": "Microsoft සමීර Online (Natural) - Sinhala (Sri Lanka)",
+      "lang": "si-LK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft සමීර Online (Natural) - Sinhala (Sri Lanka)"
+    },
+    {
+      "name": "Microsoft Viktória Online (Natural) - Slovak (Slovakia)",
+      "lang": "sk-SK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Viktória Online (Natural) - Slovak (Slovakia)"
+    },
+    {
+      "name": "Microsoft Lukáš Online (Natural) - Slovak (Slovakia)",
+      "lang": "sk-SK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Lukáš Online (Natural) - Slovak (Slovakia)"
+    },
+    {
+      "name": "Microsoft Petra Online (Natural) - Slovenian (Slovenia)",
+      "lang": "sl-SI",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Petra Online (Natural) - Slovenian (Slovenia)"
+    },
+    {
+      "name": "Microsoft Rok Online (Natural) - Slovenian (Slovenia)",
+      "lang": "sl-SI",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Rok Online (Natural) - Slovenian (Slovenia)"
+    },
+    {
+      "name": "Microsoft Ubax Online (Natural) - Somali (Somalia)",
+      "lang": "so-SO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ubax Online (Natural) - Somali (Somalia)"
+    },
+    {
+      "name": "Microsoft Muuse Online (Natural) - Somali (Somalia)",
+      "lang": "so-SO",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Muuse Online (Natural) - Somali (Somalia)"
+    },
+    {
+      "name": "Microsoft Anila Online (Natural) - Albanian (Albania)",
+      "lang": "sq-AL",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Anila Online (Natural) - Albanian (Albania)"
+    },
+    {
+      "name": "Microsoft Ilir Online (Natural) - Albanian (Albania)",
+      "lang": "sq-AL",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ilir Online (Natural) - Albanian (Albania)"
+    },
+    {
+      "name": "Microsoft Софија Online (Natural) - Serbian (Cyrillic, Serbia)",
+      "lang": "sr-RS",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Софија Online (Natural) - Serbian (Cyrillic, Serbia)"
+    },
+    {
+      "name": "Microsoft Никола Online (Natural) - Serbian (Cyrillic, Serbia)",
+      "lang": "sr-RS",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Никола Online (Natural) - Serbian (Cyrillic, Serbia)"
+    },
+    {
+      "name": "Microsoft Tuti Online (Natural) - Sundanese (Indonesia)",
+      "lang": "su-ID",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Tuti Online (Natural) - Sundanese (Indonesia)"
+    },
+    {
+      "name": "Microsoft Jajang Online (Natural) - Sundanese (Indonesia)",
+      "lang": "su-ID",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Jajang Online (Natural) - Sundanese (Indonesia)"
+    },
+    {
+      "name": "Microsoft Sofie Online (Natural) - Swedish (Sweden)",
+      "lang": "sv-SE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Sofie Online (Natural) - Swedish (Sweden)"
+    },
+    {
+      "name": "Microsoft Mattias Online (Natural) - Swedish (Sweden)",
+      "lang": "sv-SE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Mattias Online (Natural) - Swedish (Sweden)"
+    },
+    {
+      "name": "Microsoft Zuri Online (Natural) - Swahili (Kenya)",
+      "lang": "sw-KE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Zuri Online (Natural) - Swahili (Kenya)"
+    },
+    {
+      "name": "Microsoft Rafiki Online (Natural) - Swahili (Kenya)",
+      "lang": "sw-KE",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Rafiki Online (Natural) - Swahili (Kenya)"
+    },
+    {
+      "name": "Microsoft Rehema Online (Natural) - Swahili (Tanzania)",
+      "lang": "sw-TZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Rehema Online (Natural) - Swahili (Tanzania)"
+    },
+    {
+      "name": "Microsoft Daudi Online (Natural) - Swahili (Tanzania)",
+      "lang": "sw-TZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Daudi Online (Natural) - Swahili (Tanzania)"
+    },
+    {
+      "name": "Microsoft பல்லவி Online (Natural) - Tamil (India)",
+      "lang": "ta-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft பல்லவி Online (Natural) - Tamil (India)"
+    },
+    {
+      "name": "Microsoft வள்ளுவர் Online (Natural) - Tamil (India)",
+      "lang": "ta-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft வள்ளுவர் Online (Natural) - Tamil (India)"
+    },
+    {
+      "name": "Microsoft சரண்யா Online (Natural) - Tamil (Sri Lanka)",
+      "lang": "ta-LK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft சரண்யா Online (Natural) - Tamil (Sri Lanka)"
+    },
+    {
+      "name": "Microsoft குமார் Online (Natural) - Tamil (Sri Lanka)",
+      "lang": "ta-LK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft குமார் Online (Natural) - Tamil (Sri Lanka)"
+    },
+    {
+      "name": "Microsoft கனி Online (Natural) - Tamil (Malaysia)",
+      "lang": "ta-MY",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft கனி Online (Natural) - Tamil (Malaysia)"
+    },
+    {
+      "name": "Microsoft சூர்யா Online (Natural) - Tamil (Malaysia)",
+      "lang": "ta-MY",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft சூர்யா Online (Natural) - Tamil (Malaysia)"
+    },
+    {
+      "name": "Microsoft வெண்பா Online (Natural) - Tamil (Singapore)",
+      "lang": "ta-SG",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft வெண்பா Online (Natural) - Tamil (Singapore)"
+    },
+    {
+      "name": "Microsoft அன்பு Online (Natural) - Tamil (Singapore)",
+      "lang": "ta-SG",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft அன்பு Online (Natural) - Tamil (Singapore)"
+    },
+    {
+      "name": "Microsoft శ్రుతి Online (Natural) - Telugu (India)",
+      "lang": "te-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft శ్రుతి Online (Natural) - Telugu (India)"
+    },
+    {
+      "name": "Microsoft మోహన్ Online (Natural) - Telugu (India)",
+      "lang": "te-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft మోహన్ Online (Natural) - Telugu (India)"
+    },
+    {
+      "name": "Microsoft เปรมวดี Online (Natural) - Thai (Thailand)",
+      "lang": "th-TH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft เปรมวดี Online (Natural) - Thai (Thailand)"
+    },
+    {
+      "name": "Microsoft นิวัฒน์ Online (Natural) - Thai (Thailand)",
+      "lang": "th-TH",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft นิวัฒน์ Online (Natural) - Thai (Thailand)"
+    },
+    {
+      "name": "Microsoft Emel Online (Natural) - Turkish (Türkiye)",
+      "lang": "tr-TR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Emel Online (Natural) - Turkish (Türkiye)"
+    },
+    {
+      "name": "Microsoft Ahmet Online (Natural) - Turkish (Türkiye)",
+      "lang": "tr-TR",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Ahmet Online (Natural) - Turkish (Türkiye)"
+    },
+    {
+      "name": "Microsoft Поліна Online (Natural) - Ukrainian (Ukraine)",
+      "lang": "uk-UA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Поліна Online (Natural) - Ukrainian (Ukraine)"
+    },
+    {
+      "name": "Microsoft Остап Online (Natural) - Ukrainian (Ukraine)",
+      "lang": "uk-UA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Остап Online (Natural) - Ukrainian (Ukraine)"
+    },
+    {
+      "name": "Microsoft گل Online (Natural) - Urdu (India)",
+      "lang": "ur-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft گل Online (Natural) - Urdu (India)"
+    },
+    {
+      "name": "Microsoft سلمان Online (Natural) - Urdu (India)",
+      "lang": "ur-IN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft سلمان Online (Natural) - Urdu (India)"
+    },
+    {
+      "name": "Microsoft عظمیٰ Online (Natural) - Urdu (Pakistan)",
+      "lang": "ur-PK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft عظمیٰ Online (Natural) - Urdu (Pakistan)"
+    },
+    {
+      "name": "Microsoft اسد Online (Natural) - Urdu (Pakistan)",
+      "lang": "ur-PK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft اسد Online (Natural) - Urdu (Pakistan)"
+    },
+    {
+      "name": "Microsoft Madina Online (Natural) - Uzbek (Latin, Uzbekistan)",
+      "lang": "uz-UZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Madina Online (Natural) - Uzbek (Latin, Uzbekistan)"
+    },
+    {
+      "name": "Microsoft Sardor Online (Natural) - Uzbek (Latin, Uzbekistan)",
+      "lang": "uz-UZ",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Sardor Online (Natural) - Uzbek (Latin, Uzbekistan)"
+    },
+    {
+      "name": "Microsoft Hoài My Online (Natural) - Vietnamese (Vietnam)",
+      "lang": "vi-VN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Hoài My Online (Natural) - Vietnamese (Vietnam)"
+    },
+    {
+      "name": "Microsoft Nam Minh Online (Natural) - Vietnamese (Vietnam)",
+      "lang": "vi-VN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Nam Minh Online (Natural) - Vietnamese (Vietnam)"
+    },
+    {
+      "name": "Microsoft 晓晓 Online (Natural) - Chinese (Mandarin, Simplified)",
+      "lang": "zh-CN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 晓晓 Online (Natural) - Chinese (Mandarin, Simplified)"
+    },
+    {
+      "name": "Microsoft 云希 Online (Natural) - Chinese (Mandarin, Simplified)",
+      "lang": "zh-CN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 云希 Online (Natural) - Chinese (Mandarin, Simplified)"
+    },
+    {
+      "name": "Microsoft 云健 Online (Natural) - Chinese (Mandarin, Simplified)",
+      "lang": "zh-CN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 云健 Online (Natural) - Chinese (Mandarin, Simplified)"
+    },
+    {
+      "name": "Microsoft 晓伊 Online (Natural) - Chinese (Mandarin, Simplified)",
+      "lang": "zh-CN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 晓伊 Online (Natural) - Chinese (Mandarin, Simplified)"
+    },
+    {
+      "name": "Microsoft 云扬 Online (Natural) - Chinese (Mandarin, Simplified)",
+      "lang": "zh-CN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 云扬 Online (Natural) - Chinese (Mandarin, Simplified)"
+    },
+    {
+      "name": "Microsoft 云夏 Online (Natural) - Chinese (Mandarin, Simplified)",
+      "lang": "zh-CN",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 云夏 Online (Natural) - Chinese (Mandarin, Simplified)"
+    },
+    {
+      "name": "Microsoft 晓北 Online (Natural) - Chinese (Northeastern Mandarin, Simplified)",
+      "lang": "zh-CN-liaoning",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 晓北 Online (Natural) - Chinese (Northeastern Mandarin, Simplified)"
+    },
+    {
+      "name": "Microsoft 晓妮 Online (Natural) - Chinese (Zhongyuan Mandarin Shaanxi, Simplified)",
+      "lang": "zh-CN-shaanxi",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 晓妮 Online (Natural) - Chinese (Zhongyuan Mandarin Shaanxi, Simplified)"
+    },
+    {
+      "name": "Microsoft 曉曼 Online (Natural) - Chinese (Cantonese, Traditional)",
+      "lang": "zh-HK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 曉曼 Online (Natural) - Chinese (Cantonese, Traditional)"
+    },
+    {
+      "name": "Microsoft 雲龍 Online (Natural) - Chinese (Cantonese, Traditional)",
+      "lang": "zh-HK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 雲龍 Online (Natural) - Chinese (Cantonese, Traditional)"
+    },
+    {
+      "name": "Microsoft 曉佳 Online (Natural) - Chinese (Cantonese, Traditional)",
+      "lang": "zh-HK",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 曉佳 Online (Natural) - Chinese (Cantonese, Traditional)"
+    },
+    {
+      "name": "Microsoft 曉臻 Online (Natural) - Chinese (Taiwanese Mandarin, Traditional)",
+      "lang": "zh-TW",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 曉臻 Online (Natural) - Chinese (Taiwanese Mandarin, Traditional)"
+    },
+    {
+      "name": "Microsoft 雲哲 Online (Natural) - Chinese (Taiwanese Mandarin, Traditional)",
+      "lang": "zh-TW",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 雲哲 Online (Natural) - Chinese (Taiwanese Mandarin, Traditional)"
+    },
+    {
+      "name": "Microsoft 曉雨 Online (Natural) - Chinese (Taiwanese Mandarin, Traditional)",
+      "lang": "zh-TW",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft 曉雨 Online (Natural) - Chinese (Taiwanese Mandarin, Traditional)"
+    },
+    {
+      "name": "Microsoft Thando Online (Natural) - Zulu (South Africa)",
+      "lang": "zu-ZA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Thando Online (Natural) - Zulu (South Africa)"
+    },
+    {
+      "name": "Microsoft Themba Online (Natural) - Zulu (South Africa)",
+      "lang": "zu-ZA",
+      "localService": false,
+      "default": false,
+      "voiceURI": "Microsoft Themba Online (Natural) - Zulu (South Africa)"
+    }
+  ],
+  "autoTest": {
+    "ok": true,
+    "started": true,
+    "elapsed": 5762
+  },
+  "log": [
+    "[05:36:08.873] 开始自动测试",
+    "[05:36:09.644] getVoices() 首次返回空，等待 voiceschanged…",
+    "[05:36:09.709] getVoices() 返回 321 个语音",
+    "[05:36:10.237] 自动中文: speak() 调用",
+    "[05:36:11.269] 自动中文: onstart  (延迟 1032 ms) voice=Microsoft 晓晓 Online (Natural) - Chinese (Mandarin, Simplified)",
+    "[05:36:15.998] 自动中文: onend  (总耗时 5761 ms)"
+  ]
+}

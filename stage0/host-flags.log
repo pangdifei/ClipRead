@@ -1,0 +1,5 @@
+WEBVIEW2_RUNTIME_VERSION=158.0.4370.61
+EXTRA_ARGS=--autoplay-policy=no-user-gesture-required --enable-features=EdgeTts,WebSpeechSynthesisOnlineVoices,msEdgeOnlineTTS 
+CREATING_ENV url=http://127.0.0.1:8899/index.html
+ENV_OK
+CONTROLLER_OK

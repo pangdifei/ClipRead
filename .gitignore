@@ -1,0 +1,14 @@
+# 构建产物（可由 CMake 重新生成）
+stage0/host/build/
+stage01/host/build/
+
+# 第三方 SDK（体积大，可按 Stage 0 报告中的版本号重新下载）
+stage0/sdk/
+
+# Visual Studio / CMake 用户本地文件
+.vs/
+CMakeSettings.json
+*.user
+
+# 运行时临时目录
+stage01/out/profile*/

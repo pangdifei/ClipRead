@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>ClipRead Stage 0 — Web Speech API 可行性测试</title>
+<style>
+  body { font-family: Consolas, "Microsoft YaHei", monospace; font-size: 13px; margin: 16px; background:#111; color:#ddd; }
+  h1 { font-size: 16px; color:#6cf; }
+  h2 { font-size: 14px; color:#fc6; margin-top:22px; border-bottom:1px solid #444; padding-bottom:4px; }
+  table { border-collapse: collapse; width:100%; margin-top:8px; }
+  th, td { border:1px solid #444; padding:3px 6px; text-align:left; }
+  th { background:#222; color:#8cf; }
+  .on  { color:#6f6; font-weight:bold; }
+  .off { color:#f66; }
+  .mut { color:#999; }
+  #log { white-space:pre-wrap; background:#000; border:1px solid #444; padding:8px; margin-top:8px; max-height:260px; overflow:auto; }
+  button { background:#234; color:#cde; border:1px solid #456; padding:5px 12px; margin:3px; cursor:pointer; }
+  .ok { color:#6f6; } .fail { color:#f66; }
+</style>
+</head>
+<body>
+<h1>ClipRead Stage 0 — Web Speech API Feasibility</h1>
+<div id="meta" class="mut">initializing…</div>
+
+<button id="btnEnum">重新枚举语音</button>
+<button id="btnZh">朗读中文</button>
+<button id="btnEn">朗读英文</button>
+<button id="btnMix">朗读中英混合</button>
+<button id="btnPause">暂停</button>
+<button id="btnResume">继续</button>
+<button id="btnStop">停止</button>
+
+<h2>1. 环境与 API 能力</h2>
+<table id="tblCap"><tbody></tbody></table>
+
+<h2>2. 语音枚举结果</h2>
+<div id="voiceCount" class="mut">尚未枚举</div>
+<table id="tblVoices">
+  <thead><tr>
+    <th>#</th><th>name</th><th>lang</th><th>localService</th><th>default</th><th>voiceURI</th><th>在线判定</th>
+  </tr></thead>
+  <tbody></tbody>
+</table>
+
+<h2>3. 朗读测试</h2>
+<table id="tblTest">
+  <thead><tr><th>测试项</th><th>结果</th><th>说明</th></tr></thead>
+  <tbody></tbody>
+</table>
+
+<h2>4. 事件日志</h2>
+<div id="log"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const log = [];
+function pushLog(msg) {
+  const t = new Date().toISOString().substr(11, 12);
+  log.push(`[${t}] ${msg}`);
+  $("log").textContent = log.join("\n");
+  $("log").scrollTop = $("log").scrollHeight;
+}
+function capRow(k, v, cls) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td style="width:260px;color:#8cf">${k}</td><td class="${cls||''}"></td>`;
+  tr.children[1].textContent = v;
+  $("tblCap").querySelector("tbody").appendChild(tr);
+}
+function testRow(name, result, detail) {
+  const tr = document.createElement("tr");
+  const cls = result === "PASS" ? "ok" : (result === "FAIL" ? "fail" : "mut");
+  tr.innerHTML = `<td>${name}</td><td class="${cls}">${result}</td><td class="mut"></td>`;
+  tr.children[2].textContent = detail || "";
+  $("tblTest").querySelector("tbody").appendChild(tr);
+}
+
+// ---------- 能力探测 ----------
+const hasSynth = typeof window.speechSynthesis !== "undefined";
+const hasUtter = typeof window.SpeechSynthesisUtterance !== "undefined";
+
+capRow("userAgent", navigator.userAgent);
+capRow("window.speechSynthesis 存在", hasSynth ? "true" : "false", hasSynth ? "ok" : "fail");
+capRow("SpeechSynthesisUtterance 存在", hasUtter ? "true" : "false", hasUtter ? "ok" : "fail");
+if (hasSynth) {
+  capRow("speechSynthesis.getVoices", typeof speechSynthesis.getVoices);
+  capRow("speechSynthesis.speak", typeof speechSynthesis.speak);
+  capRow("speechSynthesis.pause", typeof speechSynthesis.pause);
+  capRow("speechSynthesis.resume", typeof speechSynthesis.resume);
+  capRow("speechSynthesis.cancel", typeof speechSynthesis.cancel);
+  capRow("speechSynthesis.paused", String(speechSynthesis.paused));
+  capRow("speechSynthesis.speaking", String(speechSynthesis.speaking));
+}
+$("meta").textContent = "ready — UA: " + navigator.userAgent;
+
+// ---------- 语音枚举 ----------
+// 在线语音判定：不依赖 name 猜测，而是实测。
+// localService=true 且能离线朗读 => 本地；需联网才出声 => 在线。
+// 这里先记录原始属性，"在线判定" 列在实测后回填。
+let voices = [];
+let voiceRows = [];
+
+function classifyRaw(v) {
+  // 仅作"待实测"的初步标注，不作为结论
+  if (v.localService === false) return "待测(非本地)";
+  return "待测";
+}
+
+function renderVoices() {
+  const tb = $("tblVoices").querySelector("tbody");
+  tb.innerHTML = "";
+  voiceRows = [];
+  voices.forEach((v, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML =
+      `<td>${i+1}</td><td class="vn"></td><td>${v.lang}</td>` +
+      `<td>${String(v.localService)}</td><td>${String(v.default)}</td>` +
+      `<td class="mut vuri"></td><td class="verdict">待实测</td>`;
+    tr.querySelector(".vn").textContent = v.name;
+    tr.querySelector(".vuri").textContent = v.voiceURI;
+    tb.appendChild(tr);
+    voiceRows.push(tr);
+  });
+  $("voiceCount").textContent = `共 ${voices.length} 个语音`;
+  pushLog(`getVoices() 返回 ${voices.length} 个语音`);
+}
+
+function loadVoices() {
+  return new Promise(resolve => {
+    let got = speechSynthesis.getVoices();
+    if (got.length) { voices = got; renderVoices(); resolve(got); return; }
+    pushLog("getVoices() 首次返回空，等待 voiceschanged…");
+    const timer = setTimeout(() => {
+      speechSynthesis.removeEventListener("voiceschanged", onChange);
+      voices = speechSynthesis.getVoices();
+      renderVoices();
+      resolve(voices);
+    }, 5000);
+    function onChange() {
+      const v = speechSynthesis.getVoices();
+      if (v.length) {
+        clearTimeout(timer);
+        speechSynthesis.removeEventListener("voiceschanged", onChange);
+        voices = v; renderVoices(); resolve(v);
+      }
+    }
+    speechSynthesis.addEventListener("voiceschanged", onChange);
+  });
+}
+
+$("btnEnum").onclick = () => loadVoices();
+
+// ---------- 朗读测试 ----------
+let lastUtterance = null;
+
+function speak(text, label) {
+  return new Promise(resolve => {
+    if (!hasSynth) { resolve({ok:false, reason:"no speechSynthesis"}); return; }
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    // 优先挑一个中文在线候选做测试
+    const zh = voices.find(v => /^zh/i.test(v.lang) && v.localService === false)
+            || voices.find(v => /^zh/i.test(v.lang));
+    if (zh) u.voice = zh;
+    u.lang = "zh-CN";
+    u.rate = 1; u.pitch = 1; u.volume = 1;
+    lastUtterance = u;
+    const t0 = performance.now();
+    let started = false;
+    u.onstart = () => {
+      started = true;
+      pushLog(`${label}: onstart  (延迟 ${Math.round(performance.now()-t0)} ms) voice=${u.voice ? u.voice.name : "默认"}`);
+    };
+    u.onend = () => {
+      pushLog(`${label}: onend  (总耗时 ${Math.round(performance.now()-t0)} ms)`);
+      resolve({ok:true, started, elapsed: Math.round(performance.now()-t0)});
+    };
+    u.onerror = e => {
+      pushLog(`${label}: onerror error=${e.error} elapsed=${Math.round(performance.now()-t0)} ms`);
+      resolve({ok:false, started, error:e.error, elapsed: Math.round(performance.now()-t0)});
+    };
+    pushLog(`${label}: speak() 调用`);
+    speechSynthesis.speak(u);
+    // 兜底：15 秒未触发任何事件则判定超时
+    setTimeout(() => {
+      if (!started && performance.now() - t0 > 14000) {
+        pushLog(`${label}: 15s 内未触发 onstart，判定为无响应`);
+        resolve({ok:false, started:false, error:"timeout-no-onstart"});
+      }
+    }, 15000);
+  });
+}
+
+$("btnZh").onclick = async () => {
+  const r = await speak("这是一段中文朗读测试。复制一段文本，自动显示在阅读区。", "中文");
+  testRow("中文朗读", r.ok ? "PASS" : "FAIL", JSON.stringify(r));
+};
+$("btnEn").onclick = async () => {
+  const r = await speak("This is an English speech test for ClipRead.", "English");
+  testRow("英文朗读", r.ok ? "PASS" : "FAIL", JSON.stringify(r));
+};
+$("btnMix").onclick = async () => {
+  const r = await speak("中英混合 mixed language test 12345。", "Mixed");
+  testRow("中英混合朗读", r.ok ? "PASS" : "FAIL", JSON.stringify(r));
+};
+$("btnPause").onclick = () => { if (hasSynth) { speechSynthesis.pause(); pushLog("pause() -> paused=" + speechSynthesis.paused); } };
+$("btnResume").onclick = () => { if (hasSynth) { speechSynthesis.resume(); pushLog("resume() -> paused=" + speechSynthesis.paused); } };
+$("btnStop").onclick = () => { if (hasSynth) { speechSynthesis.cancel(); pushLog("cancel()"); } };
+
+// ---------- 高级自动化测试 ----------
+const LONG_TEXT = ("ClipRead 长文本测试段落。这是一段用于验证连续朗读能力的中文文本，" +
+  "内容刻意写得比较长，以便观察语音引擎在跨越句子边界时是否能够稳定衔接。" +
+  "复制一段文本，自动显示在阅读区，用户决定什么时候开始朗读。新文本替换时立即停止旧朗读。" +
+  "The quick brown fox jumps over the lazy dog. ").repeat(12);
+
+function speakWith(text, label, setup) {
+  return new Promise(resolve => {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    const zh = voices.find(v => /^zh/i.test(v.lang) && v.localService === false)
+            || voices.find(v => /^zh/i.test(v.lang));
+    if (zh) u.voice = zh;
+    u.lang = "zh-CN";
+    u.rate = 1; u.pitch = 1; u.volume = 1;
+    if (setup) setup(u);
+    const t0 = performance.now();
+    let started = false;
+    u.onstart = () => { started = true; pushLog(`${label}: onstart ${Math.round(performance.now()-t0)}ms rate=${u.rate} pitch=${u.pitch} vol=${u.volume}`); };
+    u.onend = () => { pushLog(`${label}: onend ${Math.round(performance.now()-t0)}ms`); resolve({ev:"end", started, ms: Math.round(performance.now()-t0)}); };
+    u.onerror = e => { pushLog(`${label}: onerror ${e.error}`); resolve({ev:"error:"+e.error, started, ms: Math.round(performance.now()-t0)}); };
+    speechSynthesis.speak(u);
+    // 兜底
+    setTimeout(() => {
+      if (!started) { pushLog(`${label}: 8s 无 onstart`); resolve({ev:"timeout", started:false}); }
+    }, 8000);
+  });
+}
+
+async function autoSuite() {
+  // 1) 中文在线朗读
+  let r = await speakWith("ClipRead 自动测试：这是一段中文朗读。", "中文");
+  testRow("中文在线朗读", (r.ev==="end" && r.started) ? "PASS" : "FAIL", JSON.stringify(r));
+
+  // 2) 英文
+  r = await speakWith("This is an English speech test for ClipRead.", "英文");
+  testRow("英文朗读", (r.ev==="end" && r.started) ? "PASS" : "FAIL", JSON.stringify(r));
+
+  // 3) 中英混合
+  r = await speakWith("中英混合 mixed language test 12345。", "混合");
+  testRow("中英混合朗读", (r.ev==="end" && r.started) ? "PASS" : "FAIL", JSON.stringify(r));
+
+  // 4) 语速 / 音调 / 音量
+  r = await speakWith("语速测试快慢与音调高低。", "参数", u => { u.rate = 1.5; u.pitch = 1.2; u.volume = 0.6; });
+  testRow("rate/pitch/volume 生效", (r.ev==="end" && r.started) ? "PASS" : "FAIL", JSON.stringify(r));
+
+  // 5) 暂停 / 继续
+  r = await new Promise(resolve => {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(LONG_TEXT);
+    const zh = voices.find(v => /^zh/i.test(v.lang) && v.localService === false) || voices.find(v => /^zh/i.test(v.lang));
+    if (zh) u.voice = zh;
+    u.lang = "zh-CN";
+    let phase = "start", pausedOK = false, resumedOK = false;
+    u.onstart = () => {
+      pushLog("暂停测试: onstart，1.5s 后 pause()");
+      setTimeout(() => {
+        speechSynthesis.pause();
+        pausedOK = speechSynthesis.paused;
+        pushLog("pause() -> paused=" + pausedOK);
+        setTimeout(() => {
+          speechSynthesis.resume();
+          resumedOK = !speechSynthesis.paused;
+          pushLog("resume() -> paused=" + speechSynthesis.paused);
+        }, 1500);
+      }, 1500);
+    };
+    u.onend = () => { pushLog("暂停测试: onend"); resolve({ev:"end", pausedOK, resumedOK}); };
+    u.onerror = e => { pushLog("暂停测试: onerror " + e.error); resolve({ev:"error:"+e.error, pausedOK, resumedOK}); };
+    speechSynthesis.speak(u);
+    setTimeout(() => resolve({ev:"timeout", pausedOK, resumedOK}), 40000);
+  });
+  testRow("暂停/继续", (r.ev==="end" && r.pausedOK && r.resumedOK) ? "PASS" : "FAIL", JSON.stringify(r));
+
+  // 6) 停止（cancel）
+  r = await new Promise(resolve => {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(LONG_TEXT);
+    const zh = voices.find(v => /^zh/i.test(v.lang) && v.localService === false) || voices.find(v => /^zh/i.test(v.lang));
+    if (zh) u.voice = zh;
+    u.lang = "zh-CN";
+    let cancelResult = "none";
+    u.onstart = () => {
+      pushLog("停止测试: onstart，1.2s 后 cancel()");
+      setTimeout(() => { speechSynthesis.cancel(); pushLog("cancel() 已调用"); }, 1200);
+    };
+    u.onend = () => { pushLog("停止测试: onend (cancel 后不应出现完整朗读)"); resolve({ev:"end-after-cancel"}); };
+    u.onerror = e => { cancelResult = e.error; pushLog("停止测试: onerror " + e.error); resolve({ev:"error:"+e.error}); };
+    speechSynthesis.speak(u);
+    setTimeout(() => resolve({ev: cancelResult === "none" ? "no-event-after-cancel" : "error:"+cancelResult}), 10000);
+  });
+  testRow("停止(cancel)", (r.ev === "error:interrupted" || r.ev === "error:canceled" || r.ev === "no-event-after-cancel") ? "PASS" : "FAIL", JSON.stringify(r));
+
+  // 7) 长文本（约 1200+ 字）：应能启动并持续朗读
+  r = await new Promise(resolve => {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(LONG_TEXT);
+    const zh = voices.find(v => /^zh/i.test(v.lang) && v.localService === false) || voices.find(v => /^zh/i.test(v.lang));
+    if (zh) u.voice = zh;
+    u.lang = "zh-CN";
+    let started = false, ended = false;
+    u.onstart = () => { started = true; pushLog("长文本: onstart，观察 12s 是否持续 speaking"); };
+    u.onend = () => { ended = true; pushLog("长文本: onend（提前结束？字数=" + LONG_TEXT.length + "）"); };
+    u.onerror = e => { pushLog("长文本: onerror " + e.error); resolve({ev:"error:"+e.error, started}); };
+    speechSynthesis.speak(u);
+    setTimeout(() => {
+      const still = speechSynthesis.speaking && !speechSynthesis.paused;
+      pushLog(`长文本 12s 状态: started=${started} speaking=${speechSynthesis.speaking} paused=${speechSynthesis.paused} ended=${ended}`);
+      speechSynthesis.cancel();
+      resolve({ev: started ? "started" : "no-start", still, chars: LONG_TEXT.length});
+    }, 12000);
+  });
+  testRow("长文本持续朗读", (r.ev === "started" && r.still) ? "PASS" : "FAIL", JSON.stringify(r));
+
+  pushLog("自动套件完成");
+  return true;
+}
+
+// ---------- 自动执行并上报 ----------
+async function run() {
+  pushLog("开始自动测试");
+  await loadVoices();
+
+  await autoSuite();
+
+  const payload = {
+    env: {
+      ua: navigator.userAgent,
+      platform: navigator.platform,
+      hasSpeechSynthesis: hasSynth,
+      hasUtterance: hasUtter,
+      voiceCount: voices.length
+    },
+    voices: voices.map(v => ({
+      name: v.name, lang: v.lang, localService: v.localService,
+      default: v.default, voiceURI: v.voiceURI
+    })),
+    tests: Array.from($("tblTest").querySelectorAll("tbody tr")).map(tr => ({
+      item: tr.children[0].textContent,
+      result: tr.children[1].textContent,
+      detail: tr.children[2].textContent
+    })),
+    log: log.slice()
+  };
+
+  // 尝试上报到本地收集服务
+  try {
+    await fetch("/report", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify(payload)
+    });
+    pushLog("已上报 /report");
+    $("meta").textContent = "TEST COMPLETE — 已上报";
+  } catch (e) {
+    pushLog("上报失败: " + e.message);
+    $("meta").textContent = "TEST COMPLETE — 上报失败，可点按钮手动测试";
+    window.__RESULT__ = payload;
+  }
+}
+
+window.addEventListener("load", run);
+</script>
+</body>
+</html>

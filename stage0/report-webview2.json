@@ -1,0 +1,45 @@
+{
+  "env": {
+    "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "platform": "Win32",
+    "hasSpeechSynthesis": true,
+    "hasUtterance": true,
+    "voiceCount": 3
+  },
+  "voices": [
+    {
+      "name": "Microsoft Huihui - Chinese (Simplified, PRC)",
+      "lang": "zh-CN",
+      "localService": true,
+      "default": true,
+      "voiceURI": "Microsoft Huihui - Chinese (Simplified, PRC)"
+    },
+    {
+      "name": "Microsoft Kangkang - Chinese (Simplified, PRC)",
+      "lang": "zh-CN",
+      "localService": true,
+      "default": false,
+      "voiceURI": "Microsoft Kangkang - Chinese (Simplified, PRC)"
+    },
+    {
+      "name": "Microsoft Yaoyao - Chinese (Simplified, PRC)",
+      "lang": "zh-CN",
+      "localService": true,
+      "default": false,
+      "voiceURI": "Microsoft Yaoyao - Chinese (Simplified, PRC)"
+    }
+  ],
+  "autoTest": {
+    "ok": false,
+    "started": false,
+    "error": "not-allowed",
+    "elapsed": 2
+  },
+  "log": [
+    "[05:40:00.212] 开始自动测试",
+    "[05:40:00.285] getVoices() 首次返回空，等待 voiceschanged…",
+    "[05:40:00.294] getVoices() 返回 3 个语音",
+    "[05:40:00.297] 自动中文: speak() 调用",
+    "[05:40:00.298] 自动中文: onerror error=not-allowed elapsed=2 ms"
+  ]
+}
