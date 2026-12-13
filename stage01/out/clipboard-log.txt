@@ -1,0 +1,18 @@
+﻿09:18:49.368 PRESET ok=True
+09:18:53.485 CHANGED -> '' | vType=System.String vLen=0 aLen=22 cne=True strCne=True
+09:18:53.528 RESET ok=True
+09:19:16.792 CHANGED -> '' | vType=System.String vLen=0 aLen=22 cne=True strCne=True
+09:19:16.795 RESET ok=True
+09:20:17.481 CHANGED -> '' | vType=System.String vLen=0 aLen=22 cne=True strCne=True
+09:20:17.484 RESET ok=True
+09:20:20.540 CHANGED -> '' | vType=System.String vLen=0 aLen=22 cne=True strCne=True
+09:20:20.543 RESET ok=True
+09:20:25.602 CHANGED -> '' | vType=System.String vLen=0 aLen=22 cne=True strCne=True
+09:20:25.605 RESET ok=True
+09:20:44.846 CHANGED -> '' | vType=System.String vLen=0 aLen=22 cne=True strCne=True
+09:20:44.862 RESET ok=True
+09:20:47.908 CHANGED -> '' | vType=System.String vLen=0 aLen=22 cne=True strCne=True
+09:20:47.911 RESET ok=True
+09:20:48.931 CHANGED -> '' | vType=System.String vLen=0 aLen=22 cne=True strCne=True
+09:20:48.940 RESET ok=True
+09:20:59.059 FINAL value='ClipRead剪贴板测试-ABC12345'

@@ -1,0 +1,42 @@
+[09:18:50.155] SERVER listening on http://127.0.0.1:5543 (token 64 chars)
+[09:18:50.201] LAUNCH edge pid=22032 url=http://127.0.0.1:5543/netfail.html?token=***
+[09:18:53.128] WS_CONNECTED total=1
+[09:18:53.962] REPORT_SAVED phase=netfail bytes=929
+[09:18:54.640] EDGE_EXIT code=0
+[09:18:54.643] PHASE phase1-netfail OK client=ok report=ok window=found exit=ok
+[09:18:54.684] LAUNCH edge pid=22236 url=http://127.0.0.1:5543/index.html?token=***
+[09:18:57.699] WS_CONNECTED total=1
+[09:18:57.863] RPC_REJECT method=evil.exec
+[09:18:59.777] WS_CONNECTED total=2
+[09:18:59.784] WS_CLOSED code=1009 (frame too large)
+[09:18:59.798] WS_REJECT bad-token
+[09:20:44.081] REPORT_SAVED phase=main bytes=6120
+[09:20:44.081] PHASE phase2-page-tests OK client=ok report=ok window=found
+[09:20:44.087] TEST PASS window: app window form — class=Chrome_WidgetWin_1 title=ClipRead Stage 0.1 — Integration Proof style=0x16CF0000 exstyle=0x00200100 caption=1 thickframe=1（App 模式窗口：无地址栏/标签栏，仅有页面内容区）
+[09:20:44.387] TEST PASS window: screenshot captured — C:\py--projects\ClipRead\stage01\out/appwindow.bmp
+[09:20:45.434] TEST PASS window: minimize/restore — minimized=true restored=true
+[09:20:45.968] TEST PASS window: always-on-top — set=ok clear=ok
+[09:20:46.389] TEST PASS window: set bounds — expected 320,200,900x640 got 320,200,900x640
+[09:20:48.032] TEST PASS window: frameless (WS_CAPTION removal) feasibility — styleApplied=true stillAlive=true titleAfter=ClipRead Stage 0.1  Integration Proof restored=true shot=C:\py--projects\ClipRead\stage01\out/frameless-attempt.bmp（外观与交互需人工确认，报告如实记录）
+[09:20:48.424] WS_CLOSED (eof/error)
+[09:20:48.611] EDGE_KILLED (forced)
+[09:20:48.613] TEST PASS process: abnormal exit detected — force kill → exit detected in 578ms
+[09:20:48.671] LAUNCH edge pid=10956 url=http://127.0.0.1:5543/index.html?phase=restart&token=***
+[09:20:51.930] WS_CONNECTED total=1
+[09:20:56.364] REPORT_SAVED phase=restart bytes=1067
+[09:20:56.381] PHASE phase3-recovery OK client=ok report=ok window=found
+[09:20:56.405] WS_CLOSED by peer
+[09:20:56.850] EDGE_EXIT code=0
+[09:20:56.851] TEST PASS process: graceful close (WM_CLOSE) — edge exited cleanly
+[09:20:56.855] WS_REJECT bad-token
+[09:20:56.856] TEST PASS probe: bad token rejected — expected 403, got: HTTP/1.1 403 Forbidden
+[09:20:56.859] WS_REJECT bad-origin origin=http://evil.example
+[09:20:56.860] TEST PASS probe: bad origin rejected — expected 403, got: HTTP/1.1 403 Forbidden
+[09:20:56.862] WS_CONNECTED total=2
+[09:20:56.862] TEST PASS probe: valid handshake accepted — expected 101, got: HTTP/1.1 101 Switching Protocols
+[09:20:56.863] WS_CLOSED (eof/error)
+[09:20:58.899] TEST PASS probe: not listening on LAN — connect to 10.0.0.114:5543 → (connect failed gle=10061)
+[09:20:58.901] SECURITY rpc whitelist = ping, app.info, clipboard.getText, clipboard.roundTrip(test-only), window.getState, window.minimize, window.restore, window.setAlwaysOnTop, window.setBounds, window.close
+[09:20:58.948] TEST PASS cleanup: no leftover edge process from this session — checked 3 session roots, all gone
+[09:20:58.949] TOTAL 128797ms
+[09:20:58.951] HOST_REPORT written: C:\py--projects\ClipRead\stage01\out/host-report.json (5355 bytes)

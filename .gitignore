@@ -12,3 +12,10 @@ CMakeSettings.json
 
 # 运行时临时目录
 stage01/out/profile*/
+
+# 运行期会话令牌文件（每次运行重新生成，含明文 token）
+stage01/out/conn-info.json
+
+# 截图证据（体积大，可由 run-tests.ps1 重新生成）
+stage01/out/*.bmp
+stage01/out/*.png

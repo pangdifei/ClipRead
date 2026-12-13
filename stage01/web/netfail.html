@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>ClipRead Stage 0.1 — Network Failure Test</title>
+<style>
+  body { font-family: Consolas, "Microsoft YaHei", monospace; font-size:13px; margin:16px; background:#111; color:#ddd; }
+  #log { white-space:pre-wrap; background:#000; border:1px solid #444; padding:8px; }
+  .PASS { color:#6f6; font-weight:bold; } .FAIL { color:#f66; font-weight:bold; }
+</style>
+</head>
+<body>
+<h1>网络异常反馈测试（DNS 黑洞 + App Mode）</h1>
+<div id="log"></div>
+<script>
+"use strict";
+const lines = [];
+const log = m => { lines.push(m); document.getElementById("log").textContent = lines.join("\n"); };
+const tests = [];
+const params = new URLSearchParams(location.search);
+const TOKEN = params.get("token") || "";
+
+function test(item, result, detail) {
+  tests.push({ item, result, detail: String(detail || "") });
+  log(`${result} ${item} — ${detail}`);
+}
+
+function connectWS() {
+  return new Promise((resolve, reject) => {
+    const s = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(TOKEN)}`);
+    const t = setTimeout(() => reject(new Error("timeout")), 8000);
+    s.onopen = () => { clearTimeout(t); resolve(s); };
+    s.onerror = () => { clearTimeout(t); reject(new Error("error")); };
+  });
+}
+
+function rpc(s, method, params) {
+  return new Promise((resolve, reject) => {
+    const id = Math.floor(Math.random() * 1e9);
+    const onMsg = ev => {
+      let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.id === id) { s.removeEventListener("message", onMsg); m.error ? reject(new Error(m.error.message)) : resolve(m.result); }
+    };
+    s.addEventListener("message", onMsg);
+    s.send(JSON.stringify({ id, method, params: params || {} }));
+    setTimeout(() => { s.removeEventListener("message", onMsg); reject(new Error("rpc timeout")); }, 8000);
+  });
+}
+
+function voicesReady(timeoutMs = 6000) {
+  return new Promise(resolve => {
+    let v = speechSynthesis.getVoices();
+    if (v.length) return resolve(v);
+    const onChange = () => {
+      const x = speechSynthesis.getVoices();
+      if (x.length) { clearTimeout(t); speechSynthesis.removeEventListener("voiceschanged", onChange); resolve(x); }
+    };
+    const t = setTimeout(() => { speechSynthesis.removeEventListener("voiceschanged", onChange); resolve(speechSynthesis.getVoices()); }, timeoutMs);
+    speechSynthesis.addEventListener("voiceschanged", onChange);
+  });
+}
+
+// 在线语音朗读：断网时应报 synthesis-failed（不是静默成功）
+function speakExpectFail(text) {
+  return new Promise(resolve => {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    const zh = speechSynthesis.getVoices().find(v => /^zh/i.test(v.lang) && v.localService === false)
+            || speechSynthesis.getVoices().find(v => /^zh/i.test(v.lang));
+    if (zh) u.voice = zh;
+    const t0 = performance.now();
+    let started = false;
+    u.onstart = () => { started = true; log(`onstart（意外：断网仍开始朗读）voice=${u.voice ? u.voice.name : "默认"}`); };
+    u.onend = () => resolve({ ev: "end", started, ms: Math.round(performance.now() - t0) });
+    u.onerror = e => resolve({ ev: "error:" + e.error, started, ms: Math.round(performance.now() - t0) });
+    speechSynthesis.speak(u);
+    setTimeout(() => resolve({ ev: started ? "no-event" : "timeout-no-onstart", started, ms: Math.round(performance.now() - t0) }), 12000);
+  });
+}
+
+async function run() {
+  log(`token len=${TOKEN.length}`);
+
+  // 1) 页面来自 loopback，WS 应可正常连接（不受 DNS 黑洞影响）
+  let ws = null;
+  try {
+    ws = await connectWS();
+    test("ws-connect-under-blackhole", "PASS", "loopback 连接不受断网影响");
+  } catch (e) {
+    test("ws-connect-under-blackhole", "FAIL", e.message);
+  }
+
+  // 2) 语音枚举：列表来自缓存，断网时仍应有在线语音（不能据此判断网络）
+  const voices = await voicesReady();
+  const online = voices.filter(v => v.localService === false);
+  test("tts-voice-list-cached", "PASS",
+       `total=${voices.length} online=${online.length}（断网时列表仍存在，属预期）`);
+
+  // 3) 朗读：在线语音必须明确报错
+  const r = await speakExpectFail("网络异常测试：这段朗读在断网时应当失败。");
+  const failed = r.ev === "error:synthesis-failed" || r.ev === "error:network" || r.ev.startsWith("error:");
+  test("tts-online-error-reported", failed ? "PASS" : "FAIL",
+       JSON.stringify(r) + (failed ? "（在线语音明确报错，未静默成功）" : "（断网却未报错，需人工确认断网是否生效）"));
+
+  // 4) 先上报，上报完成后再请求关闭窗口
+  //    （顺序必须是 report → close：先关窗会销毁页面，POST 可能发不出去）
+  const payload = { phase: "netfail", env: { ua: navigator.userAgent, onlineVoices: online.length }, tests, log: lines.slice() };
+  try {
+    await fetch("/report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    log("已上报");
+  } catch (e) { log("上报失败 " + e.message); }
+
+  if (ws) {
+    try {
+      await rpc(ws, "window.close");
+      log("上报完成后已请求关闭窗口（关闭结果由宿主 exit 字段判定）");
+    } catch (e) {
+      log("window.close 失败: " + e.message);
+    }
+  }
+}
+window.addEventListener("load", () => run().catch(e => log("FATAL " + e)));
+</script>
+</body>
+</html>

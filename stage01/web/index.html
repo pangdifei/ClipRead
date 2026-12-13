@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>ClipRead Stage 0.1 — Integration Proof</title>
+<style>
+  body { font-family: Consolas, "Microsoft YaHei", monospace; font-size:13px; margin:16px; background:#111; color:#ddd; }
+  h1 { font-size:16px; color:#6cf; }
+  table { border-collapse:collapse; width:100%; margin-top:8px; }
+  th,td { border:1px solid #444; padding:3px 6px; text-align:left; vertical-align:top; }
+  th { background:#222; color:#8cf; }
+  .PASS { color:#6f6; font-weight:bold; }
+  .FAIL { color:#f66; font-weight:bold; }
+  .mut { color:#999; }
+  #log { white-space:pre-wrap; background:#000; border:1px solid #444; padding:8px; margin-top:8px; max-height:300px; overflow:auto; }
+  #status { margin-top:6px; color:#fc6; }
+</style>
+</head>
+<body>
+<h1>ClipRead Stage 0.1 — Edge App Mode Integration Proof</h1>
+<div id="status">initializing…</div>
+<table id="tbl"><thead><tr><th style="width:300px">测试项</th><th style="width:70px">结果</th><th>说明</th></tr></thead><tbody></tbody></table>
+<div id="log"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const lines = [];
+function log(m) {
+  const t = new Date().toISOString().substr(11, 12);
+  lines.push(`[${t}] ${m}`);
+  $("log").textContent = lines.join("\n");
+  $("log").scrollTop = $("log").scrollHeight;
+}
+const tests = [];
+function test(item, result, detail) {
+  tests.push({ item, result, detail: String(detail || "") });
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td></td><td class="${result}">${result}</td><td class="mut"></td>`;
+  tr.children[0].textContent = item;
+  tr.children[2].textContent = String(detail || "");
+  $("tbl").querySelector("tbody").appendChild(tr);
+  log(`${result} ${item} — ${detail}`);
+}
+
+const params = new URLSearchParams(location.search);
+const TOKEN = params.get("token") || "";
+const PHASE = params.get("phase") || "main";
+const WS_URL = `ws://${location.host}/ws?token=${encodeURIComponent(TOKEN)}`;
+const EXPECTED_CLIPBOARD = "ClipRead剪贴板测试-ABC12345";
+
+// ---------------------------------------------------------------------------
+// RPC 客户端
+// ---------------------------------------------------------------------------
+let ws = null;
+let wsOpen = false;
+let nextId = 1;
+const pending = new Map();
+
+function connectWS(url) {
+  return new Promise((resolve, reject) => {
+    const sock = new WebSocket(url);
+    const timer = setTimeout(() => { try { sock.close(); } catch(e){} reject(new Error("ws timeout")); }, 10000);
+    sock.onopen = () => { clearTimeout(timer); resolve(sock); };
+    sock.onerror = () => { clearTimeout(timer); reject(new Error("ws error")); };
+    sock.onclose = ev => { clearTimeout(timer); if (!wsOpen) reject(new Error("ws closed code=" + ev.code)); };
+  });
+}
+
+function attachRPC(sock) {
+  sock.onmessage = ev => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch (e) { log("bad json from host: " + ev.data); return; }
+    if (msg.id != null && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(Object.assign(new Error(msg.error.message), msg.error));
+      else resolve(msg.result);
+    }
+  };
+}
+
+function rpc(sock, method, paramsObj) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    sock.send(JSON.stringify({ id, method, params: paramsObj || {} }));
+    setTimeout(() => {
+      if (pending.has(id)) { pending.delete(id); reject(new Error("rpc timeout: " + method)); }
+    }, 10000);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 语音工具
+// ---------------------------------------------------------------------------
+function voicesReady(timeoutMs = 6000) {
+  return new Promise(resolve => {
+    let v = speechSynthesis.getVoices();
+    if (v.length) return resolve(v);
+    log("getVoices() 首次为空，等待 voiceschanged…");
+    const onChange = () => {
+      const x = speechSynthesis.getVoices();
+      if (x.length) { clearTimeout(t); speechSynthesis.removeEventListener("voiceschanged", onChange); resolve(x); }
+    };
+    const t = setTimeout(() => { speechSynthesis.removeEventListener("voiceschanged", onChange); resolve(speechSynthesis.getVoices()); }, timeoutMs);
+    speechSynthesis.addEventListener("voiceschanged", onChange);
+  });
+}
+
+let VOICES = [];
+function pickVoice(langRe, online) {
+  let v = VOICES.find(x => langRe.test(x.lang) && x.localService === online);
+  if (!v) v = VOICES.find(x => langRe.test(x.lang));
+  return v || VOICES[0] || null;
+}
+
+function speakOnce(text, label, voice) {
+  return new Promise(resolve => {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    if (voice) u.voice = voice;
+    u.lang = voice ? voice.lang : "zh-CN";
+    const t0 = performance.now();
+    let started = false;
+    u.onstart = () => { started = true; log(`${label}: onstart ${Math.round(performance.now()-t0)}ms`); };
+    u.onend = () => resolve({ ok: started, ev: "end", ms: Math.round(performance.now()-t0) });
+    u.onerror = e => resolve({ ok: false, ev: "error:" + e.error, ms: Math.round(performance.now()-t0) });
+    speechSynthesis.speak(u);
+    setTimeout(() => { if (!started) resolve({ ok: false, ev: "timeout-no-onstart" }); }, 8000);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 句子级调度器（Stage 0.1 核心实验：不依赖 pause()，按句子边界调度）
+// ---------------------------------------------------------------------------
+class SentenceReader {
+  constructor() {
+    this.rev = 0;          // 任务代次：新任务递增，旧任务事件全部失效
+    this.queue = [];
+    this.idx = 0;
+    this.hold = false;     // 暂停请求（不调用 speechSynthesis.pause）
+    this.voice = null;
+    this.events = [];      // {rev, idx, ev, t}
+    this.lastEnd = 0;
+    this.gaps = [];        // 句间隔 ms（onstart - 上一句 onend）
+    this.stoppedIdx = -1;
+  }
+  _record(idx, ev) {
+    this.events.push({ rev: this.rev, idx, ev, t: Math.round(performance.now()) });
+  }
+  play(sentences, voice) {
+    this.rev++;
+    this.queue = sentences.slice();
+    this.idx = 0;
+    this.hold = false;
+    this.voice = voice;
+    this.events = [];
+    this.gaps = [];
+    this.lastEnd = 0;
+    const rev = this.rev;
+    speechSynthesis.cancel();
+    log(`reader: 新任务 rev=${rev} 句数=${this.queue.length}`);
+    // Chromium 竞态加固：cancel() 异步生效，同 tick 立即 speak() 可能被连带吞掉
+    // （实测偶发首句零 onstart）。延迟一帧提交首句；rev 守卫保证旧任务不会插入。
+    setTimeout(() => this._submit(rev), 100);
+    return rev;
+  }
+  _submit(rev) {
+    if (rev !== this.rev) return;                 // 旧任务：不再提交
+    if (this.hold) { this.stoppedIdx = this.idx; log(`reader: 暂停生效，停在第 ${this.idx} 句前`); return; }
+    if (this.idx >= this.queue.length) { this._record(-1, "all-done"); log("reader: 全部读完"); return; }
+    const myIdx = this.idx;
+    const u = new SpeechSynthesisUtterance(this.queue[myIdx]);
+    if (this.voice) u.voice = this.voice;
+    u.lang = this.voice ? this.voice.lang : "zh-CN";
+    u.onstart = () => {
+      if (rev !== this.rev) return;
+      if (this.lastEnd) this.gaps.push(Math.round(performance.now() - this.lastEnd));
+      this._record(myIdx, "start");
+      log(`reader: 第 ${myIdx} 句 onstart`);
+    };
+    u.onend = () => {
+      this.lastEnd = performance.now();
+      if (rev !== this.rev) { this._record(myIdx, "end-stale"); return; }
+      this._record(myIdx, "end");
+      this.idx = myIdx + 1;
+      this._submit(rev);                          // 句子结束后再决定下一句
+    };
+    u.onerror = e => {
+      if (rev !== this.rev) { this._record(myIdx, "error-stale:" + e.error); return; }
+      this._record(myIdx, "error:" + e.error);
+      log(`reader: 第 ${myIdx} 句 onerror ${e.error}`);
+    };
+    speechSynthesis.speak(u);
+  }
+  pause() { this.hold = true; }                   // 不调用 pause()
+  resume() {
+    if (!this.hold) return;
+    this.hold = false;
+    this._submit(this.rev);
+  }
+  stop() { this.rev++; speechSynthesis.cancel(); log("reader: stop（rev++ + cancel）"); }
+}
+
+const reader = new SentenceReader();
+
+const SENTENCES = [
+  "第一句：复制一段文本，自动显示在阅读区。",
+  "第二句：用户决定什么时候开始朗读。",
+  "第三句：新文本替换时立即停止旧朗读。",
+  "第四句：当前缓存只在内存中存在，退出即丢弃。",
+  "第五句：This is an English sentence in the middle.",
+  "第六句：句子边界暂停是合理的产品折中方案。",
+  "第七句：连续提交多个语音单元需要测量它们之间的间隔。",
+  "第八句：全部读完之后应当触发 all-done 事件。"
+];
+
+function waitReaderDone(timeoutMs) {
+  return new Promise(resolve => {
+    const t0 = performance.now();
+    const timer = setInterval(() => {
+      const done = reader.events.some(e => e.ev === "all-done");
+      const failed = reader.events.some(e => e.ev && e.ev.startsWith("error:") && e.rev === reader.rev);
+      if (done || failed || performance.now() - t0 > timeoutMs) {
+        clearInterval(timer);
+        resolve(done);
+      }
+    }, 200);
+  });
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ---------------------------------------------------------------------------
+// 主流程
+// ---------------------------------------------------------------------------
+async function run() {
+  $("status").textContent = `phase=${PHASE} connecting…`;
+  log(`token len=${TOKEN.length} phase=${PHASE}`);
+
+  // 1) WebSocket 连接
+  let connectErr = "";
+  try {
+    ws = await connectWS(WS_URL);
+    wsOpen = true;
+    attachRPC(ws);
+    test("ws-connect", "PASS", WS_URL.replace(TOKEN, "***"));
+  } catch (e) {
+    connectErr = e.message;
+    test("ws-connect", "FAIL", connectErr);
+    // 无法继续核心测试，但仍上报
+    await report();
+    return;
+  }
+
+  // 2) ping 往返
+  try {
+    const t0 = performance.now();
+    const r = await rpc(ws, "ping");
+    test("rpc-ping", r.pong === true ? "PASS" : "FAIL",
+         `latency=${Math.round(performance.now()-t0)}ms serverTime=${r.serverTime}`);
+  } catch (e) { test("rpc-ping", "FAIL", e.message); }
+
+  // 恢复阶段（phase=restart）：只做快速回归，验证连接与语音仍可用
+  if (PHASE === "restart") {
+    VOICES = await voicesReady();
+    const online = VOICES.filter(v => v.localService === false);
+    test("restart-voice-enumeration", online.length > 0 ? "PASS" : "FAIL",
+         `total=${VOICES.length} online=${online.length}`);
+    const zh = pickVoice(/^zh/i, false);
+    const r = await speakOnce("恢复测试：语音仍然可用。", "restart-zh", zh);
+    test("restart-tts-still-works", r.ok && r.ev === "end" ? "PASS" : "FAIL", JSON.stringify(r));
+    $("status").textContent = "restart tests done — reporting…";
+    await report();
+    $("status").textContent = `RESTART TEST COMPLETE — phase=${PHASE}`;
+    log("已上报 /report (restart)");
+    return;
+  }
+
+  // 3) app.info
+  try {
+    const r = await rpc(ws, "app.info");
+    test("rpc-app-info", "PASS", JSON.stringify(r));
+  } catch (e) { test("rpc-app-info", "FAIL", e.message); }
+
+  // 4) 白名单拒绝
+  try {
+    await rpc(ws, "evil.exec", { cmd: "calc" });
+    test("rpc-whitelist-reject", "FAIL", "evil.exec 竟然被接受");
+  } catch (e) {
+    test("rpc-whitelist-reject", e.code === -32601 ? "PASS" : "FAIL",
+         `code=${e.code} msg=${e.message}`);
+  }
+
+  // 5) 剪贴板：先记录当前内容（信息项），再做原子回环 clipboard.roundTrip（同一 RPC 内
+  //    set→read，微秒级窗口）。本机实测存在外部程序在读取时刻改写剪贴板的干扰
+  //    （三轮分别读到外部链接/空值），单发 getText 的内容比对不可作为判定依据。
+  let beforeInfo = "";
+  try {
+    const b = await rpc(ws, "clipboard.getText");
+    beforeInfo = b.ok ? JSON.stringify((b.text || "").slice(0, 40)) : ("no-text:" + b.error);
+  } catch (e) { beforeInfo = "rpc-error:" + e.message; }
+  try {
+    const rt = await rpc(ws, "clipboard.roundTrip", { text: EXPECTED_CLIPBOARD });
+    // 回环成功后立刻用独立 RPC 普通读一次（贴近产品路径：他方写入、宿主读取）
+    let post = null;
+    try { post = await rpc(ws, "clipboard.getText"); } catch (e) { post = { ok: false, error: e.message }; }
+    const postMatch = post.ok && post.text === EXPECTED_CLIPBOARD;
+    const ok = rt.ok === true && rt.match === true;
+    test("clipboard-utf8-roundtrip", ok ? "PASS" : "FAIL",
+         `write=${rt.written} readLen=${(rt.read || "").length} match=${rt.match}` +
+         ` postRead=${postMatch ? "match" : "differs:" + JSON.stringify((post.text || post.error || "").slice(0, 40))}` +
+         ` before=${beforeInfo}` + (rt.error ? ` error=${rt.error}` : ""));
+  } catch (e) { test("clipboard-utf8-roundtrip", "FAIL", e.message); }
+
+  // 6) 窗口 RPC：getState / minimize / restore / topmost / setBounds
+  let origBounds = null;
+  try {
+    const s0 = await rpc(ws, "window.getState");
+    origBounds = { left: s0.left, top: s0.top, width: s0.width, height: s0.height };
+    test("rpc-window-getState", s0.ok ? "PASS" : "FAIL",
+         `title=${s0.title} rect=${s0.left},${s0.top},${s0.width}x${s0.height} topmost=${s0.topmost}`);
+
+    const m = await rpc(ws, "window.minimize");
+    const wasMin = m.minimized === true;
+    const r2 = await rpc(ws, "window.restore");
+    test("rpc-window-minimize-restore", wasMin && r2.minimized === false ? "PASS" : "FAIL",
+         `minimizedAfter=${m.minimized} restored=${r2.minimized === false}`);
+
+    const on = await rpc(ws, "window.setAlwaysOnTop", { on: true });
+    const off = await rpc(ws, "window.setAlwaysOnTop", { on: false });
+    test("rpc-window-always-on-top", on.topmost === true && off.topmost === false ? "PASS" : "FAIL",
+         `on=${on.topmost} off=${off.topmost}`);
+
+    const b = await rpc(ws, "window.setBounds", { left: 420, top: 260, width: 840, height: 580 });
+    const okBounds = Math.abs(b.left - 420) <= 8 && Math.abs(b.top - 260) <= 8 &&
+                     Math.abs(b.width - 840) <= 8 && Math.abs(b.height - 580) <= 8;
+    test("rpc-window-setBounds", okBounds ? "PASS" : "FAIL",
+         `got=${b.left},${b.top},${b.width}x${b.height}`);
+    if (origBounds) {
+      await rpc(ws, "window.setBounds", origBounds);
+      log("窗口已还原为初始尺寸");
+    }
+  } catch (e) { test("rpc-window-*", "FAIL", e.message); }
+
+  // 7) 超大消息：独立连接发送 >64KB，预期被服务端以 1009 关闭
+  try {
+    const big = await new Promise(resolve => {
+      const s = new WebSocket(WS_URL);
+      let closed = null;
+      const timer = setTimeout(() => resolve({ closed, timeout: true }), 8000);
+      s.onopen = () => {
+        const blob = "x".repeat(100 * 1024);
+        s.send(JSON.stringify({ id: 1, method: "ping", params: { blob } }));
+        log("oversize: 已发送 100KB 帧，等待服务端处理");
+      };
+      s.onclose = ev => { clearTimeout(timer); closed = ev.code; resolve({ closed: ev.code }); };
+      s.onerror = () => { log("oversize: socket error"); };
+    });
+    const code = big.closed;
+    // 期望 1009（消息过大）；1006（连接被直接重置）也算服务端主动拒绝
+    const ok = code === 1009 || code === 1006;
+    test("ws-oversize-frame-rejected", ok ? "PASS" : "FAIL",
+         `closeCode=${code}（期望 1009，1006 亦可接受）timeout=${!!big.timeout}`);
+  } catch (e) { test("ws-oversize-frame-rejected", "FAIL", e.message); }
+
+  // 8) 错误令牌连接：预期握手失败
+  try {
+    const bad = await new Promise(resolve => {
+      const s = new WebSocket(`ws://${location.host}/ws?token=wrong-token-abc`);
+      const timer = setTimeout(() => resolve({ err: "timeout" }), 6000);
+      s.onopen = () => { clearTimeout(timer); resolve({ opened: true }); };
+      s.onerror = () => { clearTimeout(timer); resolve({ err: "error" }); };
+      s.onclose = ev => { clearTimeout(timer); resolve({ closed: ev.code }); };
+    });
+    test("ws-bad-token-rejected", bad.opened ? "FAIL" : "PASS", JSON.stringify(bad));
+  } catch (e) { test("ws-bad-token-rejected", "PASS", "rejected: " + e.message); }
+
+  // 9) 语音枚举（App Mode 下复测在线语音）
+  VOICES = await voicesReady();
+  const online = VOICES.filter(v => v.localService === false);
+  const local = VOICES.filter(v => v.localService === true);
+  test("tts-voice-enumeration", online.length > 0 ? "PASS" : "FAIL",
+       `total=${VOICES.length} online=${online.length} local=${local.length}`);
+
+  // 10) 中/英文在线朗读
+  const zh = pickVoice(/^zh/i, false);
+  const en = pickVoice(/^en-US$/i, false);
+  let r = await speakOnce("ClipRead 集成验证：这是一段中文朗读。", "zh", zh);
+  test("tts-zh-online", r.ok && r.ev === "end" ? "PASS" : "FAIL", JSON.stringify(r));
+  r = await speakOnce("This is an English integration speech test.", "en", en);
+  test("tts-en-online", r.ok && r.ev === "end" ? "PASS" : "FAIL", JSON.stringify(r));
+
+  // 11) 句子级调度：完整朗读 + 句间隔
+  {
+    const rev = reader.play(SENTENCES, zh);
+    const done = await waitReaderDone(90000);
+    const starts = reader.events.filter(e => e.ev === "start" && e.rev === rev).length;
+    const gaps = reader.gaps;
+    const avg = gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : -1;
+    const max = gaps.length ? Math.max(...gaps) : -1;
+    test("sentence-play-all", done && starts === SENTENCES.length ? "PASS" : "FAIL",
+         `done=${done} starts=${starts}/${SENTENCES.length} gaps=${JSON.stringify(gaps)} avg=${avg}ms max=${max}ms`);
+  }
+
+  // 12) 句子边界暂停：朗读中请求暂停 → 当前句读完即停，不再提交下一句
+  {
+    const rev = reader.play(SENTENCES, zh);
+    await sleep(4500);              // 让它读到第 2~3 句
+    reader.pause();
+    const idxAtPause = reader.idx;
+    await sleep(4000);              // 等待当前句结束 + 观察期
+    const speakingAfter = speechSynthesis.speaking;
+    const newStartsAfterPause = reader.events.filter(e =>
+      e.ev === "start" && e.rev === rev && e.idx > idxAtPause + 1).length;
+    const stopped = reader.stoppedIdx;
+    const noNew = !speakingAfter && newStartsAfterPause === 0 && stopped >= 0;
+    test("sentence-pause-at-boundary", noNew ? "PASS" : "FAIL",
+         `idxAtPause=${idxAtPause} stoppedIdx=${stopped} speakingAfter=${speakingAfter} newStarts=${newStartsAfterPause}`);
+
+    // 继续：从下一句开始，直到读完
+    reader.resume();
+    const done = await waitReaderDone(90000);
+    const afterResume = reader.events.filter(e => e.ev === "start" && e.rev === rev && e.idx > stopped).length;
+    test("sentence-resume-continues", done && afterResume > 0 ? "PASS" : "FAIL",
+         `done=${done} startsAfterResume=${afterResume} stoppedIdx=${stopped}`);
+    reader.stop();
+    await sleep(500);
+  }
+
+  // 13) 立即停止
+  {
+    const rev = reader.play(SENTENCES, zh);
+    await sleep(3000);
+    const t0 = performance.now();
+    reader.stop();
+    // 轮询直到 speaking 变为 false（真实停止延迟）
+    let stopLatency = -1;
+    for (let i = 0; i < 100; i++) {
+      if (!speechSynthesis.speaking) { stopLatency = Math.round(performance.now() - t0); break; }
+      await sleep(50);
+    }
+    await sleep(1000); // 观察期：确认没有新句启动
+    const speaking = speechSynthesis.speaking;
+    const lateStarts = reader.events.filter(e => e.ev === "start" && e.rev === rev).length;
+    test("sentence-stop-immediate", !speaking && stopLatency >= 0 ? "PASS" : "FAIL",
+         `stopLatency=${stopLatency}ms speakingAfter=${speaking} startsBeforeStop=${lateStarts}`);
+  }
+
+  // 14) 新文本替换：旧任务被取消，旧事件不污染新任务
+  {
+    const revA = reader.play(SENTENCES, zh);
+    await sleep(3000);
+    const revB = reader.play(["替换后的第一句：新内容立即接管朗读。", "替换后的第二句：旧任务不会继续。"], zh);
+    await sleep(6000);
+    const staleEnds = reader.events.filter(e => e.rev === revA && e.ev === "end").length;
+    const staleStartsAfterB = reader.events.filter(e => e.rev === revA && e.ev === "start" &&
+                                                       e.t > reader.events.find(x => x.rev === revB && x.ev === "start")?.t).length;
+    const bStarts = reader.events.filter(e => e.rev === revB && e.ev === "start").length;
+    const bDone = reader.events.some(e => e.rev === revB && e.ev === "all-done");
+    const ok = staleEnds === 0 && staleStartsAfterB === 0 && bStarts >= 1;
+    test("sentence-replace-cancels-old", ok ? "PASS" : "FAIL",
+         `revA=${revA} staleEnds=${staleEnds} staleStartsAfterB=${staleStartsAfterB} bStarts=${bStarts} bDone=${bDone}`);
+    reader.stop();
+    await sleep(500);
+  }
+
+  $("status").textContent = "tests finished — reporting…";
+  await report();
+  $("status").textContent = `TEST COMPLETE — phase=${PHASE}，等待宿主处理`;
+  log("已上报 /report");
+}
+
+async function report() {
+  const payload = {
+    phase: PHASE,
+    env: {
+      ua: navigator.userAgent,
+      href: location.href.replace(TOKEN, "***"),
+      voiceCount: VOICES.length,
+      onlineVoices: VOICES.filter(v => v.localService === false).length,
+      localVoices: VOICES.filter(v => v.localService === true).length
+    },
+    tests,
+    readerEvents: reader.events,
+    readerGaps: reader.gaps,
+    log: lines.slice()
+  };
+  try {
+    await fetch("/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+  } catch (e) {
+    log("上报失败: " + e.message);
+  }
+}
+
+window.addEventListener("load", () => { run().catch(e => { log("FATAL " + (e && e.stack || e)); test("run", "FAIL", String(e)); report(); }); });
+</script>
+</body>
+</html>
