@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipRead 自动朗读可行性实验（Stage 2 需求 2.1）</title>
+<!-- 测试专用页面：非产品 UI。只加载 rpc.js（由驱动 staging），朗读用裸
+     speechSynthesis.speak()，触发源是剪贴板事件（WM_CLIPBOARDUPDATE，非手势）。
+     判定铁律：以 utterance 事件为准（onstart/onend/onerror）；speak() 提交后
+     6 秒无任何事件记为 NO_EVENT（不算成功）。navigator.userActivation 仅作
+     机制探针记录，不作为许可证据。本页不写剪贴板、不使用任何存储 API
+     （window.name 仅作 reload 相位标记，同 Stage 1 clip 测试先例）。 -->
+<style nonce="__CLIPREAD_NONCE__">
+  body { font-family:"Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#161619; color:#e8e8ea; }
+  header { padding:12px 18px; background:#242429; border-bottom:1px solid #333; }
+  h1 { font-size:15px; margin:0 0 4px; }
+  #hint { font-size:12px; color:#9ecbff; }
+  #status { font-size:16px; font-weight:600; margin-top:8px; min-height:22px; }
+  #warn { font-size:13px; color:#ffd479; margin-top:6px; }
+  #log { font-family:Consolas,monospace; font-size:11px; height:230px; overflow-y:auto;
+         background:#0f0f12; border:1px solid #333; border-radius:6px; padding:8px;
+         white-space:pre-wrap; margin:12px 18px; }
+  .ok { color:#7ede8a; } .bad { color:#ff8f8f; } .dim { color:#8a8a92; } .warn { color:#ffd479; }
+  #unlockBar { padding:0 18px 18px; }
+  #btnUnlock { font-size:16px; padding:12px 26px; background:#2f6fed; color:#fff; border:0;
+               border-radius:6px; cursor:pointer; display:none; }
+  #btnUnlock:disabled { background:#333; color:#777; cursor:default; }
+</style>
+<script nonce="__CLIPREAD_NONCE__">
+(function () {
+  "use strict";
+
+  var m = /token=([0-9a-f]{64})/.exec(location.hash || "");
+  var token = m ? m[1] : "";
+  // reload 相位标记（window.name 跨 reload 存活；非存储 API，同 clip 测试先例）
+  var PHASE2 = "clipread-autoplay-phase2";
+  var phase = (String(window.name || "") === PHASE2) ? 2 : 1;
+
+  var logEl = null, statusEl = null, warnEl = null, btn = null;
+
+  function p2(n) { return (n < 10 ? "0" : "") + n; }
+  function log(cls, text) {
+    if (!logEl) return;
+    var d = document.createElement("div");
+    var t = new Date();
+    d.className = cls;
+    d.textContent = p2(t.getHours()) + ":" + p2(t.getMinutes()) + ":" + p2(t.getSeconds()) +
+                    "." + ("000" + t.getMilliseconds()).slice(-3) + "  " + text;
+    logEl.appendChild(d);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function setStatus(t) { if (statusEl) statusEl.textContent = t; log("ok", "STATUS " + t); }
+  function setWarn(t) { if (warnEl) warnEl.textContent = t; }
+
+  // 上报：t 恒为上报时刻（合并字段后再写，防被场景记录里的 t 覆盖）
+  function report(scenario, fields) {
+    var rec = { ev: "report", phase: phase };
+    if (fields) for (var k in fields) rec[k] = fields[k];
+    rec.scenario = scenario;
+    rec.t = Date.now();
+    log("dim", "[" + scenario + "] " + (fields ? JSON.stringify(fields) : ""));
+    if (window.ClipRPC) ClipRPC.call("test.event", rec).catch(function () {});
+  }
+
+  // 机制探针（只记录，不作许可判定）
+  function probes() {
+    var ua = navigator.userActivation || {};
+    return {
+      hasBeenActive: !!ua.hasBeenActive,
+      isActive: !!ua.isActive,
+      hasFocus: document.hasFocus(),
+      visibility: document.visibilityState
+    };
+  }
+
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function waitConnected(timeoutMs) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function poll() {
+        if (ClipRPC.getState() === ClipRPC.State.CONNECTED) return resolve(true);
+        if (Date.now() - t0 >= timeoutMs) return resolve(false);
+        setTimeout(poll, 100);
+      })();
+    });
+  }
+
+  // ---------------------------------------------------------------
+  // 场景机器：每个场景一次裸 speak()，独立终态，NO_EVENT 超时兜底
+  // ---------------------------------------------------------------
+  var completed = {};   // name -> rec（已完成）
+  var waiters = {};     // name -> {resolve, reject, timer}
+  var busy = false;
+  var speakCalls = 0;
+  var lastOutcome = "";
+
+  function waitScenario(name, timeoutMs) {
+    if (completed[name]) return Promise.resolve(completed[name]);
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () {
+        delete waiters[name];
+        reject(new Error("scenario " + name + " timeout " + timeoutMs + "ms"));
+      }, timeoutMs);
+      waiters[name] = { resolve: resolve, reject: reject, timer: timer };
+    });
+  }
+
+  function runScenario(name, text) {
+    if (completed[name]) { report("fatal", { reason: "duplicate scenario", name: name }); return; }
+    if (busy) { report("fatal", { reason: "previous scenario still busy", want: name }); return; }
+    busy = true;
+
+    var rec = {
+      scenario: name,
+      textLen: text.length,
+      textPrefix: text.slice(0, 24),
+      speakCallsBefore: speakCalls,
+      probesAtSpeak: probes(),
+      events: []
+    };
+    var u = new SpeechSynthesisUtterance(text);
+    var done = false;
+
+    function finish(outcome) {
+      if (done) return;
+      done = true;
+      clearTimeout(tNoEvent);
+      clearTimeout(tStall);
+      rec.terminal = { outcome: outcome, t: Date.now() };
+      rec.probesAtTerminal = probes();
+      rec.speakT = speakT;
+      rec.speakDelta = speakCalls - rec.speakCallsBefore;
+      // 隔离：非干净终态（NO_EVENT / onstart 无 onend）先 cancel，避免污染下一场景
+      if (outcome !== "onstart-onend" && outcome.indexOf("onerror") !== 0) {
+        try { speechSynthesis.cancel(); } catch (e) {}
+      }
+      busy = false;
+      lastOutcome = outcome;
+      completed[name] = rec;
+      report(name, rec);
+      var w = waiters[name];
+      if (w) { delete waiters[name]; clearTimeout(w.timer); w.resolve(rec); }
+    }
+
+    var tNoEvent = setTimeout(function () {
+      if (!done) { rec.events.push({ ev: "no-event-timeout", t: Date.now() }); finish("NO_EVENT"); }
+    }, 6000);
+    var tStall = setTimeout(function () {
+      if (!done) { rec.events.push({ ev: "stall-timeout", t: Date.now() }); finish("onstart-noend"); }
+    }, 14000);
+
+    u.onstart = function () {
+      rec.events.push({ ev: "onstart", t: Date.now() });
+      clearTimeout(tNoEvent);   // 已有语音事件，NO_EVENT 判定解除
+    };
+    u.onend = function () {
+      rec.events.push({ ev: "onend", t: Date.now() });
+      finish("onstart-onend");
+    };
+    u.onerror = function (e) {
+      var err = (e && e.error) ? String(e.error) : "?";
+      rec.events.push({ ev: "onerror", t: Date.now(), error: err });
+      clearTimeout(tNoEvent);
+      finish("onerror:" + err);
+    };
+
+    speakCalls++;
+    var speakT = Date.now();
+    speechSynthesis.speak(u);
+    log("warn", "speak #" + speakCalls + " scenario=" + name + " (no gesture guaranteed by driver)");
+  }
+
+  // 剪贴板事件 → 场景分派（文本前缀 AP-<name> ）
+  var lastClipText = "";
+  function onClip(data) {
+    if (!data || typeof data.text !== "string" || data.text === "") return;
+    var mm = /^AP-([A-Z0-9]+) /.exec(data.text);
+    if (!mm) return;
+    // 同一文本的重复投递（宿主/系统层可能对一次复制发多次变更）只处理一次，
+    // 全部驱动文本互不相同，真实推送不会被这里吞掉。
+    if (data.text === lastClipText) {
+      report("dup-clip", { prefix: data.text.slice(0, 24) });
+      return;
+    }
+    lastClipText = data.text;
+    runScenario(mm[1], data.text);
+  }
+
+  // ---------------------------------------------------------------
+  // 解锁按钮（真实用户手势；只在对应场景前出现）
+  // ---------------------------------------------------------------
+  function showUnlock(label, onDone) {
+    // 手势元素缺失必须显式失败：静默调用 onDone() 会让解锁回调在零手势下
+    // 自动触发，整场实验退化为无手势基线（run 5816eb2d 的教训）。
+    if (!btn) { fatal("no-unlock-button"); return; }
+    btn.style.display = "inline-block";
+    btn.disabled = false;
+    btn.textContent = label;
+    btn.onclick = function () {
+      btn.disabled = true;
+      btn.style.display = "none";
+      onDone();
+    };
+  }
+
+  function fatal(reason) {
+    report("fatal", { reason: reason, probes: probes() });
+    report("done", { aborted: true });
+    if (window.ClipRPC) ClipRPC.call("test.done", {}).catch(function () {});
+  }
+
+  // ---------------------------------------------------------------
+  // 相位 1：A（无手势基线）→ 解锁 → B → F → C → reload
+  // ---------------------------------------------------------------
+  function phase1() {
+    (async function () {
+      var ok = await waitConnected(15000);
+      report("boot", { connected: ok, probes: probes() });
+      if (!ok) { fatal("ws-connect-timeout"); return; }
+      setStatus("场景 A 进行中：无任何手势，等待剪贴板文本…");
+      setWarn("⚠ 请勿点击页面任何位置，直到出现解锁按钮。");
+
+      var recA = await waitScenario("A", 30000);
+      setStatus("A 完成：" + recA.terminal.outcome + " — 请点击下方按钮解锁");
+      setWarn("此点击是 B/F/C 场景的唯一用户手势（点击后请勿再触碰页面）。");
+
+      showUnlock("解锁（B/F/C 用户手势）", function () {
+        report("unlock1", { probes: probes() });
+        setStatus("已解锁，等待 B（约 1 秒后由驱动推送）…");
+        setWarn("请勿点击；C 将在解锁 60 秒后推送。");
+
+        waitScenario("B", 30000).then(function (recB) {
+          setStatus("B 完成：" + recB.terminal.outcome + " — 等待 F");
+          return waitScenario("F", 30000);
+        }).then(function (recF) {
+          setStatus("F 完成：" + recF.terminal.outcome + " — 等待 C（解锁后 60 秒）");
+          return waitScenario("C", 90000);
+        }).then(function (recC) {
+          setStatus("C 完成：" + recC.terminal.outcome + " — 即将刷新页面");
+          report("reload-arm", { probes: probes() });
+          window.name = PHASE2;
+          setTimeout(function () { location.reload(); }, 300);
+        }).catch(function (e) { fatal(String(e && e.message ? e.message : e)); });
+      });
+    })().catch(function (e) { fatal(String(e && e.message ? e.message : e)); });
+  }
+
+  // ---------------------------------------------------------------
+  // 相位 2（reload 后）：D（刷新无手势基线）→ 解锁 → E1（失焦）→ E2（最小化）
+  // ---------------------------------------------------------------
+  function phase2() {
+    (async function () {
+      var ok = await waitConnected(20000);
+      report("boot2", { connected: ok, probes: probes() });
+      if (!ok) { fatal("ws-connect-timeout-phase2"); return; }
+      setStatus("场景 D 进行中：刷新后无手势，等待剪贴板文本…");
+      setWarn("⚠ 请勿点击页面任何位置，直到出现解锁按钮。");
+
+      var recD = await waitScenario("D", 30000);
+      setStatus("D 完成：" + recD.terminal.outcome + " — 请点击下方按钮解锁");
+      setWarn("此点击是 E1/E2 场景的用户手势；点击后驱动将自动切换窗口状态。");
+
+      showUnlock("解锁（E1/E2 用户手势）", function () {
+        report("unlock2", { probes: probes() });
+        // E1 = 可见但失焦。页面侧 window.blur() 在本 --app 窗口上实测无效
+        // （run 3：speak 时 hasFocus 仍为 true），主机制改为驱动侧
+        // AttachThreadInput 抢焦点（holder 小窗不完全遮挡 → visibility 保持
+        // visible）。此处 blur 保留为辅助尝试；判定只看 probes.hasFocus。
+        setTimeout(function () { window.blur(); }, 100);
+        setStatus("已解锁，驱动将先让本窗口失焦（E1），再最小化（E2）…");
+        setWarn("请勿操作鼠标键盘，等待 E1/E2 自动完成。");
+
+        waitScenario("E1", 30000).then(function (recE1) {
+          setStatus("E1 完成：" + recE1.terminal.outcome + " — 等待 E2（最小化）");
+          return waitScenario("E2", 30000);
+        }).then(function (recE2) {
+          setStatus("E2 完成：" + recE2.terminal.outcome + " — 实验结束");
+          setWarn("");
+          report("done", { aborted: false });
+          return ClipRPC.call("test.done", {});
+        }).then(function () {
+          log("ok", "test.done 已发送，宿主将清理退出");
+        }).catch(function (e) { fatal(String(e && e.message ? e.message : e)); });
+      });
+    })().catch(function (e) { fatal(String(e && e.message ? e.message : e)); });
+  }
+
+  // ---------------------------------------------------------------
+  function injectScript(src, onload) {
+    var s = document.createElement("script");
+    s.src = src;
+    s.async = false;
+    s.onload = onload;
+    s.onerror = function () { fatal("script-load-failed:" + src); };
+    document.head.appendChild(s);
+  }
+
+  // 脚本位于 <head> 同步执行时 <body> 尚未解析：元素查找必须等 DOM 就绪，
+  // 否则 btn/logEl 全为 null，解锁按钮永不渲染（run 5816eb2d 教训）。
+  function boot() {
+    logEl = document.getElementById("log");
+    statusEl = document.getElementById("status");
+    warnEl = document.getElementById("warn");
+    btn = document.getElementById("btnUnlock");
+    if (!window.speechSynthesis) { fatal("no-speechSynthesis"); return; }
+    injectScript("/js/rpc.js?token=" + token, function () {
+      ClipRPC.on("clipboard.changed", onClip);
+      ClipRPC.connect("ws://" + location.host + "/ws?token=" + token);
+      log("ok", "rpc 已加载并连接，phase=" + phase);
+      if (phase === 2) phase2(); else phase1();
+    });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+</head>
+<body>
+<header>
+  <h1>ClipRead Stage 2 需求 2.1 — 自动朗读可行性实验（真实 Edge，无 autoplay 参数）</h1>
+  <div id="hint">触发链：PowerShell 写剪贴板 → WM_CLIPBOARDUPDATE → Host → clipboard.changed → 裸 speak()。全程仅两次点击。</div>
+  <div id="status">正在初始化…</div>
+  <div id="warn"></div>
+</header>
+<div id="unlockBar"><button id="btnUnlock"></button></div>
+<div id="log"></div>
+</body>
+</html>

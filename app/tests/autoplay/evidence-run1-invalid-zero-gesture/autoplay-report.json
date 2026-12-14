@@ -1,0 +1,330 @@
+﻿{
+    "stage":  "2.1",
+    "runId":  "5816eb2d",
+    "overall":  "FAIL",
+    "exitCode":  0,
+    "pass":  9,
+    "total":  14,
+    "verdict":  "H3",
+    "verdictWhy":  "B not started after gesture (onerror:not-allowed) -\u003e clipboard-triggered speech blocked even with prior gesture",
+    "evidenceNote":  "B failed -\u003e F and C are diagnostic data only (per frozen rule), not success-path evidence.",
+    "e1Outcome":  "onerror:not-allowed",
+    "e2Outcome":  "onerror:not-allowed",
+    "edgeLaunch":  "EDGE_LAUNCH pid=10104 args=\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --app=\"http://127.0.0.1:6074/#\u003cfragment-stripped\u003e\" --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --no-first-run --no-default-browser-check --disable-background-mode --window-size=1000,760 --window-position=100,100",
+    "unlock1T":  1797226583412,
+    "gapBms":  4145,
+    "gapFms":  4450,
+    "gapCms":  60065,
+    "checks":  [
+                   {
+                       "name":  "boot: connected, zero activation before A",
+                       "ok":  true,
+                       "detail":  "{\"ev\":\"report\",\"phase\":1,\"connected\":true,\"probes\":{\"hasBeenActive\":false,\"isActive\":false,\"hasFocus\":true,\"visibility\":\"hidden\"},\"scenario\":\"boot\",\"t\":1797226581696}"
+                   },
+                   {
+                       "name":  "A baseline: no-gesture speak NOT started (not-allowed/NO_EVENT)",
+                       "ok":  true,
+                       "detail":  "outcome=onerror:not-allowed"
+                   },
+                   {
+                       "name":  "ordering: unlock1 click after A terminal",
+                       "ok":  false,
+                       "detail":  "unlock1.t=1797226583412 A.terminal.t=1797226583412"
+                   },
+                   {
+                       "name":  "B: started within 5s of gesture, single submit",
+                       "ok":  false,
+                       "detail":  "outcome=onerror:not-allowed gapMs=4145 speakDelta=1"
+                   },
+                   {
+                       "name":  "F: independent submit after B terminal, single speak",
+                       "ok":  false,
+                       "detail":  "outcome=onerror:not-allowed gapMs=4450 speakT=1797226587862 B.terminal.t=1797226587557"
+                   },
+                   {
+                       "name":  "C: pushed \u003e=59s after unlock1, single submit",
+                       "ok":  false,
+                       "detail":  "outcome=onerror:not-allowed gapMs=60065 speakDelta=1"
+                   },
+                   {
+                       "name":  "boot2: zero activation after reload",
+                       "ok":  true,
+                       "detail":  "{\"ev\":\"report\",\"phase\":2,\"connected\":true,\"probes\":{\"hasBeenActive\":false,\"isActive\":false,\"hasFocus\":false,\"visibility\":\"hidden\"},\"scenario\":\"boot2\",\"t\":1797226645713}"
+                   },
+                   {
+                       "name":  "D: post-reload no-gesture speak NOT started, no activation",
+                       "ok":  true,
+                       "detail":  "outcome=onerror:not-allowed hasBeenActive=False"
+                   },
+                   {
+                       "name":  "ordering: unlock2 click after D terminal",
+                       "ok":  false,
+                       "detail":  "unlock2.t=1797226646977 D.terminal.t=1797226646977"
+                   },
+                   {
+                       "name":  "E1: focus actually lost at speak time (hasFocus=false), terminal recorded",
+                       "ok":  true,
+                       "detail":  "outcome=onerror:not-allowed hasFocus=False visibility=hidden"
+                   },
+                   {
+                       "name":  "E2: window minimized at speak time (visibility=hidden), terminal recorded",
+                       "ok":  true,
+                       "detail":  "outcome=onerror:not-allowed visibility=hidden hasFocus=False"
+                   },
+                   {
+                       "name":  "session completed: done reported, not aborted",
+                       "ok":  true,
+                       "detail":  "{\"ev\":\"report\",\"phase\":2,\"aborted\":false,\"scenario\":\"done\",\"t\":1797226674248}"
+                   },
+                   {
+                       "name":  "Edge launched WITHOUT autoplay-policy flag",
+                       "ok":  true,
+                       "detail":  "EDGE_LAUNCH pid=10104 args=\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --app=\"http://127.0.0.1:6074/#\u003cfragment-stripped\u003e\" --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --no-first-run --no-default-browser-check --disable-background-mode --window-size=1000,760 --window-position=100,100"
+                   },
+                   {
+                       "name":  "cleanup: no residual profile Edge processes",
+                       "ok":  true,
+                       "detail":  "profileEdge=0"
+                   }
+               ],
+    "records":  [
+                    {
+                        "ev":  "report",
+                        "phase":  1,
+                        "scenario":  "A",
+                        "textLen":  39,
+                        "textPrefix":  "AP-A 5816eb2d cold basel",
+                        "speakCallsBefore":  0,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  false,
+                                              "isActive":  false,
+                                              "hasFocus":  true,
+                                              "visibility":  "hidden"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onerror",
+                                           "t":  1797226583412,
+                                           "error":  "not-allowed"
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onerror:not-allowed",
+                                         "t":  1797226583412
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  false,
+                                                 "isActive":  false,
+                                                 "hasFocus":  true,
+                                                 "visibility":  "hidden"
+                                             },
+                        "speakT":  1797226583411,
+                        "speakDelta":  1,
+                        "t":  1797226583412
+                    },
+                    {
+                        "ev":  "report",
+                        "phase":  1,
+                        "scenario":  "B",
+                        "textLen":  39,
+                        "textPrefix":  "AP-B 5816eb2d right afte",
+                        "speakCallsBefore":  1,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  false,
+                                              "isActive":  false,
+                                              "hasFocus":  true,
+                                              "visibility":  "hidden"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onerror",
+                                           "t":  1797226587557,
+                                           "error":  "not-allowed"
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onerror:not-allowed",
+                                         "t":  1797226587557
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  false,
+                                                 "isActive":  false,
+                                                 "hasFocus":  true,
+                                                 "visibility":  "hidden"
+                                             },
+                        "speakT":  1797226587557,
+                        "speakDelta":  1,
+                        "t":  1797226587557
+                    },
+                    {
+                        "ev":  "report",
+                        "phase":  1,
+                        "scenario":  "F",
+                        "textLen":  40,
+                        "textPrefix":  "AP-F 5816eb2d independen",
+                        "speakCallsBefore":  2,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  false,
+                                              "isActive":  false,
+                                              "hasFocus":  true,
+                                              "visibility":  "hidden"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onerror",
+                                           "t":  1797226587862,
+                                           "error":  "not-allowed"
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onerror:not-allowed",
+                                         "t":  1797226587862
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  false,
+                                                 "isActive":  false,
+                                                 "hasFocus":  true,
+                                                 "visibility":  "hidden"
+                                             },
+                        "speakT":  1797226587862,
+                        "speakDelta":  1,
+                        "t":  1797226587862
+                    },
+                    {
+                        "ev":  "report",
+                        "phase":  1,
+                        "scenario":  "C",
+                        "textLen":  41,
+                        "textPrefix":  "AP-C 5816eb2d sixty seco",
+                        "speakCallsBefore":  3,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  false,
+                                              "isActive":  false,
+                                              "hasFocus":  false,
+                                              "visibility":  "hidden"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onerror",
+                                           "t":  1797226643477,
+                                           "error":  "not-allowed"
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onerror:not-allowed",
+                                         "t":  1797226643477
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  false,
+                                                 "isActive":  false,
+                                                 "hasFocus":  false,
+                                                 "visibility":  "hidden"
+                                             },
+                        "speakT":  1797226643477,
+                        "speakDelta":  1,
+                        "t":  1797226643477
+                    },
+                    {
+                        "ev":  "report",
+                        "phase":  2,
+                        "scenario":  "D",
+                        "textLen":  38,
+                        "textPrefix":  "AP-D 5816eb2d after relo",
+                        "speakCallsBefore":  0,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  false,
+                                              "isActive":  false,
+                                              "hasFocus":  false,
+                                              "visibility":  "hidden"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onerror",
+                                           "t":  1797226646977,
+                                           "error":  "not-allowed"
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onerror:not-allowed",
+                                         "t":  1797226646977
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  false,
+                                                 "isActive":  false,
+                                                 "hasFocus":  false,
+                                                 "visibility":  "hidden"
+                                             },
+                        "speakT":  1797226646977,
+                        "speakDelta":  1,
+                        "t":  1797226646977
+                    },
+                    {
+                        "ev":  "report",
+                        "phase":  2,
+                        "scenario":  "E1",
+                        "textLen":  31,
+                        "textPrefix":  "AP-E1 5816eb2d focus los",
+                        "speakCallsBefore":  1,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  false,
+                                              "isActive":  false,
+                                              "hasFocus":  false,
+                                              "visibility":  "hidden"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onerror",
+                                           "t":  1797226651727,
+                                           "error":  "not-allowed"
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onerror:not-allowed",
+                                         "t":  1797226651727
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  false,
+                                                 "isActive":  false,
+                                                 "hasFocus":  false,
+                                                 "visibility":  "hidden"
+                                             },
+                        "speakT":  1797226651727,
+                        "speakDelta":  1,
+                        "t":  1797226651727
+                    },
+                    {
+                        "ev":  "report",
+                        "phase":  2,
+                        "scenario":  "E2",
+                        "textLen":  32,
+                        "textPrefix":  "AP-E2 5816eb2d window mi",
+                        "speakCallsBefore":  2,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  false,
+                                              "isActive":  false,
+                                              "hasFocus":  false,
+                                              "visibility":  "hidden"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onerror",
+                                           "t":  1797226674247,
+                                           "error":  "not-allowed"
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onerror:not-allowed",
+                                         "t":  1797226674247
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  false,
+                                                 "isActive":  false,
+                                                 "hasFocus":  false,
+                                                 "visibility":  "hidden"
+                                             },
+                        "speakT":  1797226674247,
+                        "speakDelta":  1,
+                        "t":  1797226674247
+                    }
+                ]
+}

@@ -1,0 +1,348 @@
+﻿{
+    "stage":  "2.1",
+    "runId":  "0841310b",
+    "overall":  "PASS",
+    "exitCode":  0,
+    "pass":  14,
+    "total":  14,
+    "verdict":  "H1",
+    "verdictWhy":  "B and C (60s later) both started -\u003e sticky activation, gesture unlocks page lifetime",
+    "evidenceNote":  "",
+    "e1Outcome":  "onstart-onend",
+    "e2Outcome":  "onstart-onend",
+    "edgeLaunch":  "EDGE_LAUNCH pid=21932 args=\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --app=\"http://127.0.0.1:8934/#\u003cfragment-stripped\u003e\" --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --no-first-run --no-default-browser-check --disable-background-mode --window-size=1000,760 --window-position=100,100",
+    "unlock1T":  1797229190867,
+    "gapBms":  1461,
+    "gapFms":  8229,
+    "gapCms":  60039,
+    "checks":  [
+                   {
+                       "name":  "boot: connected, zero activation before A",
+                       "ok":  true,
+                       "detail":  "{\"ev\":\"report\",\"phase\":1,\"connected\":true,\"probes\":{\"hasBeenActive\":false,\"isActive\":false,\"hasFocus\":true,\"visibility\":\"hidden\"},\"scenario\":\"boot\",\"t\":1797229175352}"
+                   },
+                   {
+                       "name":  "A baseline: no-gesture speak NOT started (not-allowed/NO_EVENT)",
+                       "ok":  true,
+                       "detail":  "outcome=onerror:not-allowed"
+                   },
+                   {
+                       "name":  "ordering: unlock1 click after A terminal",
+                       "ok":  true,
+                       "detail":  "unlock1.t=1797229190867 A.terminal.t=1797229176781"
+                   },
+                   {
+                       "name":  "B: started within 5s of gesture, single submit",
+                       "ok":  true,
+                       "detail":  "outcome=onstart-onend gapMs=1461 speakDelta=1"
+                   },
+                   {
+                       "name":  "F: independent submit after B terminal, single speak",
+                       "ok":  true,
+                       "detail":  "outcome=onstart-onend gapMs=8229 speakT=1797229199096 B.terminal.t=1797229197815"
+                   },
+                   {
+                       "name":  "C: pushed \u003e=59s after unlock1, single submit",
+                       "ok":  true,
+                       "detail":  "outcome=onstart-onend gapMs=60039 speakDelta=1"
+                   },
+                   {
+                       "name":  "boot2: connected after reload, probes recorded (zero-activation expectation falsified)",
+                       "ok":  true,
+                       "detail":  "{\"ev\":\"report\",\"phase\":2,\"connected\":true,\"probes\":{\"hasBeenActive\":true,\"isActive\":false,\"hasFocus\":true,\"visibility\":\"visible\"},\"scenario\":\"boot2\",\"t\":1797229257662}"
+                   },
+                   {
+                       "name":  "D: post-reload baseline recorded (see report for falsified expectation)",
+                       "ok":  true,
+                       "detail":  "outcome=onstart-onend hasBeenActive=True"
+                   },
+                   {
+                       "name":  "ordering: unlock2 click after D terminal",
+                       "ok":  true,
+                       "detail":  "unlock2.t=1797229274718 D.terminal.t=1797229264570"
+                   },
+                   {
+                       "name":  "E1: focus actually lost at speak time (hasFocus=false), terminal recorded",
+                       "ok":  true,
+                       "detail":  "outcome=onstart-onend hasFocus=False visibility=visible"
+                   },
+                   {
+                       "name":  "E2: window minimized at speak time (visibility=hidden), terminal recorded",
+                       "ok":  true,
+                       "detail":  "outcome=onstart-onend visibility=hidden hasFocus=False"
+                   },
+                   {
+                       "name":  "session completed: done reported, not aborted",
+                       "ok":  true,
+                       "detail":  "{\"ev\":\"report\",\"phase\":2,\"aborted\":false,\"scenario\":\"done\",\"t\":1797229289543}"
+                   },
+                   {
+                       "name":  "Edge launched WITHOUT autoplay-policy flag",
+                       "ok":  true,
+                       "detail":  "EDGE_LAUNCH pid=21932 args=\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --app=\"http://127.0.0.1:8934/#\u003cfragment-stripped\u003e\" --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --no-first-run --no-default-browser-check --disable-background-mode --window-size=1000,760 --window-position=100,100"
+                   },
+                   {
+                       "name":  "cleanup: no residual profile Edge processes",
+                       "ok":  true,
+                       "detail":  "profileEdge=0"
+                   }
+               ],
+    "records":  [
+                    {
+                        "ev":  "report",
+                        "phase":  1,
+                        "scenario":  "A",
+                        "textLen":  39,
+                        "textPrefix":  "AP-A 0841310b cold basel",
+                        "speakCallsBefore":  0,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  false,
+                                              "isActive":  false,
+                                              "hasFocus":  true,
+                                              "visibility":  "hidden"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onerror",
+                                           "t":  1797229176781,
+                                           "error":  "not-allowed"
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onerror:not-allowed",
+                                         "t":  1797229176781
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  false,
+                                                 "isActive":  false,
+                                                 "hasFocus":  true,
+                                                 "visibility":  "hidden"
+                                             },
+                        "speakT":  1797229176780,
+                        "speakDelta":  1,
+                        "t":  1797229176781
+                    },
+                    {
+                        "ev":  "report",
+                        "phase":  1,
+                        "scenario":  "B",
+                        "textLen":  39,
+                        "textPrefix":  "AP-B 0841310b right afte",
+                        "speakCallsBefore":  1,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  true,
+                                              "isActive":  true,
+                                              "hasFocus":  true,
+                                              "visibility":  "visible"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onstart",
+                                           "t":  1797229192550
+                                       },
+                                       {
+                                           "ev":  "onend",
+                                           "t":  1797229197815
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onstart-onend",
+                                         "t":  1797229197815
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  true,
+                                                 "isActive":  false,
+                                                 "hasFocus":  true,
+                                                 "visibility":  "visible"
+                                             },
+                        "speakT":  1797229192328,
+                        "speakDelta":  1,
+                        "t":  1797229197815
+                    },
+                    {
+                        "ev":  "report",
+                        "phase":  1,
+                        "scenario":  "F",
+                        "textLen":  40,
+                        "textPrefix":  "AP-F 0841310b independen",
+                        "speakCallsBefore":  2,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  true,
+                                              "isActive":  false,
+                                              "hasFocus":  true,
+                                              "visibility":  "visible"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onstart",
+                                           "t":  1797229199135
+                                       },
+                                       {
+                                           "ev":  "onend",
+                                           "t":  1797229204770
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onstart-onend",
+                                         "t":  1797229204770
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  true,
+                                                 "isActive":  false,
+                                                 "hasFocus":  true,
+                                                 "visibility":  "visible"
+                                             },
+                        "speakT":  1797229199096,
+                        "speakDelta":  1,
+                        "t":  1797229204771
+                    },
+                    {
+                        "ev":  "report",
+                        "phase":  1,
+                        "scenario":  "C",
+                        "textLen":  41,
+                        "textPrefix":  "AP-C 0841310b sixty seco",
+                        "speakCallsBefore":  3,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  true,
+                                              "isActive":  false,
+                                              "hasFocus":  true,
+                                              "visibility":  "visible"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onstart",
+                                           "t":  1797229250943
+                                       },
+                                       {
+                                           "ev":  "onend",
+                                           "t":  1797229256867
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onstart-onend",
+                                         "t":  1797229256867
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  true,
+                                                 "isActive":  false,
+                                                 "hasFocus":  true,
+                                                 "visibility":  "visible"
+                                             },
+                        "speakT":  1797229250906,
+                        "speakDelta":  1,
+                        "t":  1797229256868
+                    },
+                    {
+                        "ev":  "report",
+                        "phase":  2,
+                        "scenario":  "D",
+                        "textLen":  38,
+                        "textPrefix":  "AP-D 0841310b after relo",
+                        "speakCallsBefore":  0,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  true,
+                                              "isActive":  false,
+                                              "hasFocus":  true,
+                                              "visibility":  "visible"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onstart",
+                                           "t":  1797229259055
+                                       },
+                                       {
+                                           "ev":  "onend",
+                                           "t":  1797229264569
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onstart-onend",
+                                         "t":  1797229264570
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  true,
+                                                 "isActive":  false,
+                                                 "hasFocus":  true,
+                                                 "visibility":  "visible"
+                                             },
+                        "speakT":  1797229259016,
+                        "speakDelta":  1,
+                        "t":  1797229264570
+                    },
+                    {
+                        "ev":  "report",
+                        "phase":  2,
+                        "scenario":  "E1",
+                        "textLen":  31,
+                        "textPrefix":  "AP-E1 0841310b focus los",
+                        "speakCallsBefore":  1,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  true,
+                                              "isActive":  true,
+                                              "hasFocus":  false,
+                                              "visibility":  "visible"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onstart",
+                                           "t":  1797229276638
+                                       },
+                                       {
+                                           "ev":  "onend",
+                                           "t":  1797229281871
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onstart-onend",
+                                         "t":  1797229281871
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  true,
+                                                 "isActive":  false,
+                                                 "hasFocus":  false,
+                                                 "visibility":  "visible"
+                                             },
+                        "speakT":  1797229276598,
+                        "speakDelta":  1,
+                        "t":  1797229281871
+                    },
+                    {
+                        "ev":  "report",
+                        "phase":  2,
+                        "scenario":  "E2",
+                        "textLen":  32,
+                        "textPrefix":  "AP-E2 0841310b window mi",
+                        "speakCallsBefore":  2,
+                        "probesAtSpeak":  {
+                                              "hasBeenActive":  true,
+                                              "isActive":  false,
+                                              "hasFocus":  false,
+                                              "visibility":  "hidden"
+                                          },
+                        "events":  [
+                                       {
+                                           "ev":  "onstart",
+                                           "t":  1797229284432
+                                       },
+                                       {
+                                           "ev":  "onend",
+                                           "t":  1797229289540
+                                       }
+                                   ],
+                        "terminal":  {
+                                         "outcome":  "onstart-onend",
+                                         "t":  1797229289540
+                                     },
+                        "probesAtTerminal":  {
+                                                 "hasBeenActive":  true,
+                                                 "isActive":  false,
+                                                 "hasFocus":  false,
+                                                 "visibility":  "hidden"
+                                             },
+                        "speakT":  1797229284395,
+                        "speakDelta":  1,
+                        "t":  1797229289540
+                    }
+                ]
+}

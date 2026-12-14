@@ -1,0 +1,22 @@
+﻿[13:36:17.609] SERVER listening on http://127.0.0.1:6074
+EDGE_LAUNCH pid=10104 args="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --app="http://127.0.0.1:6074/#<fragment-stripped>" --user-data-dir="C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile" --no-first-run --no-default-browser-check --disable-background-mode --window-size=1000,760 --window-position=100,100
+Clipboard input window is open. Click '寮€濮嬭嚜鍔ㄦ祴璇? in the Edge window:
+  C1 A/B/C storm / C2 transient lock / C3 persistent read failure
+  C4 empty / C5 external clear / C6 non-text / C7 recovery
+  C8 refresh: sync must not restore reading text
+Events -> C:\Users\pdf\AppData\Local\Temp\clipread-autoplay\gesture-events.jsonl
+Press Ctrl+C when all scenarios are done.
+[13:36:19.253] HTTP GET /
+[13:36:19.629] HTTP GET /js/rpc.js
+[13:36:19.915] HTTP GET /ws
+[13:36:19.921] WS_CONNECTED
+[13:36:21.269] HTTP GET /favicon.ico
+[13:37:24.731] HTTP GET /
+[13:37:24.748] WS_CLOSED by peer
+[13:37:24.836] HTTP GET /js/rpc.js
+[13:37:24.998] HTTP GET /ws
+[13:37:24.999] WS_CONNECTED
+[13:37:55.090] WS_CLOSED (eof/protocol)
+INTEGRATION DONE: 13 events collected
+cleanup: {"killed":["pid 22856: already exited","pid 23256: already exited","pid 23120: already exited","pid 16032: already exited","pid 21704: already exited","pid 4232: already exited","pid 23068: already exited","pid 4120: already exited","pid 2500: already exited","pid 22748: already exited","pid 2416: already exited","pid 22040: already exited","pid 16164: already exited","pid 11104: already exited","pid 10104 (root)"],"skipped":[],"rootDead":true,"residual":0}
+
