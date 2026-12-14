@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipRead 语音两级筛选测试（Stage 2 需求 1）</title>
+<!-- 测试专用页面：非产品 UI。
+     加载产品脚本（reader.js / app.js），ClipRPC 与 speechSynthesis 用确定性 mock 注入，
+     因此不依赖 Host、不依赖真实语音清单、不需要真人点击。
+     覆盖 STAGE-2-VOICE-PICKER-DESIGN.md §6 验收 V1-V6、V8 与边界 E1/E2/E3/E5。
+     V4（刷新恢复）通过 mode=restore 模拟 config.get 返回持久化语音来验证；
+     V7（不写阅读文本）由静态审计覆盖，本页不引入任何存储 API。 -->
+<style>
+  body { font-family:"Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#161619; color:#e8e8ea; }
+  header { padding:12px 18px; background:#242429; border-bottom:1px solid #333; }
+  h1 { font-size:15px; margin:0 0 4px; }
+  #state { font-size:13px; color:#9ecbff; }
+  main { padding:14px 18px; display:flex; gap:16px; flex-wrap:wrap; align-items:flex-start; }
+  .panel { background:#242429; border:1px solid #333; border-radius:8px; padding:14px; flex:1 1 380px; }
+  .panel h2 { font-size:14px; margin:0 0 10px; color:#c7c7cf; }
+  #log { font-family:Consolas,monospace; font-size:12px; height:340px; overflow-y:auto;
+         background:#0f0f12; border:1px solid #333; border-radius:6px; padding:8px; white-space:pre-wrap; }
+  .ok { color:#7ede8a; } .bad { color:#ff8f8f; } .dim { color:#8a8a92; } .warn { color:#ffd479; }
+  #app { flex:1 1 420px; max-width:640px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>语音两级筛选测试（Stage 2 需求 1）</h1>
+  <div id="state">初始化…</div>
+</header>
+<main>
+  <div class="panel">
+    <h2>断言日志</h2>
+    <div id="log"></div>
+  </div>
+  <div id="app">ClipRead 测试启动中…</div>
+</main>
+
+<script>
+"use strict";
+// ---- 确定性 mock：必须在产品脚本之前定义 ----
+(function () {
+  var m = /[?&]mode=(\w+)/.exec(location.search || "");
+  var mode = m ? m[1] : "first";
+  window.__TEST_MODE__ = mode;
+
+  function V(name, lang) { return { name: name, lang: lang, voiceURI: name, localService: false, default: false }; }
+
+  // mock 语音清单：模拟 Edge getVoices() 典型构成（zh-CN/zh-TW/zh-HK、en-US/en-GB/en-AU、
+  // 以及必须被隐藏的日/韩/法/印地语）。数量是 fixture，不参与"不硬编码数量"断言。
+  var FULL = [
+    V("Microsoft Xiaoxiao Online (Natural) - Chinese (Simplified, PRC)", "zh-CN"),
+    V("Microsoft Yunxi Online (Natural) - Chinese (Simplified, PRC)", "zh-CN"),
+    V("Microsoft Xiaoyi Online (Natural) - Chinese (Simplified, PRC)", "zh-CN"),
+    V("Microsoft Kangkang - Chinese (Simplified, PRC)", "zh-CN"),
+    V("Microsoft HsiaoChen Online (Natural) - Chinese (Traditional, TW)", "zh-TW"),
+    V("Microsoft HiuMaan Online (Natural) - Chinese (Traditional, HK)", "zh-HK"),
+    V("Microsoft Aria Online (Natural) - English (United States)", "en-US"),
+    V("Microsoft Jenny Online (Natural) - English (United States)", "en-US"),
+    V("Microsoft Guy - English (United States)", "en-US"),
+    V("Microsoft Sonia Online (Natural) - English (United Kingdom)", "en-GB"),
+    V("Microsoft Nathan Online (Natural) - English (Australia)", "en-AU"),
+    V("Microsoft Nanami Online (Natural) - Japanese (Japan)", "ja-JP"),
+    V("Microsoft SunHi Online (Natural) - Korean (Korea)", "ko-KR"),
+    V("Microsoft Denise Online (Natural) - French (France)", "fr-FR"),
+    V("Microsoft Madhur Online (Natural) - Hindi (India)", "hi-IN")
+  ];
+
+  var mock = { voices: FULL.slice(), config: { voiceURI: "", rate: 1.0 }, configSets: [] };
+  if (mode === "restore") mock.config = { voiceURI: "Microsoft HsiaoChen Online (Natural) - Chinese (Traditional, TW)", rate: 1.5 };
+  if (mode === "missing") mock.config = { voiceURI: "MS-Gone-Voice-XYZ", rate: 1.0 };
+  if (mode === "ja")      mock.config = { voiceURI: "Microsoft Nanami Online (Natural) - Japanese (Japan)", rate: 1.0 };
+  window.__MOCK__ = mock;
+
+  var mockSynth = {
+    getVoices: function () { return mock.voices.slice(); },
+    onvoiceschanged: null,
+    speak: function () {}, cancel: function () {}, pause: function () {}, resume: function () {}
+  };
+  // Chromium 中 window.speechSynthesis 是 getter-only：优先整体替换，
+  // 失败则在真实实例上覆盖方法（两者都保持 mock 语义，不触网不发声）
+  var synthInstalled = false;
+  try {
+    Object.defineProperty(window, "speechSynthesis", {
+      value: mockSynth, configurable: true, writable: true
+    });
+    synthInstalled = true;
+  } catch (e1) {}
+  if (!synthInstalled) {
+    var real = window.speechSynthesis;
+    Object.defineProperty(real, "getVoices", { value: mockSynth.getVoices, configurable: true });
+    Object.defineProperty(real, "speak", { value: mockSynth.speak, configurable: true });
+    Object.defineProperty(real, "cancel", { value: mockSynth.cancel, configurable: true });
+    Object.defineProperty(real, "pause", { value: mockSynth.pause, configurable: true });
+    Object.defineProperty(real, "resume", { value: mockSynth.resume, configurable: true });
+    mockSynth = real;   // 后续 onvoiceschanged 读写都落在真实实例上
+  }
+  window.__MOCK_SYNTH__ = mockSynth;
+  try {
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {
+      value: function (t) { this.text = t; }, configurable: true, writable: true
+    });
+  } catch (e2) {}
+
+  var stateHandlers = [];
+  window.ClipRPC = {
+    State: { DISCONNECTED: "disconnected", CONNECTING: "connecting", CONNECTED: "connected" },
+    onStateChange: function (h) { stateHandlers.push(h); },
+    on: function () {}, off: function () {},
+    call: function (method, params) {
+      if (method === "config.get") return Promise.resolve(JSON.parse(JSON.stringify(mock.config)));
+      if (method === "config.set") { mock.configSets.push(JSON.parse(JSON.stringify(params || {}))); return Promise.resolve({ ok: true }); }
+      if (method === "sync") return Promise.resolve({});
+      return Promise.reject({ code: -32601, message: "unknown method: " + method });
+    },
+    connect: function () {
+      var S = this.State;
+      setTimeout(function () { stateHandlers.forEach(function (h) { h(S.CONNECTED); }); }, 0);
+    },
+    getState: function () { return "connected"; },
+    destroy: function () {}
+  };
+
+  window.__CLIPREAD_TOKEN__ = "";
+})();
+</script>
+
+<!-- 与产品相同的真实脚本（单一事实来源：app/web/js；#app 已在 main 中定义） -->
+<script src="../../web/js/reader.js"></script>
+<script src="../../web/js/app.js"></script>
+
+<script>
+"use strict";
+(function () {
+  var mode = window.__TEST_MODE__;
+  var checks = [];
+  var logEl = document.getElementById("log");
+  var stateEl = document.getElementById("state");
+
+  function log(cls, text) {
+    var d = document.createElement("div");
+    d.className = cls;
+    d.textContent = text;
+    logEl.appendChild(d);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function check(name, ok, detail) {
+    checks.push({ name: name, ok: !!ok, detail: detail === undefined ? "" : String(detail) });
+    log(ok ? "ok" : "bad", (ok ? "PASS  " : "FAIL  ") + name + (ok || !detail ? "" : "  -- " + detail));
+  }
+  function st() { return window.__CLIPREAD_STATE__ || {}; }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function waitFor(fn, timeoutMs) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function poll() {
+        var ok = false;
+        try { ok = !!fn(); } catch (e) { ok = false; }
+        if (ok) return resolve(true);
+        if (Date.now() - t0 >= (timeoutMs || 3000)) return resolve(false);
+        setTimeout(poll, 25);
+      })();
+    });
+  }
+  function opts() { return Array.prototype.slice.call(document.querySelectorAll("#selVoice option")); }
+  function voiceByVal(v) {
+    var list = st().voices || [];
+    for (var i = 0; i < list.length; i++) if ((list[i].voiceURI || list[i].name) === v) return list[i];
+    return null;
+  }
+  function listLangs() {
+    return opts().map(function (o) { var v = voiceByVal(o.value); return v ? v.lang : "?"; });
+  }
+  function radio(lang) { return document.querySelector('input[name="voiceLang"][value="' + lang + '"]'); }
+  function clickLang(lang) { radio(lang).click(); }
+  function hintVisible() {
+    var el = document.getElementById("voiceHint");
+    return el && el.style.display !== "none" && el.textContent.length > 0;
+  }
+  function hintText() { var el = document.getElementById("voiceHint"); return el ? el.textContent : ""; }
+
+  async function run() {
+    stateEl.textContent = "等待产品启动（mode=" + mode + "）…";
+    var ready = await waitFor(function () {
+      var s = st();
+      return s.configLoaded === true && (s.voices || []).length > 0;
+    }, 5000);
+    check("boot: config + voices 就绪", ready, "configLoaded=" + st().configLoaded + " voices=" + (st().voices || []).length);
+    if (!ready) return finish();
+    await sleep(30);
+
+    if (mode === "first") {
+      // ---- V1：中文态列表全为 zh-*，默认语音命中 ----
+      var s = st();
+      var zh = listLangs();
+      check("V1 中文态：列表仅 zh-* 且无其他语言", s.lang === "zh" && zh.length > 0 &&
+        zh.every(function (l) { return l.indexOf("zh") === 0; }),
+        "lang=" + s.lang + " langs=" + JSON.stringify(zh));
+      check("V1 中文态：radio=中文、无提示", radio("zh").checked === true && !hintVisible());
+      check("V3 中文默认语音 = Online 优先", document.getElementById("selVoice").value ===
+        "Microsoft Xiaoxiao Online (Natural) - Chinese (Simplified, PRC)",
+        "value=" + document.getElementById("selVoice").value);
+      check("E5 解析一次性：langResolved=true", s.langResolved === true);
+
+      // ---- V2/V3：切换 English ----
+      clickLang("en");
+      await sleep(50);
+      s = st();
+      var en = listLangs();
+      check("V2 English 态：列表仅 en-*", s.lang === "en" && en.length > 0 &&
+        en.every(function (l) { return l.indexOf("en") === 0; }),
+        "lang=" + s.lang + " langs=" + JSON.stringify(en));
+      check("V3 切换后自动选该语言默认语音（无跨语言残留）",
+        document.getElementById("selVoice").value ===
+        "Microsoft Aria Online (Natural) - English (United States)",
+        "value=" + document.getElementById("selVoice").value);
+      check("V3 radio=English 同步", radio("en").checked === true);
+
+      // ---- D2：切换语言立即持久化 ----
+      var sets = window.__MOCK__.configSets;
+      check("D2 切换语言立即 config.set（voiceURI+rate）",
+        sets.length >= 1 && sets[sets.length - 1].voiceURI === st().voiceURI &&
+        typeof sets[sets.length - 1].rate === "number",
+        JSON.stringify(sets));
+
+      // ---- V3 回切中文 ----
+      clickLang("zh");
+      await sleep(50);
+      check("V3 回切中文：列表 6 项全 zh-*、默认语音复位",
+        listLangs().length === 6 && listLangs().every(function (l) { return l.indexOf("zh") === 0; }) &&
+        document.getElementById("selVoice").value ===
+        "Microsoft Xiaoxiao Online (Natural) - Chinese (Simplified, PRC)",
+        "langs=" + JSON.stringify(listLangs()) + " value=" + document.getElementById("selVoice").value);
+
+      // ---- V6：清单异步变化（onvoiceschanged）按当前语言重建 ----
+      window.__MOCK__.voices.push(V2("Microsoft TestNew Online (Natural) - Chinese (Simplified, PRC)", "zh-CN"));
+      window.speechSynthesis.onvoiceschanged();
+      await sleep(50);
+      check("V6 onvoiceschanged：按当前语言重建、数量不硬编码、选择保持",
+        listLangs().length === 7 && listLangs().every(function (l) { return l.indexOf("zh") === 0; }) &&
+        document.getElementById("selVoice").value ===
+        "Microsoft Xiaoxiao Online (Natural) - Chinese (Simplified, PRC)",
+        "langs=" + JSON.stringify(listLangs()));
+
+      // ---- E1：English 无语音包 → 空列表 + 可见提示 + 保留当前语音 ----
+      clickLang("en");
+      await sleep(50);
+      var beforeURI = st().voiceURI;
+      window.__MOCK__.voices = window.__MOCK__.voices.filter(function (v) { return v.lang.indexOf("en") !== 0; });
+      window.speechSynthesis.onvoiceschanged();
+      await sleep(50);
+      var sel = document.getElementById("selVoice");
+      check("E1 无 en 语音：下拉空且禁用、提示可见、当前语音保留",
+        sel.disabled === true && opts().length === 0 && hintVisible() &&
+        hintText().indexOf("English") >= 0 && st().voiceURI === beforeURI,
+        "disabled=" + sel.disabled + " opts=" + opts().length + " hint=" + hintText() +
+        " voiceURI=" + st().voiceURI + " expected=" + beforeURI);
+
+      // ---- E1 恢复：清单回来 → 列表重建、list 提示自动清除 ----
+      window.__MOCK__.voices = FULL2();
+      window.speechSynthesis.onvoiceschanged();
+      await sleep(50);
+      check("E1 恢复：en 列表重建、提示清除、语言不被翻回",
+        st().lang === "en" && radio("en").checked === true && opts().length === 5 &&
+        !hintVisible() && sel.disabled === false,
+        "lang=" + st().lang + " opts=" + opts().length + " hintVisible=" + hintVisible());
+
+    } else if (mode === "restore") {
+      // ---- V4：持久化语音 + 语速恢复；zh-TW 地区变体保留（§1.4）----
+      var s2 = st();
+      check("V4 恢复持久化语音（zh-TW 地区变体在列表内）",
+        document.getElementById("selVoice").value ===
+        "Microsoft HsiaoChen Online (Natural) - Chinese (Traditional, TW)" &&
+        listLangs().every(function (l) { return l.indexOf("zh") === 0; }),
+        "value=" + document.getElementById("selVoice").value + " langs=" + JSON.stringify(listLangs()));
+      check("V4 恢复语速 1.5x", s2.rate === 1.5 &&
+        document.getElementById("rateVal").textContent === "1.5x",
+        "rate=" + s2.rate + " text=" + document.getElementById("rateVal").textContent);
+      check("V4 语言推导 = 中文、无提示", s2.lang === "zh" && radio("zh").checked === true && !hintVisible(),
+        "lang=" + s2.lang);
+
+    } else if (mode === "missing") {
+      // ---- V5/E3：voiceURI 不在清单 → 回退中文默认 + 可见提示 ----
+      var s3 = st();
+      check("V5/E3 语音不可用：回退中文默认语音",
+        s3.lang === "zh" && radio("zh").checked === true &&
+        document.getElementById("selVoice").value ===
+        "Microsoft Xiaoxiao Online (Natural) - Chinese (Simplified, PRC)",
+        "lang=" + s3.lang + " value=" + document.getElementById("selVoice").value);
+      check("V5/E3 可见提示（非静默失败）", hintVisible() && hintText().indexOf("不可用") >= 0,
+        "hint=" + hintText());
+
+    } else if (mode === "ja") {
+      // ---- E2：Stage 1 旧配置存了 ja 语音 → 回退中文 + 提示 ----
+      var s4 = st();
+      check("E2 非 zh/en 旧配置：回退中文默认语音",
+        s4.lang === "zh" && radio("zh").checked === true &&
+        document.getElementById("selVoice").value ===
+        "Microsoft Xiaoxiao Online (Natural) - Chinese (Simplified, PRC)",
+        "lang=" + s4.lang + " value=" + document.getElementById("selVoice").value);
+      check("E2 可见提示（非静默失败）", hintVisible() && hintText().indexOf("不在支持范围") >= 0,
+        "hint=" + hintText());
+    }
+
+    finish();
+  }
+
+  // V6/E1 用的 fixture 辅助：重建完整清单（与初始 FULL 一致）
+  function V2(name, lang) { return { name: name, lang: lang, voiceURI: name, localService: false, default: false }; }
+  function FULL2() {
+    return [
+      V2("Microsoft Xiaoxiao Online (Natural) - Chinese (Simplified, PRC)", "zh-CN"),
+      V2("Microsoft Yunxi Online (Natural) - Chinese (Simplified, PRC)", "zh-CN"),
+      V2("Microsoft Xiaoyi Online (Natural) - Chinese (Simplified, PRC)", "zh-CN"),
+      V2("Microsoft Kangkang - Chinese (Simplified, PRC)", "zh-CN"),
+      V2("Microsoft HsiaoChen Online (Natural) - Chinese (Traditional, TW)", "zh-TW"),
+      V2("Microsoft HiuMaan Online (Natural) - Chinese (Traditional, HK)", "zh-HK"),
+      V2("Microsoft Aria Online (Natural) - English (United States)", "en-US"),
+      V2("Microsoft Jenny Online (Natural) - English (United States)", "en-US"),
+      V2("Microsoft Guy - English (United States)", "en-US"),
+      V2("Microsoft Sonia Online (Natural) - English (United Kingdom)", "en-GB"),
+      V2("Microsoft Nathan Online (Natural) - English (Australia)", "en-AU"),
+      V2("Microsoft Nanami Online (Natural) - Japanese (Japan)", "ja-JP"),
+      V2("Microsoft SunHi Online (Natural) - Korean (Korea)", "ko-KR"),
+      V2("Microsoft Denise Online (Natural) - French (France)", "fr-FR"),
+      V2("Microsoft Madhur Online (Natural) - Hindi (India)", "hi-IN")
+    ];
+  }
+
+  function finish() {
+    var pass = checks.filter(function (c) { return c.ok; }).length;
+    var total = checks.length;
+    var overall = pass === total && total > 0 ? "PASS" : "FAIL";
+    window.__VOICE_TEST__ = { mode: mode, overall: overall, pass: pass, total: total, checks: checks };
+    stateEl.textContent = overall + "  (" + pass + "/" + total + ")  mode=" + mode;
+    stateEl.style.color = overall === "PASS" ? "#7ede8a" : "#ff8f8f";
+    log(overall === "PASS" ? "ok" : "bad", "OVERALL: " + overall + " (" + pass + "/" + total + ")");
+  }
+
+  run().catch(function (e) {
+    check("test runner 异常", false, e && e.message ? e.message : String(e));
+    finish();
+  });
+})();
+</script>
+</body>
+</html>

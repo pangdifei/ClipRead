@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipRead Stage 2 原型 — 语音选择器两级筛选</title>
+<!-- Stage 2 需求 1 静态原型（评审用，非产品代码）：
+     - mock 语音清单模拟 Edge getVoices()（含 zh-CN/zh-TW/zh-HK、en-US/en-GB、
+       以及应被隐藏的日/韩/法等）
+     - 演示语言单选 → 语音列表动态筛选 → 自动选默认语音
+     - 产品实现见 docs/STAGE-2-VOICE-PICKER-DESIGN.md -->
+<style>
+  body {
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    margin: 0;
+    background: #1b1b1f;
+    color: #e8e8ea;
+  }
+  #app { padding: 24px; max-width: 860px; margin: 0 auto; }
+  .clipread-box {
+    background: #242429;
+    border: 1px solid #333;
+    border-radius: 8px;
+    padding: 20px;
+  }
+  h2 { font-size: 18px; margin: 0 0 4px; color: #fff; }
+  .proto-tag {
+    font-size: 11px; color: #ffd479; margin-bottom: 12px;
+    font-family: Consolas, monospace;
+  }
+  h3 { font-size: 14px; margin: 14px 0 8px; color: #c7c7cf; }
+  .status-row {
+    font-size: 13px; color: #8a8a92; margin-bottom: 14px;
+    padding-bottom: 12px; border-bottom: 1px solid #333;
+  }
+  .status-row .sep { margin: 0 8px; color: #555; }
+  .ok { color: #7ede8a; }
+  .dim { color: #8a8a92; }
+  .content-box {
+    background: #1b1b1f; border: 1px solid #333;
+    border-radius: 6px; padding: 14px;
+  }
+  .text-preview {
+    font-family: Consolas, monospace; font-size: 13px;
+    background: #141417; padding: 10px; border-radius: 4px;
+    max-height: 160px; overflow-y: auto; white-space: pre-wrap;
+    word-break: break-all; margin: 0 0 8px; user-select: text;
+  }
+  .meta { font-size: 11px; color: #8a8a92; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center;
+    gap: 10px; margin-top: 14px;
+  }
+  .controls button {
+    font-size: 14px; padding: 8px 18px; background: #2f6fed;
+    color: #fff; border: 0; border-radius: 6px; cursor: pointer;
+  }
+  .controls button.secondary { background: #3a3a42; }
+  .controls button:disabled { background: #333; color: #777; cursor: default; }
+  .ctl-label {
+    font-size: 13px; color: #a9a9b2;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .ctl-label select, .ctl-label input[type="range"] { max-width: 260px; }
+  .ctl-label select {
+    background: #1b1b1f; color: #e8e8ea; border: 1px solid #444;
+    border-radius: 4px; padding: 5px; font-size: 12px;
+  }
+  .ctl-label select:disabled { color: #777; }
+  .lang-group { display: inline-flex; gap: 14px; }
+  .lang-group label {
+    font-size: 13px; color: #a9a9b2; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .lang-group input { accent-color: #2f6fed; }
+  .empty-hint {
+    font-style: italic; color: #ffd479; font-size: 12px;
+    width: 100%; margin: 0;
+  }
+  .metrics {
+    margin-top: 12px; font-size: 11px; color: #6f6f78;
+    font-family: Consolas, monospace;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="clipread-box">
+    <h2>ClipRead</h2>
+    <div class="proto-tag">Stage 2 需求 1 原型 · 静态 mock · 不连接 Host · 不调用真实 TTS</div>
+    <div class="status-row">
+      <span>连接：<strong class="dim">（原型：不连接）</strong></span>
+      <span class="sep">·</span>
+      <span>状态：<strong class="dim">待机</strong></span>
+    </div>
+    <div class="content-box">
+      <h3>当前阅读文本（页面内存，唯一权威）</h3>
+      <pre class="text-preview">（原型不读剪贴板；此区域仅示意布局不变）</pre>
+      <div class="meta">共 0 句 · 当前第 0 句</div>
+    </div>
+    <div class="controls">
+      <button disabled>朗读</button>
+      <button class="secondary" disabled>暂停</button>
+      <button class="secondary" disabled>停止</button>
+    </div>
+    <div class="controls">
+      <span class="ctl-label">语言
+        <span class="lang-group">
+          <label><input type="radio" name="voiceLang" value="zh" checked> 中文</label>
+          <label><input type="radio" name="voiceLang" value="en"> English</label>
+        </span>
+      </span>
+      <label class="ctl-label">语音
+        <select id="selVoice"></select>
+      </label>
+      <label class="ctl-label">语速
+        <input id="inpRate" type="range" min="0.5" max="2" step="0.1" value="1">
+        <span id="rateVal">1.0x</span>
+      </label>
+      <p id="voiceHint" class="empty-hint" style="display:none"></p>
+    </div>
+    <div class="metrics" id="protoInfo"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// mock 语音清单：模拟 Edge getVoices() 的典型构成
+//（数量为示意；实现不硬编码数量，按 lang 前缀筛选）
+var MOCK_VOICES = [
+  { name: "Microsoft Xiaoxiao Online (Natural) - Chinese (Simplified, PRC)", lang: "zh-CN", uri: "MS Xiaoxiao Online" },
+  { name: "Microsoft Yunxi Online (Natural) - Chinese (Simplified, PRC)",   lang: "zh-CN", uri: "MS Yunxi Online" },
+  { name: "Microsoft Xiaoyi Online (Natural) - Chinese (Simplified, PRC)",  lang: "zh-CN", uri: "MS Xiaoyi Online" },
+  { name: "Microsoft Kangkang - Chinese (Simplified, PRC)",                 lang: "zh-CN", uri: "MS Kangkang" },
+  { name: "Microsoft HsiaoChen Online (Natural) - Chinese (Traditional, TW)", lang: "zh-TW", uri: "MS HsiaoChen Online" },
+  { name: "Microsoft HiuMaan Online (Natural) - Chinese (Traditional, HK)",   lang: "zh-HK", uri: "MS HiuMaan Online" },
+  { name: "Microsoft Aria Online (Natural) - English (United States)",      lang: "en-US", uri: "MS Aria Online" },
+  { name: "Microsoft Jenny Online (Natural) - English (United States)",     lang: "en-US", uri: "MS Jenny Online" },
+  { name: "Microsoft Guy - English (United States)",                        lang: "en-US", uri: "MS Guy" },
+  { name: "Microsoft Sonia Online (Natural) - English (United Kingdom)",    lang: "en-GB", uri: "MS Sonia Online" },
+  { name: "Microsoft Nathan Online (Natural) - English (Australia)",        lang: "en-AU", uri: "MS Nathan Online" },
+  { name: "Microsoft Nanami Online (Natural) - Japanese (Japan)",           lang: "ja-JP", uri: "MS Nanami Online" },
+  { name: "Microsoft SunHi Online (Natural) - Korean (Korea)",              lang: "ko-KR", uri: "MS SunHi Online" },
+  { name: "Microsoft Denise Online (Natural) - French (France)",            lang: "fr-FR", uri: "MS Denise Online" },
+  { name: "Microsoft Madhur Online (Natural) - Hindi (India)",              lang: "hi-IN", uri: "MS Madhur Online" }
+];
+
+var state = { lang: "zh", voices: MOCK_VOICES, voiceURI: "" };
+
+function langOf(v) { return (v.lang || "").toLowerCase(); }
+function filteredVoices() {
+  return state.voices.filter(function (v) {
+    var l = langOf(v);
+    return state.lang === "zh" ? l.indexOf("zh") === 0 : l.indexOf("en") === 0;
+  });
+}
+
+// 默认语音规则（设计 §4.3）：Online/Natural 优先 → 该语言第一个
+function pickDefault(list) {
+  for (var i = 0; i < list.length; i++)
+    if (/online|natural/i.test(list[i].name) && !/local/i.test(list[i].name)) return list[i];
+  return list[0] || null;
+}
+
+function render(hint) {
+  var sel = document.getElementById("selVoice");
+  var list = filteredVoices();
+  sel.innerHTML = "";
+  sel.disabled = list.length === 0;
+
+  var chosen = null;
+  for (var i = 0; i < list.length; i++) {
+    var opt = document.createElement("option");
+    opt.value = list[i].uri;
+    opt.textContent = list[i].name + " (" + list[i].lang + ")";
+    sel.appendChild(opt);
+    if (list[i].uri === state.voiceURI) chosen = list[i];
+  }
+  if (!chosen && list.length) {
+    chosen = pickDefault(list);          // 自动选取该语言默认语音（V3）
+    state.voiceURI = chosen.uri;
+  }
+  if (chosen) sel.value = chosen.uri;
+
+  var hintEl = document.getElementById("voiceHint");
+  var text = hint || (list.length === 0
+    ? (state.lang === "zh" ? "未检测到中文（zh-*）语音" : "未检测到 English（en-*）语音")
+    : "");
+  hintEl.style.display = text ? "block" : "none";
+  hintEl.textContent = text;
+
+  document.getElementById("protoInfo").textContent =
+    "lang=" + state.lang +
+    " · 全量 " + state.voices.length +
+    " · 过滤后 " + list.length +
+    " · voiceURI=" + (state.voiceURI || "（无）");
+}
+
+// 语言单选 → 重建列表 + 自动默认语音（设计 §4.2）
+Array.prototype.forEach.call(
+  document.querySelectorAll('input[name="voiceLang"]'),
+  function (radio) {
+    radio.addEventListener("change", function () {
+      if (!radio.checked) return;
+      state.lang = radio.value;
+      render();
+    });
+  }
+);
+
+// 语音手选（与产品一致：手选覆盖默认）
+document.getElementById("selVoice").addEventListener("change", function (e) {
+  state.voiceURI = e.target.value;
+  render();
+});
+
+// 语速（行为不变，仅示意）
+document.getElementById("inpRate").addEventListener("input", function (e) {
+  document.getElementById("rateVal").textContent = parseFloat(e.target.value).toFixed(1) + "x";
+});
+
+render();
+</script>
+</body>
+</html>

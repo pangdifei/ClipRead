@@ -1,5 +1,5 @@
 "use strict";
-// ClipRead 主界面（Stage 1 部分 4：阅读与语音层）
+// ClipRead 主界面（Stage 1 部分 4：阅读与语音层；Stage 2 需求 1：语音两级筛选）
 // 职责边界：
 //   - 页面内存文本是唯一权威阅读状态（剪贴板仅输入源）
 //   - 调度全部在 ClipReader（前端）；C++ Host 不参与句子级调度
@@ -19,7 +19,13 @@
     sentenceCount: 0,
     voices: [],
     voiceURI: "",
-    rate: 1.0
+    rate: 1.0,
+    // Stage 2 需求 1：语言单选（zh|en）；配置不存 lang，启动时从 voiceURI 推导一次
+    lang: "zh",
+    langResolved: false,     // 推导只执行一次，之后 lang 归用户所有
+    configLoaded: false,     // config.get 已返回（含失败）才允许推导
+    voiceHint: "",           // 可见提示（E1/E2/E3 分支），用户主动操作后清除
+    voiceHintKind: ""
   };
 
   // ---------------------------------------------------------------
@@ -81,6 +87,12 @@
       '    <button id="btnPlay" data-action="play">朗读</button>' +
       '    <button id="btnPause" data-action="pause" class="secondary">暂停</button>' +
       '    <button id="btnStop" data-action="stop" class="secondary">停止</button>' +
+      '    <span class="ctl-label">语言' +
+      '      <span class="lang-group">' +
+      '        <label><input type="radio" name="voiceLang" value="zh" checked> 中文</label>' +
+      '        <label><input type="radio" name="voiceLang" value="en"> English</label>' +
+      '      </span>' +
+      '    </span>' +
       '    <label class="ctl-label">语音 ' +
       '      <select id="selVoice"></select>' +
       '    </label>' +
@@ -88,6 +100,7 @@
       '      <input id="inpRate" type="range" min="0.5" max="2" step="0.1" value="1">' +
       '      <span id="rateVal">1.0x</span>' +
       '    </label>' +
+      '    <p id="voiceHint" class="voice-hint" style="display:none"></p>' +
       '  </div>' +
       '  <div id="metricsText" class="metrics">speak 0 · onstart 0 · onend 0 · onerror 0 · stale 0</div>' +
       '</div>';
@@ -141,15 +154,54 @@
 
   // ---------------------------------------------------------------
   // 语音列表与配置（仅语音偏好 + 语速；无内容数据）
+  // Stage 2 需求 1：语言单选（zh/en）→ 语音按 lang 前缀两级筛选
   // ---------------------------------------------------------------
-  function pickPreferredVoice(voices) {
+  function langOf(v) {
+    return String(v && v.lang ? v.lang : "").toLowerCase();
+  }
+
+  // 筛选（V1/V2）：中文 = zh*，英语 = en*，其余隐藏；不硬编码数量
+  function voicesForLang(lang) {
+    var out = [];
+    for (var i = 0; i < state.voices.length; i++) {
+      var l = langOf(state.voices[i]);
+      if (lang === "zh" ? l.indexOf("zh") === 0 : l.indexOf("en") === 0)
+        out.push(state.voices[i]);
+    }
+    return out;
+  }
+
+  // 默认语音（§4.3）：在当前语言列表内 Online/Natural 优先 → 首个
+  function pickPreferredVoice(list) {
     var i;
-    for (i = 0; i < voices.length; i++)
-      if (/online|natural/i.test(voices[i].name) && !/local/i.test(voices[i].name) &&
-          /zh|Chinese/i.test(voices[i].lang || "")) return voices[i];
-    for (i = 0; i < voices.length; i++)
-      if (/zh|Chinese/i.test(voices[i].lang || "")) return voices[i];
-    return voices[0] || null;
+    for (i = 0; i < list.length; i++)
+      if (/online|natural/i.test(list[i].name) && !/local/i.test(list[i].name))
+        return list[i];
+    return list[0] || null;
+  }
+
+  function findVoiceByURI(uri) {
+    if (!uri) return null;
+    for (var i = 0; i < state.voices.length; i++)
+      if ((state.voices[i].voiceURI || state.voices[i].name) === uri) return state.voices[i];
+    return null;
+  }
+
+  function setLangRadio(lang) {
+    var radios = document.querySelectorAll('input[name="voiceLang"]');
+    for (var i = 0; i < radios.length; i++)
+      radios[i].checked = (radios[i].value === lang);
+  }
+
+  // kind: "config" = 启动解析回退提示（跨 refreshVoices 保留，用户主动操作才清除）
+  //       "list"   = 当前列表为空提示（语音清单恢复后自动清除）
+  function showVoiceHint(text, kind) {
+    state.voiceHint = text || "";
+    state.voiceHintKind = text ? (kind || "config") : "";
+    var el = document.getElementById("voiceHint");
+    if (!el) return;
+    el.style.display = text ? "block" : "none";
+    el.textContent = text || "";
   }
 
   function applyVoice(voice) {
@@ -160,29 +212,69 @@
     if (sel) sel.value = state.voiceURI;
   }
 
+  // 启动解析（§4.4）：语言从持久化 voiceURI 推导，仅一次；
+  // 需 config 与语音清单都就绪，避免与 onvoiceschanged 竞态
+  function resolveLangFromConfig() {
+    if (state.langResolved || !state.configLoaded || !state.voices.length) return;
+    state.langResolved = true;
+
+    var configured = findVoiceByURI(state.voiceURI);
+    if (configured) {
+      var l = langOf(configured);
+      if (l.indexOf("zh") === 0) state.lang = "zh";
+      else if (l.indexOf("en") === 0) state.lang = "en";
+      else {
+        // E2：Stage 1 旧配置存了 zh/en 之外的语音
+        state.lang = "zh";
+        showVoiceHint("原语音语言不在支持范围，已切换为中文", "config");
+      }
+    } else if (state.voiceURI) {
+      // E3/V5：voiceURI 已不在当前清单
+      state.lang = "zh";
+      showVoiceHint("原语音已不可用，已切换为中文默认语音", "config");
+    } else {
+      state.lang = "zh";   // 首次运行：默认中文
+    }
+    setLangRadio(state.lang);
+  }
+
   function refreshVoices() {
     if (!window.speechSynthesis) return;
     var voices = speechSynthesis.getVoices();
     if (!voices || !voices.length) return;
     state.voices = voices;
 
+    resolveLangFromConfig();
+
     var sel = document.getElementById("selVoice");
     if (!sel) return;
+
+    var list = voicesForLang(state.lang);
     sel.innerHTML = "";
-    for (var i = 0; i < voices.length; i++) {
+    sel.disabled = list.length === 0;
+    for (var i = 0; i < list.length; i++) {
       var opt = document.createElement("option");
-      opt.value = voices[i].voiceURI || voices[i].name;
-      opt.textContent = voices[i].name + " (" + (voices[i].lang || "?") + ")";
+      opt.value = list[i].voiceURI || list[i].name;
+      opt.textContent = list[i].name + " (" + (list[i].lang || "?") + ")";
       sel.appendChild(opt);
     }
 
-    var chosen = null;
-    if (state.voiceURI) {
-      for (var j = 0; j < voices.length; j++) {
-        if ((voices[j].voiceURI || voices[j].name) === state.voiceURI) { chosen = voices[j]; break; }
-      }
+    if (list.length === 0) {
+      // E1/D3：该语言无语音包——下拉置空禁用 + 可见提示，保留当前语音
+      showVoiceHint(state.lang === "zh"
+        ? "未检测到中文（zh-*）语音，已保留当前语音"
+        : "未检测到 English（en-*）语音，已保留当前语音", "list");
+      return;
     }
-    applyVoice(chosen || pickPreferredVoice(voices));
+
+    // 列表恢复非空：清除 E1 空列表提示（config 回退提示保留，见 §4.4）
+    if (state.voiceHintKind === "list") showVoiceHint("");
+
+    // 当前 voiceURI 仍在过滤表内则保持；否则取该语言默认语音（V3/V6）
+    var chosen = findVoiceByURI(state.voiceURI);
+    if (!chosen || langOf(chosen).indexOf(state.lang) !== 0)
+      chosen = pickPreferredVoice(list);
+    applyVoice(chosen);
   }
 
   function saveConfig() {
@@ -238,12 +330,22 @@
   });
 
   document.addEventListener("change", function (e) {
-    if (e.target && e.target.id === "selVoice") {
-      var v = null;
-      for (var i = 0; i < state.voices.length; i++) {
-        if ((state.voices[i].voiceURI || state.voices[i].name) === e.target.value) { v = state.voices[i]; break; }
-      }
-      if (v) { applyVoice(v); saveConfig(); }
+    var t = e.target;
+    if (!t) return;
+
+    // 语言单选（§4.2）：重建列表 + 自动选该语言默认语音 + 立即持久化（D2）
+    if (t.name === "voiceLang") {
+      if (!t.checked) return;
+      state.lang = (t.value === "en") ? "en" : "zh";
+      showVoiceHint("");          // 用户主动操作：清除 E2/E3 回退提示
+      refreshVoices();
+      saveConfig();
+      return;
+    }
+
+    if (t.id === "selVoice") {
+      var v = findVoiceByURI(t.value);
+      if (v) { applyVoice(v); showVoiceHint(""); saveConfig(); }
     }
   });
 
@@ -272,11 +374,12 @@
             if (inp) inp.value = String(cfg.rate);
             document.getElementById("rateVal").textContent = cfg.rate.toFixed(1) + "x";
           }
-          if (cfg && cfg.voiceURI) {
-            state.voiceURI = cfg.voiceURI;
-            refreshVoices();
-          }
-        }).catch(function () {});
+          if (cfg && cfg.voiceURI) state.voiceURI = cfg.voiceURI;
+        }).catch(function () {}).then(function () {
+          // 无论成败都标记配置已加载，解锁语言推导（E7：失败则按默认中文）
+          state.configLoaded = true;
+          refreshVoices();
+        });
         refreshVoices();
       }
     });

@@ -118,6 +118,28 @@ h3 {
   padding: 5px;
   font-size: 12px;
 }
+.ctl-label select:disabled { color: #777; cursor: default; }
+/* Stage 2 需求 1：语言单选 + 语音提示 */
+.lang-group {
+  display: inline-flex;
+  gap: 12px;
+}
+.lang-group label {
+  font-size: 13px;
+  color: #a9a9b2;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.lang-group input { accent-color: #2f6fed; }
+.voice-hint {
+  font-style: italic;
+  color: #ffd479;
+  font-size: 12px;
+  width: 100%;
+  margin: 0;
+}
 .metrics {
   margin-top: 12px;
   font-size: 11px;
