@@ -1,0 +1,239 @@
+// ClipRead — 剪贴板输入层（Stage 1 部分 3 实现）
+// 产品铁律（冻结）：
+//   1. 剪贴板只读：ClipRead 从不向系统剪贴板写入任何数据。
+//   2. 内存权威：页面内存中的当前文本才是阅读状态的权威数据。
+//   3. 失败容错：外部清空、非文本、读取失败 → 均不动作、不清空阅读区。
+#include "clipboard.hpp"
+#include "rpc.hpp"
+#include "server.hpp"
+#include "minjson.hpp"
+
+#include <windows.h>
+#include <thread>
+#include <atomic>
+#include <mutex>
+#include <condition_variable>
+
+static const wchar_t* kClipWndClass = L"ClipReadClipListenerWnd";
+static const size_t   kMaxBroadcastText = 48 * 1024;   // 单帧推送上限，确保 WS 帧 < 64KB
+
+static std::thread              g_clipThread;
+static std::atomic<bool>        g_clipRunning{false};
+static HWND                     g_clipHwnd = nullptr;
+static DWORD                    g_clipThreadId = 0;
+static std::mutex               g_initMu;
+static std::condition_variable  g_initCv;
+static bool                     g_initDone = false;
+static bool                     g_initSuccess = false;
+
+// ---------------------------------------------------------------------------
+// 只读安全获取当前剪贴板纯文本
+// ---------------------------------------------------------------------------
+bool clipboardReadText(std::string& outText, size_t maxBytes) {
+    outText.clear();
+
+    // 冲突重试：其他应用写入时可能短暂占用剪贴板（最多尝试 5 次）
+    bool opened = false;
+    for (int i = 0; i < 5; ++i) {
+        if (OpenClipboard(nullptr)) {
+            opened = true;
+            break;
+        }
+        Sleep(15);
+    }
+    if (!opened) return false;
+
+    // 非纯文本格式（如图像、文件列表）：直接退出，不动作
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+        CloseClipboard();
+        return false;
+    }
+
+    HANDLE hMem = GetClipboardData(CF_UNICODETEXT);
+    if (!hMem) {
+        CloseClipboard();
+        return false;
+    }
+
+    const wchar_t* wstr = static_cast<const wchar_t*>(GlobalLock(hMem));
+    if (!wstr) {
+        CloseClipboard();
+        return false;
+    }
+
+    size_t wlen = wcslen(wstr);
+    if (wlen == 0) {
+        GlobalUnlock(hMem);
+        CloseClipboard();
+        return false;   // 空内容不动作
+    }
+
+    int n = WideCharToMultiByte(CP_UTF8, 0, wstr, -1, nullptr, 0, nullptr, nullptr);
+    if (n > 1) {
+        outText.resize(n);
+        WideCharToMultiByte(CP_UTF8, 0, wstr, -1, outText.data(), n, nullptr, nullptr);
+        outText.pop_back(); // 移除结尾 \0
+    }
+
+    GlobalUnlock(hMem);
+    CloseClipboard();
+
+    if (outText.size() > maxBytes) {
+        outText.resize(maxBytes);
+    }
+    return !outText.empty();
+}
+
+// ---------------------------------------------------------------------------
+// 剪贴板事件处理
+// ---------------------------------------------------------------------------
+static void handleClipboardUpdate() {
+    std::string text;
+    // 读取系统剪贴板（上限 1MB）
+    if (!clipboardReadText(text, 1024 * 1024)) {
+        // 读取失败、被占用、非纯文本或外部清空：
+        // 铁律：不动作，不清空已有阅读状态，不触发错误
+        return;
+    }
+
+    long long seq = 0;
+    std::string textToSend;
+    bool isTruncated = false;
+    size_t fullLen = text.size();
+    std::string preview;
+
+    {
+        std::lock_guard<std::mutex> lk(g_app.clipMu);
+        // 如果与前次完全相同，避免风暴中的重复广播
+        if (g_app.clipHasText && g_app.clipText == text) {
+            return;
+        }
+        g_app.clipText = text;
+        g_app.clipHasText = true;
+        seq = ++g_app.clipSeq;
+
+        // 为 WS 广播安全准备数据（WS 单帧上限 64KB）
+        if (text.size() > kMaxBroadcastText) {
+            textToSend = text.substr(0, kMaxBroadcastText);
+            isTruncated = true;
+        } else {
+            textToSend = text;
+            isTruncated = false;
+        }
+        preview = text.substr(0, 80);
+    }
+
+    // 推送事件 { event: "clipboard.changed", seq, data }
+    mj::Value data = mj::Value::makeObject();
+    data.set("text", mj::Value::makeString(textToSend));
+    data.set("length", mj::Value::makeNumber(static_cast<double>(fullLen)));
+    data.set("preview", mj::Value::makeString(preview));
+    data.set("truncated", mj::Value::makeBool(isTruncated));
+
+    serverBroadcast("clipboard.changed", seq, data);
+}
+
+// ---------------------------------------------------------------------------
+// 后台监听窗口与消息循环
+// ---------------------------------------------------------------------------
+static LRESULT CALLBACK ClipWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_CLIPBOARDUPDATE:
+            handleClipboardUpdate();
+            return 0;
+        case WM_DESTROY:
+            RemoveClipboardFormatListener(hwnd);
+            PostQuitMessage(0);
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+}
+
+static void clipWorker() {
+    g_clipThreadId = GetCurrentThreadId();
+
+    WNDCLASSEXW wx{};
+    wx.cbSize = sizeof(wx);
+    wx.lpfnWndProc = ClipWndProc;
+    wx.hInstance = GetModuleHandleW(nullptr);
+    wx.lpszClassName = kClipWndClass;
+    RegisterClassExW(&wx);
+
+    HWND hwnd = CreateWindowExW(0, kClipWndClass, L"ClipReadClipListener",
+                                0, 0, 0, 0, 0,
+                                HWND_MESSAGE, nullptr, wx.hInstance, nullptr);
+
+    bool ok = false;
+    if (hwnd) {
+        if (AddClipboardFormatListener(hwnd)) {
+            g_clipHwnd = hwnd;
+            ok = true;
+        } else {
+            DestroyWindow(hwnd);
+            hwnd = nullptr;
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(g_initMu);
+        g_initSuccess = ok;
+        g_initDone = true;
+        g_initCv.notify_all();
+    }
+
+    if (!ok) {
+        UnregisterClassW(kClipWndClass, wx.hInstance);
+        return;
+    }
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    UnregisterClassW(kClipWndClass, wx.hInstance);
+    g_clipHwnd = nullptr;
+}
+
+bool clipboardStart() {
+    if (g_clipRunning) return true;
+
+    {
+        std::lock_guard<std::mutex> lk(g_initMu);
+        g_initDone = false;
+        g_initSuccess = false;
+    }
+
+    g_clipRunning = true;
+    g_clipThread = std::thread(clipWorker);
+
+    std::unique_lock<std::mutex> lk(g_initMu);
+    g_initCv.wait(lk, [] { return g_initDone; });
+
+    if (!g_initSuccess) {
+        g_clipRunning = false;
+        if (g_clipThread.joinable()) g_clipThread.join();
+        return false;
+    }
+
+    return true;
+}
+
+void clipboardStop() {
+    if (!g_clipRunning) return;
+    g_clipRunning = false;
+
+    if (g_clipHwnd) {
+        PostMessageW(g_clipHwnd, WM_CLOSE, 0, 0);
+    } else if (g_clipThreadId != 0) {
+        PostThreadMessageW(g_clipThreadId, WM_QUIT, 0, 0);
+    }
+
+    if (g_clipThread.joinable()) {
+        g_clipThread.join();
+    }
+    g_clipHwnd = nullptr;
+    g_clipThreadId = 0;
+}

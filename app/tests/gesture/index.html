@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipRead 手势验证（Stage 1 部分 2）</title>
+<!-- 测试专用页面：非产品 UI。
+     与产品相同的加载路径：fragment 令牌 → nonce 内联脚本 → WS test.event 上报。
+     断言原则（P0-4）：朗读成败一律以 utterance 的 onstart/onerror 为准，
+     绝不用 getVoices() 判网、绝不用 autoplay 特权参数掩盖手势问题。 -->
+<style nonce="__CLIPREAD_NONCE__">
+  body { font-family: "Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#1b1b1f; color:#e8e8ea; }
+  header { padding:14px 20px; background:#242429; border-bottom:1px solid #333; }
+  h1 { font-size:16px; margin:0 0 4px; }
+  #state { font-size:14px; color:#9ecbff; }
+  #ws { font-size:12px; color:#8a8a92; }
+  #net { font-size:12px; }
+  .net-unknown { color:#8a8a92; } .net-on { color:#7ede8a; } .net-off { color:#ff8f8f; }
+  main { padding:16px 20px; display:flex; gap:16px; flex-wrap:wrap; }
+  .panel { background:#242429; border:1px solid #333; border-radius:8px; padding:14px; flex:1 1 340px; }
+  .panel h2 { font-size:14px; margin:0 0 10px; color:#c7c7cf; }
+  button { font-size:14px; padding:8px 14px; margin:4px 6px 4px 0; background:#2f6fed; color:#fff;
+           border:0; border-radius:6px; cursor:pointer; }
+  button:hover { background:#3d7cf5; }
+  .hint { font-size:12px; color:#8a8a92; margin-top:6px; line-height:1.5; }
+  #log { font-family:Consolas,monospace; font-size:12px; height:300px; overflow-y:auto;
+         background:#141417; border:1px solid #333; border-radius:6px; padding:8px; white-space:pre-wrap; }
+  .ok { color:#7ede8a; } .bad { color:#ff8f8f; } .dim { color:#8a8a92; }
+  .full { flex:1 1 100%; }
+  .done { background:#3a3a42; }
+</style>
+<script nonce="__CLIPREAD_NONCE__">
+(function () {
+  "use strict";
+
+  // 脚本位于 <head>，此时 body 尚未解析——所有 DOM 访问推迟到 DOMContentLoaded
+  function main() {
+
+  // ---- 令牌：fragment 不随 HTTP 请求发送；读取后立即清除 ----
+  var m = /token=([0-9a-f]{64})/.exec(location.hash || "");
+  var token = m ? m[1] : "";
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+
+  // ---- 日志 / 状态 ----
+  var logEl = document.getElementById("log");
+  var stateEl = document.getElementById("state");
+  var wsEl = document.getElementById("ws");
+  function ts() {
+    var d = new Date();
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()) +
+           "." + ("00" + d.getMilliseconds()).slice(-3);
+  }
+  function log(cls, text) {
+    var line = document.createElement("div");
+    line.className = cls;
+    line.textContent = ts() + "  " + text;
+    logEl.appendChild(line);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function setState(s) { stateEl.textContent = "状态：" + s; }
+
+  // ---- 网络状态指示（仅展示与取证，绝不用作朗读成败断言——断言一律看 onerror） ----
+  var netEl = document.getElementById("net");
+  function updNet() {
+    var on = (typeof navigator.onLine === "boolean") ? navigator.onLine : null;
+    netEl.textContent = "网络：" + (on === null ? "未知" : (on ? "在线" : "离线"));
+    netEl.className = on === null ? "net-unknown" : (on ? "net-on" : "net-off");
+  }
+  updNet();
+  setInterval(updNet, 1000);
+
+  // ---- WS：test.event 采集（--gestures 模式专用方法） ----
+  var ws = null, seq = 0, pending = [];
+  function send(obj) {
+    var s = JSON.stringify(obj);
+    if (ws && ws.readyState === 1) ws.send(s);
+    else pending.push(s);
+  }
+  function report(scenario, ev, detail) {
+    var on = (typeof navigator.onLine === "boolean") ? navigator.onLine : null;
+    var rec = { scenario: scenario, ev: ev, t: Date.now(), detail: detail || "", net: on };
+    // interrupted = 被新任务替换的预期结果（场景 B 语义），不算失败
+    var isBad = (ev === "onerror" || ev === "click-fail") && detail !== "interrupted";
+    log(isBad ? "bad" : "dim",
+        "[" + scenario + "] " + ev + (detail ? " — " + detail : ""));
+    send({ id: ++seq, method: "test.event", params: rec });
+  }
+  function connect() {
+    ws = new WebSocket("ws://" + location.host + "/ws?token=" + token);
+    ws.onopen = function () {
+      wsEl.textContent = "WS：已连接";
+      report("boot", "ws-open", "");
+      var out = pending.splice(0);
+      for (var i = 0; i < out.length; i++) ws.send(out[i]);
+    };
+    ws.onclose = function () {
+      wsEl.textContent = "WS：断开，2 秒后重连";
+      report("boot", "ws-close", "");
+      setTimeout(connect, 2000);
+    };
+    ws.onerror = function () { wsEl.textContent = "WS：错误"; };
+  }
+  connect();
+
+  // ---- 语音：只用于选声，绝不用于判网（判网一律看 onerror） ----
+  function pickVoice() {
+    var vs = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+    if (!vs || !vs.length) return null;
+    var i;
+    // 1) 中文在线自然语音：贴近产品配置；在线语音才能验证 D1 断网失败
+    for (i = 0; i < vs.length; i++)
+      if (/online|natural/i.test(vs[i].name) && !/local/i.test(vs[i].name) &&
+          /zh|Chinese/i.test(vs[i].lang || "")) return vs[i];
+    // 2) 任意在线自然语音
+    for (i = 0; i < vs.length; i++)
+      if (/online|natural/i.test(vs[i].name) && !/local/i.test(vs[i].name)) return vs[i];
+    // 3) 非本地语音
+    for (i = 0; i < vs.length; i++)
+      if (!/local/i.test(vs[i].name)) return vs[i];
+    return vs[0];
+  }
+  if (window.speechSynthesis) {
+    speechSynthesis.getVoices();      // 预热语音列表（仅选声用）
+    speechSynthesis.onvoiceschanged = function () { pickVoice(); };
+  }
+
+  // ---- speak 封装：所有结果只认 utterance 事件 ----
+  var busy = false;
+  function speak(scenario, text, delayMs) {
+    if (!window.speechSynthesis) { report(scenario, "click-fail", "no speechSynthesis"); return; }
+    speechSynthesis.cancel();         // 干净起点（模拟产品 cancel→提交路径）
+    var u = new SpeechSynthesisUtterance(text);
+    var v = pickVoice();
+    if (v) u.voice = v;
+    u.onstart = function () {
+      busy = true;
+      report(scenario, "onstart", v ? v.name : "default-voice");
+      setState("朗读中（" + scenario + "）");
+    };
+    u.onend = function () {
+      busy = false;
+      report(scenario, "onend", "");
+      setState("就绪");
+    };
+    u.onerror = function (e) {
+      busy = false;
+      var err = (e && e.error) ? e.error : String(e);
+      // 错误即状态转移：退出朗读态（产品 P0-4 同款语义）
+      report(scenario, "onerror", err);
+      if (err === "interrupted") {
+        // 被后续点击替换属预期，不呈现为错误
+        setState("已替换（预期）：" + scenario + " 被新任务接管");
+      } else {
+        setState("错误（" + err + "），可重试");
+      }
+    };
+    if (delayMs) {
+      // 场景 C：cancel 后延迟提交首句，验证仍处于用户手势允许的上下文
+      setTimeout(function () {
+        report(scenario, "speak-delayed", "delay=" + delayMs + "ms");
+        speechSynthesis.speak(u);
+      }, delayMs);
+    } else {
+      report(scenario, "speak", "");
+      speechSynthesis.speak(u);
+    }
+  }
+
+  // ---- 场景按钮 ----
+  function scenarioA() { report("A", "click", ""); speak("A", "场景A：冷启动后的第一次朗读。", 0); }
+  function scenarioB() { report("B", "click", "busy=" + busy); speak("B", "场景B：新任务替换旧任务，旧朗读应当停止。", 0); }
+  function scenarioC() { report("C", "click", ""); speak("C", "场景C：cancel 之后延迟一百毫秒提交的第一句。", 100); }
+  // D1/D2 文本带毫秒时间戳：永不重复，杜绝按文本缓存合成结果（每次强制新鲜合成）
+  function scenarioD1() { report("D1", "click", "network should be OFF"); speak("D1", "场景D1：断网状态下的朗读，预期错误。编号" + Date.now(), 0); }
+  function scenarioD2() { report("D2", "click", "network should be ON"); speak("D2", "场景D2：网络恢复后的朗读，预期成功。编号" + Date.now(), 0); }
+  function finishTest() {
+    report("done", "click", "");
+    // 通知宿主：结束采集 → 身份清理 → 正常退出
+    send({ id: ++seq, method: "test.done", params: {} });
+    setState("已发送完成信号，宿主正在清理退出…");
+  }
+
+  document.getElementById("bA").onclick = scenarioA;
+  document.getElementById("bB").onclick = scenarioB;
+  document.getElementById("bC").onclick = scenarioC;
+  document.getElementById("bD1").onclick = scenarioD1;
+  document.getElementById("bD2").onclick = scenarioD2;
+  document.getElementById("bDone").onclick = finishTest;
+
+  setState("就绪（等待点击）");
+  report("boot", "page-loaded", "no autoplay flag; first speak must come from a click");
+  }   // end main()
+
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", main);
+  else main();
+})();
+</script>
+</head>
+<body>
+<header>
+  <h1>ClipRead Stage 1 部分 2 — 真实手势验证（Edge App Mode，无 autoplay 特权参数）</h1>
+  <div id="state">状态：加载中…</div>
+  <div id="ws">WS：连接中…</div>
+  <div id="net" class="net-unknown">网络：检测中…</div>
+</header>
+<main>
+  <section class="panel">
+    <h2>场景 A / B / C（在线语音）</h2>
+    <button id="bA">A · 冷启动首句</button>
+    <button id="bB">B · 替换当前任务</button>
+    <button id="bC">C · cancel+100ms 提交</button>
+    <div class="hint">
+      A：页面加载后**第一次**点击，预期 onstart（冷启动首句）。<br>
+      B：在 A/C 朗读中点击，旧任务停止、新任务 onstart。<br>
+      C：cancel 后延迟 100ms 提交首句，预期不被浏览器拒绝（onstart）。<br>
+      建议顺序：A →（朗读中）B → C → D1/D2。
+    </div>
+  </section>
+  <section class="panel">
+    <h2>场景 D1 / D2（断网与恢复）</h2>
+    <button id="bD1">D1 · 断网时点击</button>
+    <button id="bD2">D2 · 恢复后点击</button>
+    <button id="bDone" class="done">完成 · 结束测试并清理</button>
+    <div class="hint">
+      D1：关网络 → 等页头变<span class="net-off">"网络：离线"</span> → <b>点一次</b> D1 →
+      等约 10 秒出红色 onerror，<b>期间不要点任何按钮</b>（连点会互相打断）。<br>
+      D2：开网络 → 等页头变<span class="net-on">"网络：在线"</span>（2~3 秒）→ <b>点一次</b> D2 → 等 onstart。<br>
+      每条事件带 net= 字段记录当时网络状态；interrupted 属替换预期，不算错误。
+    </div>
+  </section>
+  <section class="panel full">
+    <h2>事件日志（同时经 WS test.event 上报宿主）</h2>
+    <div id="log"></div>
+  </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,20 @@
+﻿[03:55:14.384] SERVER listening on http://127.0.0.1:1481
+EDGE_LAUNCH pid=23652 args="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --app="http://127.0.0.1:1481/#<fragment-stripped>" --user-data-dir="C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile" --no-first-run --no-default-browser-check --disable-background-mode --window-size=1000,760 --window-position=100,100
+Reader integration window is open. Click '寮€濮嬭嚜鍔ㄦ祴璇? in the Edge window:
+  S1 cold-start first click / S2 clipboard replace / S3 pause-resume)
+  S4 play-50ms-stop / S5 play x5 / S6 long text / S7 blackhole + recover
+  S8 rate+voice params
+Events -> C:\Users\pdf\AppData\Local\Temp\clipread-part4\gesture-events.jsonl
+Press Ctrl+C when all scenarios are done.
+[03:55:16.576] HTTP GET /
+[03:55:16.893] HTTP GET /css/app.css
+[03:55:16.911] HTTP GET /js/rpc.js
+[03:55:19.063] HTTP GET /js/reader.js
+[03:55:19.241] HTTP GET /js/app.js
+[03:55:19.333] HTTP GET /ws
+[03:55:19.335] WS_CONNECTED
+[03:55:19.485] HTTP GET /favicon.ico
+[03:57:34.241] WS_CLOSED (eof/protocol)
+INTEGRATION DONE: 22 events collected
+cleanup: {"killed":["pid 15380: already exited","pid 6880: already exited","pid 9444: already exited","pid 20564: already exited","pid 2508: already exited","pid 21460: already exited","pid 2600: already exited","pid 10972: already exited","pid 1228: already exited","pid 17796: already exited","pid 3176: already exited","pid 4948: already exited","pid 18272: already exited","pid 12856: already exited","pid 18896: already exited","pid 14364: already exited","pid 23652 (root)"],"skipped":[],"rootDead":true,"residual":0}
+

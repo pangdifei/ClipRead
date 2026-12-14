@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipRead</title>
+<!-- 引导页：无敏感逻辑。令牌经 fragment（#token=...）到达，不随 HTTP 请求发送；
+     本页由服务器注入随机 nonce（CSP script-src 'nonce-...'）。 -->
+<script nonce="__CLIPREAD_NONCE__">
+(function () {
+  "use strict";
+  var m = /token=([0-9a-f]{64})/.exec(location.hash || "");
+  var token = m ? m[1] : "";
+  // 读取后立即从地址栏清除 fragment（防截图/复制外泄）
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  window.__CLIPREAD_TOKEN__ = token;
+
+  // 本脚本位于 <head>：资源注入推迟到 DOMContentLoaded，
+  // 确保外部 js 执行时 body 已解析（骨架 app.js 依赖 #app 节点）
+  function boot() {
+    var link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/css/app.css?token=" + token;
+    document.head.appendChild(link);
+    var sRpc = document.createElement("script");
+    sRpc.src = "/js/rpc.js?token=" + token;
+    sRpc.onload = function () {
+      var sReader = document.createElement("script");
+      sReader.src = "/js/reader.js?token=" + token;
+      sReader.onload = function () {
+        var sApp = document.createElement("script");
+        sApp.src = "/js/app.js?token=" + token;
+        document.head.appendChild(sApp);
+      };
+      document.head.appendChild(sReader);
+    };
+    document.head.appendChild(sRpc);
+  }
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+</script>
+</head>
+<body>
+<div id="app">ClipRead 正在启动…</div>
+</body>
+</html>

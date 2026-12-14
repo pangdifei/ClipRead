@@ -1,0 +1,126 @@
+/* ClipRead 正式界面样式（Stage 1 部分 4） */
+body {
+  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  margin: 0;
+  background: #1b1b1f;
+  color: #e8e8ea;
+}
+#app {
+  padding: 24px;
+  max-width: 860px;
+  margin: 0 auto;
+}
+.clipread-box {
+  background: #242429;
+  border: 1px solid #333;
+  border-radius: 8px;
+  padding: 20px;
+}
+h2 {
+  font-size: 18px;
+  margin: 0 0 12px;
+  color: #fff;
+}
+h3 {
+  font-size: 14px;
+  margin: 0 0 8px;
+  color: #c7c7cf;
+}
+.status-row {
+  font-size: 13px;
+  color: #8a8a92;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #333;
+}
+.status-row .sep { margin: 0 8px; color: #555; }
+.ok { color: #7ede8a; }
+.dim { color: #8a8a92; }
+.warn { color: #ffd479; }
+.bad { color: #ff8f8f; }
+
+.error-bar {
+  background: #3a2226;
+  border: 1px solid #7a2f39;
+  color: #ff9a9a;
+  font-size: 13px;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.content-box {
+  background: #1b1b1f;
+  border: 1px solid #333;
+  border-radius: 6px;
+  padding: 14px;
+}
+.text-preview {
+  font-family: Consolas, monospace;
+  font-size: 13px;
+  color: #e8e8ea;
+  background: #141417;
+  padding: 10px;
+  border-radius: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0 0 8px;
+  user-select: text;
+  cursor: text;
+}
+.meta {
+  font-size: 11px;
+  color: #8a8a92;
+}
+.empty-hint {
+  font-style: italic;
+  color: #8a8a92;
+  font-size: 13px;
+  padding: 12px 0;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+.controls button {
+  font-size: 14px;
+  padding: 8px 18px;
+  background: #2f6fed;
+  color: #fff;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.controls button:hover { background: #3d7cf5; }
+.controls button.secondary { background: #3a3a42; }
+.controls button.secondary:hover { background: #47474f; }
+.controls button:disabled { background: #333; color: #777; cursor: default; }
+.ctl-label {
+  font-size: 13px;
+  color: #a9a9b2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ctl-label select,
+.ctl-label input[type="range"] { max-width: 220px; }
+.ctl-label select {
+  background: #1b1b1f;
+  color: #e8e8ea;
+  border: 1px solid #444;
+  border-radius: 4px;
+  padding: 5px;
+  font-size: 12px;
+}
+.metrics {
+  margin-top: 12px;
+  font-size: 11px;
+  color: #6f6f78;
+  font-family: Consolas, monospace;
+}

@@ -1,0 +1,275 @@
+# ClipRead Stage 1 Part 4 - integration test driver (ASCII only)
+# 1) copies product js/css into app/tests/reader (test webRoot)
+# 2) runs deterministic unit tests (node)
+# 3) launches host --readertest (real Edge App Mode, testMode)
+# 4) drives clipboard content via event markers from the test page
+# 5) blackhole scenario: temporary dead system proxy (HKCU), always restored
+# 6) asserts collected events, writes part4-report.json
+#
+# NOTE: this driver never touches Win32 clipboard write APIs; it only uses the
+# Set-Clipboard cmdlet (external "user" role), matching the product iron law.
+$ErrorActionPreference = "Stop"
+
+$appDir   = Split-Path -Parent $PSScriptRoot
+$repo     = Split-Path -Parent $appDir
+$exe      = Join-Path $appDir "build\Release\clipread_host.exe"
+$pageRoot = Join-Path $appDir "tests\reader"
+$outDir   = Join-Path $env:TEMP "clipread-part4"
+
+# ---------- 1. copy product assets into test webRoot ----------
+New-Item -ItemType Directory (Join-Path $pageRoot "js")  -Force | Out-Null
+New-Item -ItemType Directory (Join-Path $pageRoot "css") -Force | Out-Null
+Copy-Item (Join-Path $appDir "web\js\rpc.js")     (Join-Path $pageRoot "js")  -Force
+Copy-Item (Join-Path $appDir "web\js\reader.js")  (Join-Path $pageRoot "js")  -Force
+Copy-Item (Join-Path $appDir "web\js\app.js")     (Join-Path $pageRoot "js")  -Force
+Copy-Item (Join-Path $appDir "web\css\app.css")   (Join-Path $pageRoot "css") -Force
+
+# ---------- 2. unit tests ----------
+Write-Output "=== 2. deterministic unit tests (node) ==="
+& node (Join-Path $appDir "tests\test-reader.js")
+$unitOk = ($LASTEXITCODE -eq 0)
+Write-Output "unit exit code: $LASTEXITCODE"
+
+# ---------- 3. proxy helpers (blackhole without admin) ----------
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class WinINetP4 {
+  [DllImport("wininet.dll", SetLastError = true)]
+  public static extern bool InternetSetOption(IntPtr h, int opt, IntPtr buf, int len);
+}
+"@
+$ikey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+$origEnable = $null
+$origServer = $null
+$origOverride = $null
+try { $origEnable = (Get-ItemProperty -Path $ikey -Name ProxyEnable -ErrorAction SilentlyContinue).ProxyEnable } catch {}
+try { $origServer = (Get-ItemProperty -Path $ikey -Name ProxyServer -ErrorAction SilentlyContinue).ProxyServer } catch {}
+try { $origOverride = (Get-ItemProperty -Path $ikey -Name ProxyOverride -ErrorAction SilentlyContinue).ProxyOverride } catch {}
+Write-Output "original proxy: enable=$origEnable server=$origServer override=$origOverride"
+
+function Update-ProxyNotify {
+  [WinINetP4]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0) | Out-Null
+  [WinINetP4]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0) | Out-Null
+}
+function Set-DeadProxy {
+  Set-ItemProperty -Path $ikey -Name ProxyServer -Value "10.255.255.1:8080"
+  # keep loopback (host WS/HTTP) OUT of the dead proxy, otherwise the page loses its host
+  Set-ItemProperty -Path $ikey -Name ProxyOverride -Value "<local>;127.0.0.1;localhost"
+  Set-ItemProperty -Path $ikey -Name ProxyEnable -Value 1
+  Update-ProxyNotify
+  Write-Output "proxy -> dead (10.255.255.1:8080, bypass local)"
+}
+function Restore-Proxy {
+  if ($null -ne $origServer) {
+    Set-ItemProperty -Path $ikey -Name ProxyServer -Value $origServer
+  }
+  if ($null -ne $origOverride) {
+    Set-ItemProperty -Path $ikey -Name ProxyOverride -Value $origOverride
+  }
+  $en = 0
+  if ($origEnable -eq 1) { $en = 1 }
+  Set-ItemProperty -Path $ikey -Name ProxyEnable -Value $en
+  Update-ProxyNotify
+  Write-Output "proxy restored (enable=$en)"
+}
+
+# ---------- 4. texts ----------
+$runId = [guid]::NewGuid().ToString("N").Substring(0, 8)
+function New-Sentences($prefix, $n) {
+  $sb = ""
+  for ($i = 1; $i -le $n; $i++) {
+    # "!" is a sentence delimiter understood by reader.js splitSentences (ASCII-safe)
+    $sb += ("Long text {0} sentence number {1:D2}! " -f $prefix, $i)
+  }
+  return $sb.Trim()
+}
+# unique per-run token prevents clipboard dedupe suppression across repeated runs
+$textA  = "LONGA- $runId " + (New-Sentences "A" 20)
+$textB  = "LONGB- $runId " + (New-Sentences "B" 15)
+$textE  = "LONGE- $runId " + (New-Sentences "E" 12)
+$textBH = "BH- $runId Black hole test sentence one! Black hole test sentence two!"
+
+# ---------- 5. launch host --readertest ----------
+if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
+New-Item -ItemType Directory $outDir -Force | Out-Null
+$stdout = Join-Path $outDir "host-stdout.txt"
+$stderr = Join-Path $outDir "host-stderr.txt"
+$eventsPath = Join-Path $outDir "gesture-events.jsonl"
+
+$proc = $null
+try {
+  Write-Output "=== 5. launching host --readertest ==="
+  # PowerShell 5.1 Start-Process -PassThru does not expose ExitCode on this host,
+  # so launch through .NET Process (redirects are small enough to read at exit).
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $exe
+  $psi.Arguments = '"' + $pageRoot + '" "' + $outDir + '" --readertest'
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $proc = [System.Diagnostics.Process]::Start($psi)
+
+  # ---------- 6. marker-driven clipboard/proxy actions ----------
+  # Windows clipboard can be briefly held by another process; retry with backoff
+  # so a transient lock cannot abort the whole run.
+  function Push-Clipboard($text) {
+    for ($i = 0; $i -lt 20; $i++) {
+      try {
+        Set-Clipboard -Value $text
+        if ($i -gt 0) { Write-Output "Set-Clipboard succeeded on attempt $($i + 1)" }
+        return $true
+      } catch {
+        Start-Sleep -Milliseconds 100
+      }
+    }
+    Write-Output "Set-Clipboard FAILED after 20 attempts"
+    return $false
+  }
+  $actions = @{
+    "need-text-1"     = { $null = Push-Clipboard $textA }
+    "need-text-2"     = { $null = Push-Clipboard $textB }
+    "need-text-3"     = { $null = Push-Clipboard $textE }
+    "bh-arm"          = { $null = Push-Clipboard $textBH; Start-Sleep -Milliseconds 500; Set-DeadProxy }
+    "bh-restore-arm"  = { Restore-Proxy }
+  }
+  $done = @{}
+  $deadline = (Get-Date).AddSeconds(420)
+  while (-not $proc.HasExited -and (Get-Date) -lt $deadline) {
+    if (Test-Path $eventsPath) {
+      foreach ($ln in (Get-Content $eventsPath -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        if (-not $ln.Trim()) { continue }
+        $sc = $null
+        try { $sc = ($ln | ConvertFrom-Json).scenario } catch { continue }
+        if ($sc -and $actions.ContainsKey($sc) -and -not $done.ContainsKey($sc)) {
+          $done[$sc] = $true
+          Write-Output "action: $sc"
+          try { & $actions[$sc] }
+          catch { Write-Output "action $sc threw: $($_.Exception.Message)" }
+        }
+      }
+    }
+    Start-Sleep -Milliseconds 250
+  }
+
+  # ---------- 7. wait for host exit ----------
+  if (-not $proc.WaitForExit(180000)) {
+    Write-Output "TIMEOUT: host did not exit; killing"
+    try { Stop-Process -Id $proc.Id -Force } catch {}
+    Start-Sleep -Seconds 1
+    $proc.WaitForExit(10000) | Out-Null
+  }
+  $exitCode = $proc.ExitCode
+  Set-Content -Path $stdout -Value $proc.StandardOutput.ReadToEnd() -Encoding UTF8
+  Set-Content -Path $stderr -Value $proc.StandardError.ReadToEnd() -Encoding UTF8
+  Write-Output "host exit code: $exitCode"
+}
+finally {
+  Restore-Proxy
+  if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+}
+
+# ---------- 8. parse events + assertions ----------
+$events = @()
+if (Test-Path $eventsPath) {
+  foreach ($ln in (Get-Content $eventsPath -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+    if (-not $ln.Trim()) { continue }
+    try { $events += ($ln | ConvertFrom-Json) } catch {}
+  }
+}
+Write-Output "events collected: $($events.Count)"
+function Get-Ev($scenario) {
+  $events | Where-Object { $_.scenario -eq $scenario } | Select-Object -Last 1
+}
+# Chinese needle via char codes (ASCII-only script): "network unavailable"
+$needleNet = [string][char]0x7F51 + [char]0x7EDC + [char]0x4E0D + [char]0x53EF + [char]0x7528
+
+$checks = New-Object System.Collections.ArrayList
+function Check($name, $ok, $detail) {
+  [void]$checks.Add([pscustomobject]@{ name = $name; ok = $ok; detail = [string]$detail })
+  if ($ok) { Write-Output ("PASS: " + $name) }
+  else     { Write-Output ("FAIL: " + $name + " -- " + $detail) }
+}
+
+$ev = Get-Ev "boot-ready"
+Check "boot: page ready (ws connected + reader)" ($ev -and $ev.connected -eq $true -and $ev.hasReader -eq $true) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "no-autoplay-baseline"
+Check "no autoplay: zero speak before first click" ($ev -and [int]$ev.speakCalls -eq 0) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "text-arrived-1"
+Check "clipboard input: text delivered to page" ($ev -and $ev.got -eq $true) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "cold-start-first-click"
+Check "S1 cold-start first click -> onstart" ($ev -and $ev.onstart -eq $true -and [int]$ev.speakDelta -eq 1 -and $ev.state -eq "playing") ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "clipboard-replace-stops"
+Check "S2 clipboard replace stops old reading" ($ev -and $ev.got -eq $true -and $ev.stopped -eq $true) ($ev | ConvertTo-Json -Compress)
+Check "S2 stale callback observed (old rev)" ($ev -and [int]$ev.staleDelta -ge 1) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "replace-click-starts"
+Check "S2 new task click -> onstart" ($ev -and $ev.onstart -eq $true) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "pause-resume-no-double"
+Check "S3a pause/resume: no duplicate speak/onstart" ($ev -and $ev.paused -eq $true -and $ev.resumed -eq $true -and [int]$ev.speakDelta -eq 0 -and [int]$ev.onstartDelta -eq 0) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "pause-resume-in-window"
+Check "S3b pause/resume in 100ms window: speak=1 onstart=1" ($ev -and $ev.onstart -eq $true -and [int]$ev.speakDelta -eq 1 -and [int]$ev.onstartDelta -eq 1) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "play-50ms-stop"
+Check "S4 play->50ms->stop: no restart/submit" ($ev -and [int]$ev.speakDelta -eq 0 -and [int]$ev.onstartDelta -eq 0 -and $ev.state -eq "idle") ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "play-storm-x5"
+Check "S5 rapid x5 play: only last task submits and starts" ($ev -and [int]$ev.speakDelta -eq 1 -and [int]$ev.onstartDelta -eq 1) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "long-text-continuous"
+Check "S6 long text: 12 sentences continuous" ($ev -and $ev.done -eq $true -and [int]$ev.speakDelta -eq 12 -and [int]$ev.onendDelta -eq 12 -and [int]$ev.onerrorDelta -eq 0) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "bh-voice"
+Check "S7 online voice selected before blackhole" ($ev -and $ev.hadOnline -eq $true) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "blackhole-error"
+Check "S7 blackhole -> onerror state" ($ev -and $ev.err -eq $true -and [int]$ev.onerrorDelta -ge 1) ($ev | ConvertTo-Json -Compress)
+Check "S7 UI shows network unavailable" ($ev -and ([string]$ev.uiText).Contains($needleNet)) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "blackhole-recovered"
+Check "S7 network restored -> click -> onstart" ($ev -and $ev.onstart -eq $true) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "params-rate"
+Check "S8 rate applied + persisted" ($ev -and [double]$ev.uiRate -eq 1.5 -and [double]$ev.savedRate -eq 1.5) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "params-voice"
+$voiceOk = $false
+if ($ev -and $ev.selected) { $voiceOk = ([string]$ev.savedURI -eq [string]$ev.selected) }
+Check "S8 voice applied + persisted" ($ev -and $voiceOk) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "done"
+Check "session completed (test.done)" ($ev -ne $null) ""
+
+# ---------- 9. process cleanup ----------
+Start-Sleep -Milliseconds 800
+$profileEdge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" |
+                 Where-Object { $_.CommandLine -like '*ClipRead\EdgeProfile*' }).Count
+Check "cleanup: no residual profile Edge processes" ($profileEdge -eq 0) "profileEdge=$profileEdge"
+
+# ---------- 10. write report ----------
+$pass = @($checks | Where-Object { $_.ok }).Count
+$total = $checks.Count
+$overall = "FAIL"
+if ($unitOk -and $pass -eq $total -and $exitCode -eq 0) { $overall = "PASS" }
+
+$report = [pscustomobject]@{
+  stage    = "1-part4"
+  overall  = $overall
+  unitOk   = $unitOk
+  exitCode = $exitCode
+  pass     = $pass
+  total    = $total
+  checks   = $checks
+}
+$report | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outDir "part4-report.json") -Encoding UTF8
+Write-Output ""
+Write-Output ("PART4 OVERALL: " + $overall + " (unit=" + $unitOk + ", checks " + $pass + "/" + $total + ", exit=" + $exitCode + ")")
+
+if ($overall -ne "PASS") { exit 5 }
+exit 0

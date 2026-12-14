@@ -1,0 +1,125 @@
+﻿{
+    "stage":  "1-part3",
+    "overall":  "PASS",
+    "exitCode":  0,
+    "pass":  18,
+    "total":  18,
+    "orderSample":  [
+                        "STORM-A 393f",
+                        "STORM-B 393f",
+                        "STORM-C 393f"
+                    ],
+    "denyDuring":  1,
+    "denyAfter":  1,
+    "helperExit":  {
+                       "lock-fail":  0,
+                       "nontext":  0,
+                       "lock-transient":  0,
+                       "clear":  0,
+                       "empty":  0
+                   },
+    "helperLog":  [
+                      "holdwrite during=1 after=0 holdMs=25 len=36",
+                      "helper ok: hold holdMs=25 len=36",
+                      "denywritetext during=1 after=1 holdMs=4500 len=37",
+                      "helper ok: denywritetext holdMs=4500 len=37",
+                      "holdwrite during=0 after=1 holdMs=10 len=0",
+                      "helper ok: empty holdMs=10 len=0",
+                      "clear after=1",
+                      "helper ok: clear holdMs=10 len=0",
+                      "filelist after=1",
+                      "helper ok: filelist holdMs=40 len=0"
+                  ],
+    "checks":  [
+                   {
+                       "name":  "boot: connected + reader + empty text",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"boot-ready\",\"ev\":\"report\",\"t\":1797195206873,\"connected\":true,\"hasReader\":true,\"text\":\"\"}"
+                   },
+                   {
+                       "name":  "C1 storm: final text is C and stable (no late A/B)",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"storm-final\",\"ev\":\"report\",\"t\":1797195213916,\"gotC\":true,\"finalPrefix\":\"STORM-C 393f\",\"stable\":true,\"updates\":3,\"lateAfterC\":0,\"lateAB\":0,\"orderSample\":[\"STORM-A 393f\",\"STORM-B 393f\",\"STORM-C 393f\"]}"
+                   },
+                   {
+                       "name":  "C1 storm: bounded events (no unbounded backlog)",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"storm-final\",\"ev\":\"report\",\"t\":1797195213916,\"gotC\":true,\"finalPrefix\":\"STORM-C 393f\",\"stable\":true,\"updates\":3,\"lateAfterC\":0,\"lateAB\":0,\"orderSample\":[\"STORM-A 393f\",\"STORM-B 393f\",\"STORM-C 393f\"]}"
+                   },
+                   {
+                       "name":  "C2 transient contention: retry succeeds, text replaced",
+                       "ok":  true,
+                       "detail":  "helperExit=0 {\"scenario\":\"lock-transient\",\"ev\":\"report\",\"t\":1797195214917,\"got\":true,\"prefix\":\"LOCK-T 393fb\"}"
+                   },
+                   {
+                       "name":  "C3a persistent read failure: injected read during lock does not replace text",
+                       "ok":  true,
+                       "detail":  "during=1 after=1 helperExit=0 {\"scenario\":\"lock-fail-mid\",\"ev\":\"report\",\"t\":1797195218910,\"unchangedMid\":true,\"prefix\":\"LOCK-T 393fb\"}"
+                   },
+                   {
+                       "name":  "C3b after unlock the same text is delivered (proves read failure, not dedupe)",
+                       "ok":  true,
+                       "detail":  "during=1 after=1 {\"scenario\":\"lock-fail\",\"ev\":\"report\",\"t\":1797195224918,\"unchanged\":false,\"prefix\":\"LOCK-F 393fb\",\"eventsAfter\":1}"
+                   },
+                   {
+                       "name":  "C4 empty text: no replacement",
+                       "ok":  true,
+                       "detail":  "helperExit=0 {\"scenario\":\"empty\",\"ev\":\"report\",\"t\":1797195231915,\"unchanged\":true,\"prefix\":\"LOCK-F 393fb\",\"eventsAfter\":0}"
+                   },
+                   {
+                       "name":  "C5 external clear: reading text not cleared",
+                       "ok":  true,
+                       "detail":  "helperExit=0 {\"scenario\":\"clear\",\"ev\":\"report\",\"t\":1797195237930,\"unchanged\":true,\"prefix\":\"LOCK-F 393fb\",\"eventsAfter\":0}"
+                   },
+                   {
+                       "name":  "C6 non-text (file list): no replacement",
+                       "ok":  true,
+                       "detail":  "helperExit=0 {\"scenario\":\"nontext\",\"ev\":\"report\",\"t\":1797195244913,\"unchanged\":true,\"prefix\":\"LOCK-F 393fb\",\"eventsAfter\":0}"
+                   },
+                   {
+                       "name":  "C7 recovery: ordinary text arrives after failures",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"recover\",\"ev\":\"report\",\"t\":1797195246911,\"got\":true,\"prefix\":\"RECOVER 393f\"}"
+                   },
+                   {
+                       "name":  "C9 60KB input: one frame truncated to 48KB, full length reported",
+                       "ok":  true,
+                       "detail":  "expectedFull=60015 {\"scenario\":\"big60k\",\"ev\":\"report\",\"t\":1797195248913,\"got\":true,\"pageLen\":49152,\"eventLen\":49152,\"fullLength\":60015,\"truncated\":true}"
+                   },
+                   {
+                       "name":  "C10 2MB input: read capped at 1MB, frame still 48KB",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"big2m\",\"ev\":\"report\",\"t\":1797195255915,\"got\":true,\"pageLen\":49152,\"eventLen\":49152,\"fullLength\":1048576,\"truncated\":true}"
+                   },
+                   {
+                       "name":  "C11 same-text dedupe: exactly one push for two copies",
+                       "ok":  true,
+                       "detail":  "expectedLen=39 {\"scenario\":\"dedupe\",\"ev\":\"report\",\"t\":1797195264921,\"got\":true,\"events\":1,\"prefix\":\"DEDUPE 393fb\",\"textLen\":39}"
+                   },
+                   {
+                       "name":  "C12 reconnect without reload: text preserved, sync redelivered, no event replay",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"reconnect\",\"ev\":\"report\",\"t\":1797195266919,\"reconnected\":true,\"textSame\":true,\"textLen\":39,\"clipboardEvents\":0,\"syncs\":1}"
+                   },
+                   {
+                       "name":  "C13 clipboard.changed seq strictly increasing across the run",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"seq-monotonic\",\"ev\":\"report\",\"t\":1797195266919,\"count\":14,\"strictlyIncreasing\":true,\"first\":1,\"last\":14}"
+                   },
+                   {
+                       "name":  "C8 refresh invariant: page text empty while host reports clipboard text",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"reload-probe\",\"ev\":\"report\",\"t\":1797195271913,\"connected\":true,\"booted\":true,\"text\":\"\",\"syncHasText\":true,\"syncLen\":39}"
+                   },
+                   {
+                       "name":  "session completed (test.done)",
+                       "ok":  true,
+                       "detail":  ""
+                   },
+                   {
+                       "name":  "cleanup: no residual profile Edge processes",
+                       "ok":  true,
+                       "detail":  "profileEdge=0"
+                   }
+               ]
+}

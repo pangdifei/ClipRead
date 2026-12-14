@@ -1,0 +1,31 @@
+﻿[04:53:16.103] SERVER listening on http://127.0.0.1:9119
+EDGE_LAUNCH pid=976 args="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --app="http://127.0.0.1:9119/#<fragment-stripped>" --user-data-dir="C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile" --no-first-run --no-default-browser-check --disable-background-mode --window-size=1000,760 --window-position=100,100
+Clipboard input window is open. Click '寮€濮嬭嚜鍔ㄦ祴璇? in the Edge window:
+  C1 A/B/C storm / C2 transient lock / C3 persistent read failure
+  C4 empty / C5 external clear / C6 non-text / C7 recovery
+  C8 refresh: sync must not restore reading text
+Events -> C:\Users\pdf\AppData\Local\Temp\clipread-part3\gesture-events.jsonl
+Press Ctrl+C when all scenarios are done.
+[04:53:17.292] HTTP GET /
+[04:53:17.734] HTTP GET /css/app.css
+[04:53:17.736] HTTP GET /js/rpc.js
+[04:53:17.935] HTTP GET /js/reader.js
+[04:53:18.025] HTTP GET /js/app.js
+[04:53:18.806] HTTP GET /ws
+[04:53:18.808] WS_CONNECTED
+[04:53:18.891] HTTP GET /favicon.ico
+[04:54:24.923] WS_CLOSED by peer
+[04:54:24.936] HTTP GET /ws
+[04:54:24.937] WS_CONNECTED
+[04:54:27.945] HTTP GET /
+[04:54:27.964] WS_CLOSED by peer
+[04:54:28.025] HTTP GET /css/app.css
+[04:54:28.031] HTTP GET /js/rpc.js
+[04:54:28.145] HTTP GET /js/reader.js
+[04:54:28.164] HTTP GET /js/app.js
+[04:54:28.221] HTTP GET /ws
+[04:54:28.222] WS_CONNECTED
+[04:54:32.764] WS_CLOSED (eof/protocol)
+INTEGRATION DONE: 27 events collected
+cleanup: {"killed":["pid 21716: already exited","pid 6608: already exited","pid 14860: already exited","pid 7200: already exited","pid 16912: already exited","pid 7920: already exited","pid 13548: already exited","pid 11188: already exited","pid 14104: already exited","pid 8944: already exited","pid 8604: already exited","pid 9052: already exited","pid 18644: already exited","pid 9704: already exited","pid 976 (root)"],"skipped":["pid 1264: OpenProcess failed (died or access)","pid 1412: OpenProcess failed (died or access)"],"rootDead":true,"residual":0}
+

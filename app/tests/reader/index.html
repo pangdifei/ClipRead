@@ -1,0 +1,368 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipRead 阅读与语音集成测试（Stage 1 部分 4）</title>
+<!-- 测试专用页面：非产品 UI。
+     加载产品脚本（rpc.js / reader.js / app.js）与产品样式，
+     通过 test.event 上报断言所需的事实（speak 提交次数、onstart/onend/onerror/stale）。
+     启动需要一个真实用户点击（用户手势），其余步骤自动化。 -->
+<style nonce="__CLIPREAD_NONCE__">
+  body { font-family:"Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#161619; color:#e8e8ea; }
+  header { padding:12px 18px; background:#242429; border-bottom:1px solid #333; }
+  h1 { font-size:15px; margin:0 0 6px; }
+  #hint { font-size:12px; color:#9ecbff; margin-bottom:6px; }
+  #log { font-family:Consolas,monospace; font-size:11px; height:150px; overflow-y:auto;
+         background:#0f0f12; border:1px solid #333; border-radius:6px; padding:8px; white-space:pre-wrap; margin-top:8px; }
+  .ok { color:#7ede8a; } .bad { color:#ff8f8f; } .dim { color:#8a8a92; } .warn { color:#ffd479; }
+  #startBar { padding:12px 18px; }
+  #btnStart { font-size:15px; padding:10px 22px; background:#2f6fed; color:#fff; border:0; border-radius:6px; cursor:pointer; }
+  #btnStart:disabled { background:#333; color:#777; }
+  #app { padding:12px 18px 24px; max-width:900px; }
+</style>
+<script nonce="__CLIPREAD_NONCE__">
+(function () {
+  "use strict";
+
+  var m = /token=([0-9a-f]{64})/.exec(location.hash || "");
+  var token = m ? m[1] : "";
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  window.__CLIPREAD_TOKEN__ = token;
+
+  // ---- 日志 ----
+  var logEl = null;
+  function log(cls, text) {
+    if (!logEl) return;
+    var d = document.createElement("div");
+    var t = new Date();
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    d.className = cls;
+    d.textContent = p(t.getHours()) + ":" + p(t.getMinutes()) + ":" + p(t.getSeconds()) +
+                    "." + ("00" + t.getMilliseconds()).slice(-3) + "  " + text;
+    logEl.appendChild(d);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  // ---- 上报（test.event，--readertest 测试模式专用方法） ----
+  function report(scenario, fields) {
+    var rec = { scenario: scenario, ev: "report", t: Date.now() };
+    if (fields) for (var k in fields) rec[k] = fields[k];
+    log("dim", "[" + scenario + "] " + (fields ? JSON.stringify(fields) : ""));
+    if (window.ClipRPC) {
+      ClipRPC.call("test.event", rec).catch(function () {});
+    }
+  }
+
+  // ---- 探针 ----
+  function st() { return window.__CLIPREAD_STATE__ || {}; }
+  function rd() { return window.__CLIPREAD_READER__ || null; }
+  function metrics() {
+    var r = rd();
+    return r ? r.metrics : { speakCalls: 0, onstartEvents: 0, onendEvents: 0, onerrorEvents: 0, staleEvents: 0 };
+  }
+  function uiErrorText() {
+    var el = document.getElementById("errorBar");
+    return el ? (el.textContent || "") : "";
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function waitFor(fn, timeoutMs, intervalMs) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function poll() {
+        var ok = false;
+        try { ok = !!fn(); } catch (e) { ok = false; }
+        if (ok) return resolve(true);
+        if (Date.now() - t0 >= timeoutMs) return resolve(false);
+        setTimeout(poll, intervalMs || 50);
+      })();
+    });
+  }
+  function clickAction(action) {
+    var el = document.querySelector('[data-action="' + action + '"]');
+    if (el) { el.click(); return true; }
+    return false;
+  }
+
+  // ---- 主测试序列（在用户点击“开始测试”后执行） ----
+  function main() {
+    function snap() {
+      var mm = metrics();
+      return { speak: mm.speakCalls, onstart: mm.onstartEvents, onend: mm.onendEvents,
+               onerror: mm.onerrorEvents, stale: mm.staleEvents };
+    }
+
+    (async function run() {
+      log("ok", "开始自动测试（用户手势已获得）");
+
+      // 任何提前终止都必须正常收尾（让宿主退出，驱动脚本才能解析报告）
+      async function abort(why) {
+        report("aborted", { reason: why });
+        report("done", { aborted: true });
+        try { await ClipRPC.call("test.done", {}); } catch (e) {}
+      }
+
+      var booted = await waitFor(function () { return st().connected && rd(); }, 15000, 100);
+      report("boot-ready", { connected: !!st().connected, hasReader: !!rd() });
+      if (!booted) { log("bad", "页面未就绪，终止"); await abort("not-ready"); return; }
+
+      // 基线：页面加载后不得自动朗读（真实 Edge、无 autoplay 特权参数）
+      await sleep(900);
+      report("no-autoplay-baseline", { speakCalls: metrics().speakCalls, state: st().readerState });
+
+      // ---- S1：冷启动首击（剪贴板输入 → 点击“朗读” → onstart） ----
+      report("need-text-1", {});
+      var got1 = await waitFor(function () { return String(st().text || "").indexOf("LONGA-") === 0; }, 10000, 100);
+      report("text-arrived-1", { got: got1, length: String(st().text || "").length });
+      if (!got1) { log("bad", "文本 1 未到达"); await abort("text-1-missing"); return; }
+      var b1 = snap();
+      clickAction("play");
+      var s1 = await waitFor(function () { return metrics().onstartEvents >= b1.onstart + 1; }, 8000, 50);
+      report("cold-start-first-click", {
+        onstart: s1, speakDelta: metrics().speakCalls - b1.speak,
+        state: st().readerState
+      });
+      if (!s1) { log("bad", "冷启动首击未通过"); }
+
+      // ---- S2：朗读中剪贴板替换 → 旧朗读立即停止（stale 记录） ----
+      await sleep(600);
+      var b2 = snap();
+      report("need-text-2", {});
+      var got2 = await waitFor(function () { return String(st().text || "").indexOf("LONGB-") === 0; }, 8000, 100);
+      var stopped = await waitFor(function () { return st().readerState !== "playing"; }, 4000, 100);
+      await sleep(300);
+      report("clipboard-replace-stops", {
+        got: got2, stopped: stopped, staleDelta: metrics().staleEvents - b2.stale,
+        state: st().readerState
+      });
+
+      // 点击开读新任务（替换后的任务必须能正常开读）
+      var b3 = snap();
+      clickAction("play");
+      var s3 = await waitFor(function () { return metrics().onstartEvents >= b3.onstart + 1; }, 8000, 50);
+      report("replace-click-starts", { onstart: s3, state: st().readerState });
+
+      // ---- S3a：播放中 pause → resume 不重复提交（双指标） ----
+      var b4 = snap();
+      clickAction("pause");
+      await sleep(100);
+      var paused = st().readerState === "paused";
+      clickAction("resume");
+      await sleep(150);
+      var resumed = st().readerState === "playing";
+      report("pause-resume-no-double", {
+        paused: paused, resumed: resumed,
+        speakDelta: metrics().speakCalls - b4.speak,
+        onstartDelta: metrics().onstartEvents - b4.onstart
+      });
+
+      // ---- S3b：play 后 50ms 内 pause → 100ms 窗口内 resume（双指标） ----
+      clickAction("stop");
+      await sleep(400);
+      var b5 = snap();
+      clickAction("play");
+      await sleep(50);
+      clickAction("pause");
+      await sleep(120);
+      clickAction("resume");
+      // 真实 Edge 的首句 onstart 可达数秒（语音引擎冷启动），必须等到事件而不是猜时间
+      var startedB5 = await waitFor(function () { return metrics().onstartEvents >= b5.onstart + 1; }, 15000, 100);
+      report("pause-resume-in-window", {
+        onstart: startedB5,
+        speakDelta: metrics().speakCalls - b5.speak,
+        onstartDelta: metrics().onstartEvents - b5.onstart,
+        state: st().readerState
+      });
+
+      // ---- S4：play → 50ms → stop（不得重启/提交） ----
+      clickAction("stop");
+      await sleep(400);
+      var b6 = snap();
+      clickAction("play");
+      await sleep(50);
+      clickAction("stop");
+      await sleep(600);
+      report("play-50ms-stop", {
+        speakDelta: metrics().speakCalls - b6.speak,
+        onstartDelta: metrics().onstartEvents - b6.onstart,
+        state: st().readerState
+      });
+
+      // ---- S5：快速 ×5 play（只有最后任务存活） ----
+      clickAction("stop");
+      await sleep(400);
+      var b7 = snap();
+      for (var i = 0; i < 5; i++) { clickAction("play"); await sleep(10); }
+      // 双指标：提交恰好 1 次，且真的开播（onstart 恰好 1 次）
+      var startedB7 = await waitFor(function () { return metrics().onstartEvents >= b7.onstart + 1; }, 15000, 100);
+      await sleep(200);
+      report("play-storm-x5", {
+        onstart: startedB7,
+        speakDelta: metrics().speakCalls - b7.speak,
+        onstartDelta: metrics().onstartEvents - b7.onstart,
+        state: st().readerState
+      });
+
+      // ---- S6：长文本连续朗读（12 句，句间调度） ----
+      clickAction("stop");
+      await sleep(200);
+      report("need-text-3", {});
+      var gotE = await waitFor(function () { return String(st().text || "").indexOf("LONGE-") === 0; }, 8000, 100);
+      var b8 = snap();
+      clickAction("play");
+      var doneE = await waitFor(function () {
+        return st().readerState === "idle" && metrics().onendEvents >= b8.onend + 12;
+      }, 90000, 200);
+      report("long-text-continuous", {
+        got: gotE, done: doneE,
+        speakDelta: metrics().speakCalls - b8.speak,
+        onendDelta: metrics().onendEvents - b8.onend,
+        onerrorDelta: metrics().onerrorEvents - b8.onerror,
+        state: st().readerState
+      });
+
+      // ---- S7：黑洞断网 → onerror → UI 网络不可用 → 恢复后再点击成功 ----
+      // 断网错误只在「在线语音」路径出现。上一次运行可能把本地语音持久化进配置，
+      // 因此这里显式切回在线语音，保证场景可重复（本地语音会静默回退，测不到 onerror）。
+      function selectOnlineVoice() {
+        var vs = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+        var sel = document.getElementById("selVoice");
+        for (var i = 0; i < vs.length; i++) {
+          var n = vs[i].name || "";
+          if (/online|natural/i.test(n) && !/local/i.test(n)) {
+            var uri = vs[i].voiceURI || vs[i].name;
+            if (sel) {
+              for (var j = 0; j < sel.options.length; j++) {
+                if (sel.options[j].value === uri) {
+                  sel.value = uri;
+                  sel.dispatchEvent(new Event("change", { bubbles: true }));
+                  return uri;
+                }
+              }
+            }
+            if (rd()) rd().setVoice(vs[i]);
+            return uri;
+          }
+        }
+        return null;
+      }
+      var bhVoice = selectOnlineVoice();
+      report("bh-voice", { voice: bhVoice, hadOnline: !!bhVoice });
+      await sleep(1000);
+
+      report("bh-arm", {});
+      var gotBH = await waitFor(function () { return String(st().text || "").indexOf("BH-") === 0; }, 8000, 100);
+      await sleep(4000);   // 等系统代理生效（PS 已在 bh-arm 后设置）
+      var b9 = snap();
+      var errSeen = false, elapsed = 0, attempts = 0;
+      for (var a = 0; a < 3 && !errSeen; a++) {
+        attempts++;
+        var t0 = Date.now();
+        clickAction("play");
+        var gotErr = await waitFor(function () { return st().readerState === "error"; }, 25000, 250);
+        if (gotErr) { errSeen = true; elapsed = Date.now() - t0; }
+        else {
+          // 未报错（可能本地回退）：等朗读结束再重试
+          await waitFor(function () { return st().readerState !== "playing"; }, 25000, 250);
+          await sleep(1500);
+        }
+      }
+      report("blackhole-error", {
+        got: gotBH, err: errSeen, attempts: attempts, elapsedMs: elapsed,
+        uiText: uiErrorText(),
+        onerrorDelta: metrics().onerrorEvents - b9.onerror
+      });
+
+      // 恢复网络（PS 收到 bh-restore-arm 后清除代理）
+      report("bh-restore-arm", {});
+      await sleep(7000);
+      var b10 = snap();
+      clickAction("play");
+      var recovered = await waitFor(function () { return metrics().onstartEvents >= b10.onstart + 1; }, 20000, 100);
+      report("blackhole-recovered", { onstart: recovered, state: st().readerState });
+
+      // ---- S8：参数（rate / voice）与配置持久化 ----
+      var inp = document.getElementById("inpRate");
+      if (inp) {
+        inp.value = "1.5";
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      await sleep(400);
+      var cfg = null;
+      try { cfg = await ClipRPC.call("config.get"); } catch (e) { cfg = null; }
+      report("params-rate", { uiRate: rd() ? rd().rate : null, savedRate: cfg && cfg.rate });
+
+      var sel = document.getElementById("selVoice");
+      if (sel && sel.options.length > 0) {
+        var idx = sel.options.length > 1 ? 1 : 0;
+        sel.value = sel.options[idx].value;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+        await sleep(400);
+        var cfg2 = null;
+        try { cfg2 = await ClipRPC.call("config.get"); } catch (e) { cfg2 = null; }
+        report("params-voice", {
+          selected: sel.value,
+          savedURI: cfg2 && cfg2.voiceURI,
+          readerVoice: rd() && rd().voice ? (rd().voice.voiceURI || rd().voice.name) : null
+        });
+      } else {
+        report("params-voice", { selected: null });
+      }
+
+      // ---- 完成 ----
+      clickAction("stop");
+      await sleep(300);
+      report("done", {});
+      try { await ClipRPC.call("test.done", {}); } catch (e) {}
+      log("ok", "测试完成，宿主正在清理退出…");
+    })().catch(function (e) {
+      log("bad", "测试序列异常：" + (e && e.message ? e.message : e));
+      report("fatal", { message: String(e && e.message ? e.message : e) });
+    });
+  }
+
+  // ---- 加载产品资源（令牌经 query；顺序注入 rpc → reader → app） ----
+  function injectScript(src, onload) {
+    var s = document.createElement("script");
+    s.src = src;
+    s.async = false;
+    if (onload) s.onload = onload;
+    document.head.appendChild(s);
+  }
+
+  (function bootTestPage() {
+    logEl = document.getElementById("log");
+    var link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/css/app.css?token=" + token;
+    document.head.appendChild(link);
+
+    injectScript("/js/rpc.js?token=" + token, function () {
+      injectScript("/js/reader.js?token=" + token, function () {
+        injectScript("/js/app.js?token=" + token, function () {
+          log("ok", "产品脚本加载完成");
+          var btn = document.getElementById("btnStart");
+          btn.disabled = false;
+          btn.onclick = function () {
+            btn.disabled = true;
+            main();
+          };
+        });
+      });
+    });
+  })();
+})();
+</script>
+</head>
+<body>
+<header>
+  <h1>ClipRead Stage 1 部分 4 — 阅读与语音集成测试（真实 Edge App Mode，无 autoplay 特权参数）</h1>
+  <div id="hint">点击下方按钮开始（真实用户手势；其余步骤自动执行；期间系统代理可能被临时切换用于断网测试）</div>
+  <div id="log"></div>
+</header>
+<div id="startBar">
+  <button id="btnStart" disabled>开始自动测试</button>
+</div>
+<div id="app"></div>
+</body>
+</html>

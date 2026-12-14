@@ -1,0 +1,22 @@
+{"scenario":"boot-ready","ev":"report","t":1797191786335,"connected":true,"hasReader":true}
+{"scenario":"no-autoplay-baseline","ev":"report","t":1797191787245,"speakCalls":0,"state":"idle"}
+{"scenario":"need-text-1","ev":"report","t":1797191787245}
+{"scenario":"text-arrived-1","ev":"report","t":1797191787573,"got":true,"length":655}
+{"scenario":"cold-start-first-click","ev":"report","t":1797191788120,"onstart":true,"speakDelta":1,"state":"playing"}
+{"scenario":"need-text-2","ev":"report","t":1797191788721}
+{"scenario":"clipboard-replace-stops","ev":"report","t":1797191789232,"got":true,"stopped":true,"staleDelta":1,"state":"idle"}
+{"scenario":"replace-click-starts","ev":"report","t":1797191789421,"onstart":true,"state":"playing"}
+{"scenario":"pause-resume-no-double","ev":"report","t":1797191789686,"paused":true,"resumed":true,"speakDelta":0,"onstartDelta":0}
+{"scenario":"pause-resume-in-window","ev":"report","t":1797191790535,"onstart":true,"speakDelta":1,"onstartDelta":1,"state":"playing"}
+{"scenario":"play-50ms-stop","ev":"report","t":1797191791621,"speakDelta":0,"onstartDelta":0,"state":"idle"}
+{"scenario":"play-storm-x5","ev":"report","t":1797191792534,"onstart":true,"speakDelta":1,"onstartDelta":1,"state":"playing"}
+{"scenario":"need-text-3","ev":"report","t":1797191792739}
+{"scenario":"long-text-continuous","ev":"report","t":1797191828060,"got":true,"done":true,"speakDelta":12,"onendDelta":12,"onerrorDelta":0,"state":"idle"}
+{"scenario":"bh-voice","ev":"report","t":1797191828063,"voice":"Microsoft Adri Online (Natural) - Afrikaans (South Africa)","hadOnline":true}
+{"scenario":"bh-arm","ev":"report","t":1797191829065}
+{"scenario":"blackhole-error","ev":"report","t":1797191843824,"got":true,"err":true,"attempts":1,"elapsedMs":8689,"uiText":"网络不可用（synthesis-failed）。恢复网络后点击「朗读」重试","onerrorDelta":1}
+{"scenario":"bh-restore-arm","ev":"report","t":1797191843824}
+{"scenario":"blackhole-recovered","ev":"report","t":1797191852558,"onstart":true,"state":"playing"}
+{"scenario":"params-rate","ev":"report","t":1797191852970,"uiRate":1.5,"savedRate":1.5}
+{"scenario":"params-voice","ev":"report","t":1797191853376,"selected":"Microsoft Kangkang - Chinese (Simplified, PRC)","savedURI":"Microsoft Kangkang - Chinese (Simplified, PRC)","readerVoice":"Microsoft Kangkang - Chinese (Simplified, PRC)"}
+{"scenario":"done","ev":"report","t":1797191853686}

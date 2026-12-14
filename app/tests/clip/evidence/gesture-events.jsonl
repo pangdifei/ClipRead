@@ -1,0 +1,27 @@
+{"scenario":"boot-ready","ev":"report","t":1797195206873,"connected":true,"hasReader":true,"text":""}
+{"scenario":"storm-arm","ev":"report","t":1797195206873}
+{"scenario":"storm-final","ev":"report","t":1797195213916,"gotC":true,"finalPrefix":"STORM-C 393f","stable":true,"updates":3,"lateAfterC":0,"lateAB":0,"orderSample":["STORM-A 393f","STORM-B 393f","STORM-C 393f"]}
+{"scenario":"lock-transient-request","ev":"report","t":1797195213916}
+{"scenario":"lock-transient","ev":"report","t":1797195214917,"got":true,"prefix":"LOCK-T 393fb"}
+{"scenario":"lock-fail-request","ev":"report","t":1797195214917}
+{"scenario":"lock-fail-mid","ev":"report","t":1797195218910,"unchangedMid":true,"prefix":"LOCK-T 393fb"}
+{"scenario":"lock-fail","ev":"report","t":1797195224918,"unchanged":false,"prefix":"LOCK-F 393fb","eventsAfter":1}
+{"scenario":"empty-request","ev":"report","t":1797195224919}
+{"scenario":"empty","ev":"report","t":1797195231915,"unchanged":true,"prefix":"LOCK-F 393fb","eventsAfter":0}
+{"scenario":"clear-request","ev":"report","t":1797195231915}
+{"scenario":"clear","ev":"report","t":1797195237930,"unchanged":true,"prefix":"LOCK-F 393fb","eventsAfter":0}
+{"scenario":"nontext-request","ev":"report","t":1797195237930}
+{"scenario":"nontext","ev":"report","t":1797195244913,"unchanged":true,"prefix":"LOCK-F 393fb","eventsAfter":0}
+{"scenario":"recover-request","ev":"report","t":1797195244913}
+{"scenario":"recover","ev":"report","t":1797195246911,"got":true,"prefix":"RECOVER 393f"}
+{"scenario":"big60k-request","ev":"report","t":1797195246911}
+{"scenario":"big60k","ev":"report","t":1797195248913,"got":true,"pageLen":49152,"eventLen":49152,"fullLength":60015,"truncated":true}
+{"scenario":"big2m-request","ev":"report","t":1797195248913}
+{"scenario":"big2m","ev":"report","t":1797195255915,"got":true,"pageLen":49152,"eventLen":49152,"fullLength":1048576,"truncated":true}
+{"scenario":"dedupe-request","ev":"report","t":1797195255915}
+{"scenario":"dedupe","ev":"report","t":1797195264921,"got":true,"events":1,"prefix":"DEDUPE 393fb","textLen":39}
+{"scenario":"reconnect","ev":"report","t":1797195266919,"reconnected":true,"textSame":true,"textLen":39,"clipboardEvents":0,"syncs":1}
+{"scenario":"seq-monotonic","ev":"report","t":1797195266919,"count":14,"strictlyIncreasing":true,"first":1,"last":14}
+{"scenario":"reload-arm","ev":"report","t":1797195266919,"clipboardHasText":true}
+{"scenario":"reload-probe","ev":"report","t":1797195271913,"connected":true,"booted":true,"text":"","syncHasText":true,"syncLen":39}
+{"scenario":"done","ev":"report","t":1797195271913}

@@ -1,6 +1,7 @@
 # 构建产物（可由 CMake 重新生成）
 stage0/host/build/
 stage01/host/build/
+app/build/
 
 # 第三方 SDK（体积大，可按 Stage 0 报告中的版本号重新下载）
 stage0/sdk/

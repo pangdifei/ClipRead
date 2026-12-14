@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipRead 剪贴板输入层集成测试（Stage 1 部分 3）</title>
+<!-- 测试专用页面：非产品 UI。
+     加载产品脚本（rpc.js / reader.js / app.js），通过 test.event 上报事实。
+     剪贴板写入一律由外部驱动（PowerShell / 辅助进程）完成，本页不写剪贴板。
+     注意：测试页有意保留 URL hash（令牌）以便执行一次 reload 来验证
+     “刷新后不得从剪贴板恢复阅读文本”；产品页仍会清理历史（P1-3）。 -->
+<style nonce="__CLIPREAD_NONCE__">
+  body { font-family:"Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#161619; color:#e8e8ea; }
+  header { padding:12px 18px; background:#242429; border-bottom:1px solid #333; }
+  h1 { font-size:15px; margin:0 0 6px; }
+  #hint { font-size:12px; color:#9ecbff; }
+  #log { font-family:Consolas,monospace; font-size:11px; height:170px; overflow-y:auto;
+         background:#0f0f12; border:1px solid #333; border-radius:6px; padding:8px; white-space:pre-wrap; margin-top:8px; }
+  .ok { color:#7ede8a; } .bad { color:#ff8f8f; } .dim { color:#8a8a92; } .warn { color:#ffd479; }
+  #startBar { padding:12px 18px; }
+  #btnStart { font-size:15px; padding:10px 22px; background:#2f6fed; color:#fff; border:0; border-radius:6px; cursor:pointer; }
+  #btnStart:disabled { background:#333; color:#777; }
+  #app { padding:12px 18px 24px; max-width:900px; }
+</style>
+<script nonce="__CLIPREAD_NONCE__">
+(function () {
+  "use strict";
+
+  var m = /token=([0-9a-f]{64})/.exec(location.hash || "");
+  var token = m ? m[1] : "";
+  window.__CLIPREAD_TOKEN__ = token;
+
+  // 用 window.name 记录测试阶段（reload 后存活；不写任何存储，也不是产品行为）
+  var PHASE2 = "clipread-clip-phase2";
+  var phase = (String(window.name || "").indexOf(PHASE2) >= 0) ? 2 : 1;
+
+  var logEl = null;
+  function log(cls, text) {
+    if (!logEl) return;
+    var d = document.createElement("div");
+    var t = new Date();
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    d.className = cls;
+    d.textContent = p(t.getHours()) + ":" + p(t.getMinutes()) + ":" + p(t.getSeconds()) +
+                    "." + ("00" + t.getMilliseconds()).slice(-3) + "  " + text;
+    logEl.appendChild(d);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function report(scenario, fields) {
+    var rec = { scenario: scenario, ev: "report", t: Date.now() };
+    if (fields) for (var k in fields) rec[k] = fields[k];
+    log("dim", "[" + scenario + "] " + (fields ? JSON.stringify(fields) : ""));
+    if (window.ClipRPC) ClipRPC.call("test.event", rec).catch(function () {});
+  }
+
+  function st() { return window.__CLIPREAD_STATE__ || {}; }
+  function rd() { return window.__CLIPREAD_READER__ || null; }
+  function text() { return String(st().text || ""); }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function waitFor(fn, timeoutMs, intervalMs) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function poll() {
+        var ok = false;
+        try { ok = !!fn(); } catch (e) { ok = false; }
+        if (ok) return resolve(true);
+        if (Date.now() - t0 >= timeoutMs) return resolve(false);
+        setTimeout(poll, intervalMs || 50);
+      })();
+    });
+  }
+  function prefix(s, n) { return String(s || "").slice(0, n || 12); }
+
+  // 事件观察（与产品处理器并行；产品处理器先行注册）
+  var seen = [];
+  var syncInfo = null;
+  var syncCount = 0;
+  function hook() {
+    if (!window.ClipRPC) return;
+    ClipRPC.on("clipboard.changed", function (data, seq) {
+      seen.push({
+        t: Date.now(),
+        seq: Number(seq) || 0,
+        len: data && typeof data.text === "string" ? data.text.length : -1,
+        fullLength: data && typeof data.length === "number" ? data.length : -1,
+        truncated: !!(data && data.truncated),
+        prefix: prefix(data && data.text)
+      });
+    });
+    ClipRPC.on("__sync__", function (res) { syncInfo = res; syncCount++; });
+  }
+  function lastEvent() { return seen.length ? seen[seen.length - 1] : null; }
+
+  function mark() { return { ev: seen.length, seq: seen.length ? seen[seen.length - 1].seq : 0, text: text() }; }
+  function changedSince(m0) { return text() !== m0.text; }
+  function eventsSince(m0) { return seen.length - m0.ev; }
+
+  // ---------------------------------------------------------------- phase 1
+  function phase1() {
+    (async function run() {
+      log("ok", "开始剪贴板测试（用户手势已获得）");
+
+      async function abort(why) {
+        report("aborted", { reason: why });
+        report("done", { aborted: true });
+        try { await ClipRPC.call("test.done", {}); } catch (e) {}
+      }
+
+      var booted = await waitFor(function () { return st().connected && rd(); }, 15000, 100);
+      report("boot-ready", { connected: !!st().connected, hasReader: !!rd(), text: text() });
+      if (!booted) { await abort("not-ready"); return; }
+
+      // ---- C1 事件风暴：A/B/C 快速复制，最终只保留 C ----
+      report("storm-arm", {});
+      var gotC = await waitFor(function () { return text().indexOf("STORM-C") === 0; }, 15000, 25);
+      var atC = seen.length;
+      await sleep(1800);   // 观察是否出现 A/B 的迟到覆盖
+      var lateAB = 0;
+      for (var i = atC; i < seen.length; i++) {
+        var pf = seen[i].prefix;
+        if (pf.indexOf("STORM-A") === 0 || pf.indexOf("STORM-B") === 0) lateAB++;
+      }
+      report("storm-final", {
+        gotC: gotC,
+        finalPrefix: prefix(text()),
+        stable: text().indexOf("STORM-C") === 0,
+        updates: atC,
+        lateAfterC: seen.length - atC,
+        lateAB: lateAB,
+        orderSample: seen.slice(-5).map(function (x) { return x.prefix; })
+      });
+
+      // ---- C2 短暂占用：外部进程写完保持 ~40ms，重试后应成功 ----
+      report("lock-transient-request", {});
+      var gotT = await waitFor(function () { return text().indexOf("LOCK-T") === 0; }, 12000, 50);
+      report("lock-transient", { got: gotT, prefix: prefix(text()) });
+
+      // ---- C3 持续占用：重试耗尽后不得破坏当前文本 ----
+      // 外部进程持锁期间写入"不同"文本并注入真实 WM_CLIPBOARDUPDATE：
+      //   中段必须仍是旧文本（读失败，而不是读成功后被去重）
+      //   解锁后真实通知到达，必须更新为新文本（证明剪贴板确实持有新文本）
+      var m3 = mark();
+      report("lock-fail-request", {});
+      await sleep(3000);
+      report("lock-fail-mid", { unchangedMid: !changedSince(m3), prefix: prefix(text()) });
+      await sleep(5500);
+      report("lock-fail", {
+        unchanged: !changedSince(m3),
+        prefix: prefix(text()),
+        eventsAfter: eventsSince(m3)
+      });
+
+      // ---- C4 空文本：不替换 ----
+      var m4 = mark();
+      report("empty-request", {});
+      await sleep(6000);
+      report("empty", { unchanged: !changedSince(m4), prefix: prefix(text()), eventsAfter: eventsSince(m4) });
+
+      // ---- C5 外部清空剪贴板：不清空阅读文本 ----
+      var m5 = mark();
+      report("clear-request", {});
+      await sleep(6000);
+      report("clear", { unchanged: !changedSince(m5), prefix: prefix(text()), eventsAfter: eventsSince(m5) });
+
+      // ---- C6 非文本内容（文件列表）：不替换 ----
+      var m6 = mark();
+      report("nontext-request", {});
+      await sleep(6000);
+      report("nontext", { unchanged: !changedSince(m6), prefix: prefix(text()), eventsAfter: eventsSince(m6) });
+
+      // ---- C7 恢复：持续失败/清空之后仍能接收普通文本 ----
+      report("recover-request", {});
+      var gotR = await waitFor(function () { return text().indexOf("RECOVER") === 0; }, 12000, 50);
+      report("recover", { got: gotR, prefix: prefix(text()) });
+
+      // ---- C9 输入边界：60KB 文本 → 单帧 48KB 截断 ----
+      report("big60k-request", {});
+      var got60 = await waitFor(function () { return text().indexOf("BIG60") === 0; }, 25000, 50);
+      var e60 = lastEvent();
+      report("big60k", {
+        got: got60,
+        pageLen: text().length,
+        eventLen: e60 ? e60.len : -1,
+        fullLength: e60 ? e60.fullLength : -1,
+        truncated: e60 ? e60.truncated : null
+      });
+
+      // ---- C10 输入边界：2MB 文本 → 读取上限 1MB ----
+      report("big2m-request", {});
+      var got2m = await waitFor(function () { return text().indexOf("BIG2M") === 0; }, 45000, 50);
+      var e2m = lastEvent();
+      report("big2m", {
+        got: got2m,
+        pageLen: text().length,
+        eventLen: e2m ? e2m.len : -1,
+        fullLength: e2m ? e2m.fullLength : -1,
+        truncated: e2m ? e2m.truncated : null
+      });
+
+      // ---- C11 同文本去重：连续两次相同内容只产生一次推送 ----
+      report("dedupe-request", {});
+      var gotD = await waitFor(function () { return text().indexOf("DEDUPE") === 0; }, 15000, 50);
+      await sleep(2000);   // 第二次写入的通知应被去重
+      var dedupeEvents = 0;
+      for (var d = 0; d < seen.length; d++) {
+        if (seen[d].prefix.indexOf("DEDUPE") === 0) dedupeEvents++;
+      }
+      report("dedupe", {
+        got: gotD,
+        events: dedupeEvents,
+        prefix: prefix(text()),
+        textLen: text().length
+      });
+
+      // ---- C12 未刷新重连：页面文本保持，sync 重新到达，不补发剪贴板事件 ----
+      var beforeReconnect = text();
+      var sync0 = syncCount;
+      var ev0 = seen.length;
+      ClipRPC.connect();
+      var reconnected = await waitFor(function () { return st().connected && syncCount > sync0; }, 20000, 100);
+      await sleep(800);
+      report("reconnect", {
+        reconnected: reconnected,
+        textSame: text() === beforeReconnect,
+        textLen: text().length,
+        clipboardEvents: seen.length - ev0,
+        syncs: syncCount - sync0
+      });
+
+      // ---- C13 事件序号单调性（覆盖本阶段全部 clipboard.changed）----
+      var mono = true;
+      var prevSeq = -1;
+      for (var s = 0; s < seen.length; s++) {
+        if (seen[s].seq <= prevSeq) mono = false;
+        prevSeq = seen[s].seq;
+      }
+      report("seq-monotonic", {
+        count: seen.length,
+        strictlyIncreasing: mono,
+        first: seen.length ? seen[0].seq : -1,
+        last: seen.length ? seen[seen.length - 1].seq : -1
+      });
+
+      // ---- C8 刷新不变量：reload 后不得从剪贴板恢复文本 ----
+      // 此时系统剪贴板仍有 RECOVER 文本（Host 的快照也有），刷新后 sync 会报告它，
+      // 但页面阅读文本必须为空。
+      window.name = PHASE2;
+      report("reload-arm", { clipboardHasText: seen.length > 0 });
+      await sleep(300);
+      location.reload();
+    })().catch(function (e) {
+      log("bad", "测试序列异常：" + (e && e.message ? e.message : e));
+      report("fatal", { message: String(e && e.message ? e.message : e) });
+    });
+  }
+
+  // ---------------------------------------------------------------- phase 2
+  function phase2() {
+    (async function run() {
+      log("ok", "reload 后阶段：验证不自动恢复阅读文本");
+      var booted = await waitFor(function () { return st().connected; }, 20000, 100);
+      await sleep(1800);   // 等 sync 完整到达
+      var sync = syncInfo;
+      if (!sync) { try { sync = await ClipRPC.call("sync"); } catch (e) {} }
+      report("reload-probe", {
+        connected: !!st().connected,
+        booted: booted,
+        text: text(),
+        syncHasText: !!(sync && sync.clipboard && sync.clipboard.hasText),
+        syncLen: sync && sync.clipboard ? sync.clipboard.length : -1
+      });
+      window.name = "";
+      report("done", {});
+      try { await ClipRPC.call("test.done", {}); } catch (e) {}
+      log("ok", "阶段结束，宿主正在清理退出…");
+    })().catch(function (e) {
+      log("bad", "reload 阶段异常：" + (e && e.message ? e.message : e));
+      report("fatal", { message: String(e && e.message ? e.message : e) });
+    });
+  }
+
+  // ---------------------------------------------------------------- 注入
+  function injectScript(src, onload) {
+    var s = document.createElement("script");
+    s.src = src;
+    s.async = false;
+    if (onload) s.onload = onload;
+    document.head.appendChild(s);
+  }
+
+  (function boot() {
+    logEl = document.getElementById("log");
+    var link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/css/app.css?token=" + token;
+    document.head.appendChild(link);
+
+    injectScript("/js/rpc.js?token=" + token, function () {
+      injectScript("/js/reader.js?token=" + token, function () {
+        injectScript("/js/app.js?token=" + token, function () {
+          hook();
+          log("ok", "产品脚本加载完成 (phase " + phase + ")");
+          var btn = document.getElementById("btnStart");
+          if (phase === 2) {
+            btn.style.display = "none";
+            phase2();
+          } else {
+            btn.disabled = false;
+            btn.onclick = function () { btn.disabled = true; phase1(); };
+          }
+        });
+      });
+    });
+  })();
+})();
+</script>
+</head>
+<body>
+<header>
+  <h1>ClipRead Stage 1 部分 3 — 剪贴板输入层集成测试（真实 Edge App Mode）</h1>
+  <div id="hint">点击下方按钮开始。剪贴板由外部驱动写入；本页只观察“阅读文本是否被正确替换/保持不变”。</div>
+  <div id="log"></div>
+</header>
+<div id="startBar"><button id="btnStart" disabled>开始自动测试</button></div>
+<div id="app"></div>
+</body>
+</html>
