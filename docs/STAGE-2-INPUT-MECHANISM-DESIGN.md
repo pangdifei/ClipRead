@@ -1,6 +1,6 @@
 # Stage 2.2-R2 设计 — 输入机制重新设计（设计阶段）
 
-状态：**设计稿（第二轮修订，回应第一轮评审）；待复审；2.3 编码未授权；本文件不修改任何产品代码。**
+状态：**设计稿（第三轮修订 R3，回应第二轮评审部分二）；待复审；2.3 编码未授权；本文件不修改任何产品代码。**
 工程基线：bug#1 修复（profile 忙检测 / 备选 profile / 启动核验 / host.log 诊断）与 bug#2 修复（UTF-8 截断）已独立验证，**R2 不重复改动这些部分**。
 证据引用：`app/tests/stage22r/REPORT.md`（Stage 2.2-R，记为 [R]）、`docs/STAGE-2-AUTO-READ-FEASIBILITY.md`（2.1，记为 [H1]）、`docs/STAGE-2-AUTO-READ-DESIGN.md`（需求 2.2，记为 [AR]）。
 
@@ -9,9 +9,23 @@
 | # | 评审必改 | 本稿落实 |
 |---|---|---|
 | 1 | 导入定向化（事件只交付发起 Tab）+ Host 去重误抑制 + 导入事件丢失恢复 | §4.2（定向事件 + `requestId` 请求级交付协议）、§4.4（Host 去重取消，改为页面侧内容比较）、§12.2-D、E5/E22、T6/T31 |
-| 2 | Lease 完整化（epoch/fencing、抢占完成协议、auto pending 恢复） | §6.2（`leaseEpoch` + revoke→ack/超时→grant 协议 + 引擎预清理）、§6.3（空闲通知→重新 acquire 的恢复路径）、E10、T14/T15/T32 |
+| 2 | Lease 完整化（epoch/fencing、抢占完成协议、auto pending 恢复） | §6.2（`leaseEpoch` + preempting→ack/超时→granted 协议 + 引擎预清理）、§6.3（空闲通知→重新 acquire 的恢复路径）、E10、T14/T15/T32 |
 | 3 | 版本隔离（`textRevision` vs `readerTaskRevision`） | §5.1（双版本表）、§8.1/§8.2（200ms 验证、2s 重试、100ms 续读全部绑定任务版本）、T11/T21/T23 |
 | 4 | 手势实证化（keydown→RPC/WS→TTS 待实测；Ctrl+Shift+V preventDefault） | §7（keydown 降级为"待实测优化路径"）、§5.2（preventDefault）、§11.5、T18/T19 扩展、T8 |
+
+**第三轮修订记录 R3（第二轮评审四项阻塞问题的闭合位置）**：
+
+| # | 阻塞问题 | 本稿落实 |
+|---|---|---|
+| 1 | Lease ACK / release 语义混淆；超时后 fencing 不闭合 | §6.2：`lease.release{epoch, reason}` 双语义参数化（`voluntary`/`preempt_ack`）+ Host 状态转移表 + **迟到 ACK 一律不得回退新 Lease**；T34 |
+| 2 | 快速连续导入乱序覆盖（关联对 ≠ 顺序对） | §4.2 裁定 4：页面级 `importOrder` 单调序号，**只有最新触发的交付可改 `state.text`**；T33 |
+| 3 | WS 断连时页面朗读与 Host 撤销 Lease 的危险窗口 | §10.2/§11.4：**页面检测到断连立即本地 `reader.stop()`（不等 Host 事件）**；Host 撤销 + epoch++；重连不得凭缓存 epoch 恢复；T35 |
+| 4 | manual acquire 状态转换与抢占策略矛盾 | §10.2：manual 正常不被拒（走抢占流程），仅协议失败才报错；auto 才是被拒方；T36 |
+| 补 | T1 版本断言歧义 | T1 改为条件断言（内容同/不同分流，成功反馈无条件） |
+| 补 | 反馈行被旧请求迟到结果覆盖 | §10.3：**请求结果**（按 requestId 独立记录）与**当前反馈行**（只显示最新触发）分离；T37 |
+| 补 | `owner:null` 双义（正常释放 vs 抢占中） | §6.2：`lease.changed` 增加 `reason` 枚举（`released/preempting/granted/disconnected`），只有 `released` 触发 auto 重申请 |
+| 补 | 通道 C `synthesis-failed` 归因过窄；`interrupted` 与 Lease 被抢混淆 | §9.2-7：文案分层 + 原始 error 日志留存；`interrupted` = 引擎级中断，**不推断 Lease 丢失** |
+| 补 | 实施顺序 | §15：按依赖排序（Host Lease 核心 → 确定性测试 → 导入协议 → 页面文本 → Reader → 整体验收） |
 
 ---
 
@@ -21,7 +35,7 @@
 |---|---|---|
 | 1 | 输入机制 | 取消持续剪贴板监听；新增显式导入（按钮 + 热键）→ 页面发 `clip.read{requestId}` → Host 原生读 `CF_UNICODETEXT` → 经 WS 以 `clipboard.changed` **事件定向发送给发起连接**（RPC 响应只带状态，不带文本） |
 | 2 | 文本编辑区 | `<pre>` 改为可编辑 `<textarea>`；页面内存 `state.text` 仍是唯一权威（**各 Tab 独立**）；导入替换文本、编辑不中断在飞朗读；**双版本隔离**：`textRevision`（文本）与 `readerTaskRevision`（朗读任务）各自递增（§5.1） |
-| 3 | 多实例/多 Tab | Host(1) → Edge 实例(1) → Tab(N)；**TTS Owner Lease** 带 `leaseEpoch` fencing token：manual 抢占走 revoke→ack/超时→grant 完成协议、auto 礼让 + 空闲后重新 acquire 恢复；断连即撤销；多 Host 进程间天然隔离（[R] F4） |
+| 3 | 多实例/多 Tab | Host(1) → Edge 实例(1) → Tab(N)；**TTS Owner Lease** 带 `leaseEpoch` fencing token：manual 抢占走 `preempting`→`preempt_ack`/超时→`granted` 完成协议（迟到 ACK 不回退）、auto 礼让 + `released` 后重新 acquire 恢复；断连即撤销 + 页面本地停止；多 Host 进程间天然隔离（[R] F4） |
 | 4 | 手势激活 | 保留 DORMANT/AWAKE + 事件最终权威；**热键 keydown 激活是待实测优化路径，不是激活保证**（not-allowed 降级保底不变）；刷新/新 Tab/重启状态逐项定义（§7） |
 | 5 | 朗读控制 | 在线语音 pause = **native pause 验证失败 → cancel + 句级断点重读**；**所有延迟回调（200ms 验证 / 2s 重试 / 100ms 续读）绑定 `readerTaskRevision`**，版本失配即丢弃（§8） |
 | 6 | 错误与连接状态 | 三通道分离：**连接通道**（已连接/连接中/已断开）· **导入通道**（成功/空/非文本/占用/截断/未连接）· **朗读通道**（readerState + errorBar）；禁止互相冒充（§9） |
@@ -156,10 +170,19 @@ Host 侧维护**内存级** `pendingDelivery` 表（`AppContext`，TTL 60s，不
 
 - `issuedImports`：本页面加载内发出过的 `requestId` 集合。事件 `requestId ∈ issuedImports` 才接受（防御性去重/错配丢弃），已应用过的 `requestId` 丢弃（幂等）。
 - 收到 `ok:true` 响应后进入"等待交付"：先于事件断线 → 重连 `sync` 携带 `pageId + lastEventSeq + inflightRequestId` → 等 Host 补发；补发到达前导入通道显示"导入中…"，**不提前显示成功**。
-- RPC 响应 3s 超时 → 导入通道"导入失败：未连接 Host"（`issuedImports` 保留该 id：迟到的合法事件仍可应用并把通道更新为成功）。
+- RPC 响应 3s 超时 → 导入通道"导入失败：未连接 Host"（`issuedImports` 保留该 id：迟到的合法事件仍可完成**该请求的结果记账**；**是否改写当前反馈行/文本，另受 §10.3 反馈行归属与 §4.2 裁定 4 的 importOrder 约束**——只有仍是最新触发的请求才能改显示）。
 - 页面**不因重连主动重发 `clip.read`**（重读剪贴板可能读到不同内容，交付必须对应原请求）。
 
 **"文本只经事件进入页面"的单一路径不变**（Stage 1 消息模型的实质保持）；响应永远只带状态。
+
+**裁定 4 —— 导入顺序保护（第二轮评审问题 2：关联对 ≠ 顺序对）**：
+
+- 页面每次导入触发时分配**页面内单调递增**的 `importOrder`（与 `requestId` 同源递增即可）。
+- **只有 `importOrder` 等于当前最新触发序号的交付事件，才允许修改 `state.text`**。旧请求的迟到事件：
+  - 可以完成该请求的结果记录（`requestId` 独立记账，供 §10.3 反馈行与调试）；
+  - **不得覆盖更新的文本、不得触发朗读、不得改动当前反馈行**。
+- 例：R1（内容 A）与 R2（内容 B）反序交付 → 先应用 B（最新），迟到的 A 被丢弃 → 最终文本 = B（T33）。
+- Host 侧不做强制串行（读剪贴板本身可并发/乱序返回）；**顺序权威在页面**，直接保护 UI 文本权威性。
 
 **删除**：`WM_CLIPBOARDUPDATE` → `handleClipboardUpdate()` 的自动广播路径。
 
@@ -238,12 +261,36 @@ Host 侧维护**内存级** `pendingDelivery` 表（`AppContext`，TTL 60s，不
 ```
 lease.acquire 请求：{ params: { priority: "manual" | "auto" } }
 响应：{ result: { held: true,  epoch } }                    ← 获得
-     { result: { held: false, owner: <connId|null>, epoch } } ← 被拒（auto 礼让）
-lease.release：{ params: { epoch } } → { result: { ok: true, epoch } }
-               （幂等；非当前 epoch 持有者调用也返回 ok，但不改变状态）
+     { result: { held: false, owner: <connId|null>, epoch } } ← 被拒（仅 auto；见 §10.2）
+lease.release：{ params: { epoch, reason: "voluntary" | "preempt_ack" } }
+               → { result: { ok: true, epoch } }
+               reason 语义（第二轮评审问题 1：一个方法、两个明确语义，不混用）：
+                 "voluntary"   → 正常结束朗读/Stop/页面卸载时主动释放当前 Lease
+                 "preempt_ack" → 收到抢占/撤销通知后，确认已执行停止（仅应答，不发起状态变更）
+               幂等：epoch 非当前持有 epoch → 返回 ok 但**状态零变化**（迟到 ack/重复 release 均安全）
 lease.changed 事件：{ data: { owner: <connId|null>, epoch, reason } }
+               reason 枚举（第二轮评审问题 7：双义必须拆开）：
+                 "released"      → 正常释放，Lease 真正空闲（**唯一**可触发 auto 页面重新 acquire 的信号）
+                 "preempting"    → 抢占进行中：Host 正在等旧 holder ack/超时，**暂不可申请**
+                 "granted"       → 已授予某连接
+                 "disconnected"  → 因断连撤销
                ← 广播给全部连接（控制信息，允许广播）
 ```
+
+**Host 持有者状态机**（含抢占中间态）：
+
+```
+FREE ──acquire(grant)──→ HELD(conn,epoch)
+HELD ──release(voluntary)/断连──→ REVOKING(无等待) ──epoch++──→ FREE
+HELD ──acquire(manual 抢占)──→ PREEMPTING{oldConn, newConn, deadline=300ms, epoch++}
+PREEMPTING ──收到 preempt_ack(旧epoch) 或 超时──→ GRANTED(newConn, epoch++) ──→ HELD
+PREEMPTING ──旧连接断连──→ 直接 GRANTED(newConn)
+```
+
+**迟到 ACK fencing 规则（第二轮评审问题 1 后半，硬性）**：
+
+- 超时强制授予后，旧 epoch 的 `release/ack` 到达 → **幂等 ok，状态零变化，绝不撤销/回退新持有者**。
+- 一切状态变更必须携带**当前 epoch** 才生效；Host 拒绝任何 epoch ≠ 当前值的写操作（T34 断言）。
 
 **Host 侧状态**：`holder { connId, epoch }`（可空）。`leaseEpoch` 为 Host 进程内**单调递增** uint64，**每次状态变更（授予或撤销）+1**。
 
@@ -255,16 +302,18 @@ lease.changed 事件：{ data: { owner: <connId|null>, epoch, reason } }
 **抢占完成协议（manual acquire 遇现有 holder）**——定义"撤销旧持有者"与"允许新持有者开始"的顺序：
 
 ```
-1. Host: epoch++，向旧持有者定向发 lease.changed{owner:null, epoch:E, reason:"preempt"}
-2. Host: 等待旧持有者回 lease.release{epoch:E} 作为让位确认（ack），上限 300ms
-3a. ack 到达 → 立即进入 4
-3b. 超时 → 强制移交（旧页冻结/崩溃不阻塞），host.log 记 "LEASE_FORCE_GRANT"
-4. Host: holder={newConn, epoch:E+1}，响应 {held:true, epoch:E+1}，
+1. Host: 状态 → PREEMPTING，epoch++（E），向旧持有者（及全部连接）广播
+   lease.changed{owner:null, epoch:E, reason:"preempting"}
+2. Host: 等待旧持有者回 lease.release{epoch:E, reason:"preempt_ack"} 作为让位确认（ack），上限 300ms
+3a. ack 到达（epoch 匹配）→ 立即进入 4
+3b. 超时或旧连接断连 → 强制移交（旧页冻结/崩溃不阻塞），host.log 记 "LEASE_FORCE_GRANT"
+4. Host: 状态 → GRANTED → HELD{newConn, epoch:E+1}，响应 {held:true, epoch:E+1}，
    广播 lease.changed{owner:newConn, epoch:E+1, reason:"granted"}
 5. 新持有者：起播前先执行一次 speechSynthesis.cancel()（引擎预清理——
    它已持约，清理合法；兜底切断旧持有者残留音频，覆盖 3b 场景）
-6. 旧持有者页面（正常情况）：收到 owner:null → 立即 reader.cancel()（taskRev++）
-   + 回 lease.release 作 ack（[R] §6.5 让位的协议化）
+6. 旧持有者页面（正常情况）：收到 reason:"preempting" → 立即 reader.cancel()（taskRev++）
+   + 回 lease.release{E, preempt_ack}（[R] §6.5 让位的协议化）
+   迟到 ack（步骤 4 之后到达）→ 见上述 fencing 规则：幂等 ok，零状态变化
 ```
 
 - 残余风险声明：旧页若在收到广播**之前**已入队 utterance → 被步骤 5 的预清理切断；旧页若完全冻结 → 不会再提交新 speak，恢复后因 epoch stale 被自身规则拦住。**不依赖"发出事件后旧页面会立即停止"作为唯一保证。**
@@ -277,8 +326,9 @@ lease.changed 事件：{ data: { owner: <connId|null>, epoch, reason } }
 | `priority:"manual"`（用户点 Read） | **抢占**：走上述 1–5 完成协议 |
 | `priority:"auto"`（自动朗读路径） | 原持有者存在 → **拒绝**（`held:false`，带当前 epoch），页面按 §6.3 挂起 pendingRead |
 | 持有者 WS 断连（`wsUnregister`） | **立即撤销**（epoch++）+ 广播（覆盖孤儿 Tab 消失场景）；无 ack 等待（对端已不在） |
-| 持有者 `lease.release{当前epoch}` | 撤销 + 广播；epoch 不匹配 → 幂等 ok 不改状态 |
-| 连接收到 `owner:null`（自己原是 holder）或 `owner≠self` | 页面**立即 cancel 当前朗读**（taskRev++）+ 回 ack；若自己是新 holder 按步骤 5 预清理 |
+| 持有者 `lease.release{epoch, voluntary}` | 撤销 + 广播 `reason:"released"`；epoch 不匹配 → 幂等 ok 不改状态 |
+| 连接收到 `reason:"preempting"`（自己原是 holder） | 立即 cancel + 回 `preempt_ack`；**此时 Lease 已进入 PREEMPTING，页面不得再提交 speak** |
+| 连接收到 `owner≠self`（`granted`/`disconnected`） | 页面**立即 cancel 当前朗读**（taskRev++）；若自己是新 holder 按步骤 5 预清理 |
 | 持有者 reload | 断连→撤销→重连后需重新 acquire（与"刷新后需重新手势"无关，是独立状态） |
 | 全部转移 | host.log 记 `LEASE_GRANT/REVOKE/PREEMPT/FORCE_GRANT{epoch,connId}`（T13/T32 断言） |
 
@@ -288,11 +338,11 @@ lease.changed 事件：{ data: { owner: <connId|null>, epoch, reason } }
 |---|---|
 | 手动 Read（`startRead("manual")`） | `lease.acquire{manual}` → `held:true`（校验 epoch）→ 引擎预清理 → `reader.play()`；`held:false`（理论上 manual 必得，含则为异常）→ 朗读通道提示"另一页面正在朗读" |
 | 自动朗读（`startRead("auto")`） | `lease.acquire{auto}` → 拒绝时**不报错**，记 `pendingRead`（[AR] 机制复用）+ 记下"因 Lease 挂起"标志 |
-| **pending 恢复（增补）** | 收到 `lease.changed{owner:null}`（**空闲通知**）→ **重新执行 `lease.acquire{auto}`**（事件本身不隐含授予权）→ `held:true` → 校验 pending 仍有效：`pendingRead.revision === state.textRevision` 且 `timelyVoice` 仍 ON 且未被 Stop/关闭取消 → 起播；任一校验失败 → 丢弃 pending |
-| `lease.changed{owner:self}` | **不用于恢复**——只有显式 acquire 成功才起播（统一裁定：空闲通知 → 重新 acquire） |
+| **pending 恢复（增补）** | 收到 `lease.changed{reason:"released"}`（**真正空闲通知；`preempting` 不触发**）→ **重新执行 `lease.acquire{auto}`**（事件本身不隐含授予权）→ `held:true` → 校验 pending 仍有效：`pendingRead.revision === state.textRevision` 且 `timelyVoice` 仍 ON 且未被 Stop/关闭取消 → 起播；任一校验失败 → 丢弃 pending |
+| `lease.changed{owner:self}`（`granted`） | **不用于恢复**——只有显式 acquire 成功才起播（统一裁定：仅 `released` → 重新 acquire；`preempting` 期间不得申请） |
 | Stop / `timelyVoice` 关闭 / 页面卸载 | **取消 pending** + `lease.release`（幂等；idle 不必持约，减少孤儿占用窗口） |
 | `lease.changed` owner≠self 且自己在读 | `reader.stop()`（taskRev++）+ 朗读通道提示"朗读权已移交另一页面" |
-| 收到 `owner:other` 且 pending 挂起中 | pending **保留**（等下一次空闲通知） |
+| 收到 `owner:other` 且 pending 挂起中 | pending **保留**（等下一次 `reason:"released"`） |
 
 **不做**"全局语音空闲检测"（[R] F6：Web API 无法归因）；Lease 是唯一仲裁。
 
@@ -396,6 +446,9 @@ resume():
 4. Lease 被抢/被让位 → 朗读通道"朗读权已移交另一页面"（这是朗读事件，不是连接事件）。
 5. 导入等待交付期间断线 → 通道 B 显示"导入中…"（不提前报成功），通道 A 显示断开；补发到达后 B 更新为成功（§4.2 裁定 3）。
 6. `timelyVoice` 提示（[AR] D3）、音色提示（[AR] D5）各自独立元素，生命周期不与三通道混用（沿用既有裁定）。
+7. **朗读错误归因分层（第二轮评审问题 8）**：
+   - `synthesis-failed` 首次 → C 通道"语音服务暂时失败，重试中…"；重试后再失败 → "语音服务不可用，请检查网络或重试"。**不把所有 `synthesis-failed` 永久等同网络故障**——内部日志保留原始 `SpeechSynthesisErrorEvent.error`，供后续区分引擎/网络/权限。
+   - **`interrupted` = 引擎级中断**（被外部/新 utterance 打断），**不推断 Lease 已丢失**；Lease 是否丢失只看 `lease.changed`/`sync` 的 epoch 对账，两者独立（T24 断言）。
 
 ### 9.3 文案表（中英双语，与既有 STRINGS 同表管理）
 
@@ -413,6 +466,7 @@ resume():
 | errLeaseLost | 朗读权已移交另一页面 | Reading rights passed to another page |
 | errLeaseBusy | 另一页面正在朗读 | Another page is reading |
 | errRetry | 语音服务暂态失败，重试中… | Transient speech failure, retrying… |
+| errSpeechDown | 语音服务不可用，请检查网络或重试 | Speech service unavailable — check network or retry |
 
 ---
 
@@ -437,7 +491,7 @@ resume():
 |---|---|---|
 | 连接 A | `rpc.js`（`ClipRPC.State`） | TTS `synthesis-failed` 不得改变连接维度 |
 | 文本 T | 页面 `state`（`app.js`） | Lease 被抢不得清空/改写文本维度 |
-| 朗读 R | `reader.js` | 连接断开不直接改朗读状态（页面 cancel 是显式动作） |
+| 朗读 R | `reader.js` | 连接断开**不隐式改写**朗读状态；断连时的本地 `stop()` 是页面规则定义的**显式安全动作**（§10.2 断连行），不构成维度合并 |
 | 激活 G | 页面 + 浏览器实际反馈（事件权威） | Lease/连接变化不影响激活态 |
 | Lease L | Host（权威）+ 页面缓存 epoch | Lease 变化不改文本/激活维度 |
 
@@ -445,12 +499,12 @@ resume():
 
 | 从 | 事件 | 到 | 附带动作 |
 |---|---|---|---|
-| idle | Read（有文本，`acquire{manual}` 获准，epoch 校验通过） | playing | 引擎预清理 → `setText(当前权威文本)` → `play()` |
-| idle | Read（`acquire` 被拒，仅 auto 可能） | idle | 通道 C 提示"另一页面正在朗读"；记 pendingRead |
+| idle | Read → `acquire{manual}`（**正常不被拒**：现有 holder 则走抢占流程 §6.2） | playing（granted 后） | PREEMPTING 等 ack/300ms 超时 → `{held:true,epoch}` → 预清理 + `setText` + `play()`；**仅协议失败**（WS 异常等）才回 idle + C 通道"另一页面正在朗读/朗读权获取失败" |
+| idle | `acquire{auto}` 被拒（存在 holder） | idle | **静默**记 pendingRead，等 `reason:"released"`（§6.3）；不报错、不抢占（T36） |
 | idle | 导入（ON、AWAKE、acquire{auto} 获准） | playing | 替换后自动起播（[AR]） |
 | idle | 导入（ON、DORMANT） | idle | 尝试 → `not-allowed` → 终止清队列 → pendingRead + 提示（[AR] §4.3） |
 | idle | 导入（OFF） | idle | 仅替换文本 |
-| idle | `lease.changed{owner:null}` 且 pending 挂起 | playing/idle | **重新 acquire{auto}** → 校验 pending 有效 → 起播 / 丢弃（§6.3） |
+| idle | `lease.changed{reason:"released"}` 且 pending 挂起 | playing/idle | **重新 acquire{auto}** → 校验 pending 有效 → 起播 / 丢弃（§6.3；`preempting` 不触发） |
 | playing | Stop | idle | cancel（taskRev++）+ 清队列 + `release` + 清 pendingRead |
 | playing | 自然读完（末句 onend） | idle | `release` |
 | playing | pause（native 验证 true） | paused(native) | `speech.pause()` |
@@ -459,24 +513,31 @@ resume():
 | paused | resume(native) | playing | `speech.resume()` |
 | paused | resume(breakpoint) | playing | 100ms 后 `speakSentence(rev, idx)`（opToken 校验） |
 | paused | Stop / 导入新文本 | idle（导入且 ON→playing） | cancel + `release` |
-| playing/paused | `lease.changed` owner≠self | idle | `stop()`（taskRev++）+ 回 ack + 通道 C"朗读权已移交" |
+| playing/paused | `lease.changed` `reason:"preempting"`（自己是旧 holder） | idle | `stop()`（taskRev++）+ 回 `release{epoch, preempt_ack}`；**Lease 已在 PREEMPTING，不得再 speak** |
+| playing/paused | `lease.changed` `owner≠self`（`granted`/`disconnected`） | idle | `stop()`（taskRev++）+ 通道 C"朗读权已移交"（无需 ack，撤销已完成） |
 | playing | `onerror:synthesis-failed` | playing（重试） | 同句 2s 后重试 1 次（taskRev+epoch 校验）；再失败 → error |
 | playing | `onerror:not-allowed` | error→按 [AR] 降级 | 终止清队列 → DORMANT + pendingRead |
 | playing | `onerror:network/其他` | error | 通道 C 细分文案；`release` |
 | error | Read | playing | 重新 acquire → play |
-| 任意 | WS 断连（自己是 holder） | idle | Host 侧撤销 Lease；页面 cancel |
+| 任意 | **WS 断连（页面侧检测到 onclose）** | idle | **页面立即本地 `reader.stop()`（taskRev++），不等 Host 事件**——断连后的明确安全动作（不视为状态维度合并，§10.1 隔离规则不变）；Host 侧同时撤销 Lease + epoch++（`reason:"disconnected"`）；**重连后不得凭缓存 epoch 恢复朗读，必须重新 acquire** |
 
-### 10.3 导入通道状态机（含请求关联）
+### 10.3 导入通道状态机（含请求关联与反馈行归属）
+
+**两个概念严格分离（第二轮评审问题 6）**：
+
+- **请求结果**：按 `requestId` 独立记账（`requestResults[requestId] = pending|ok|failed(reason)`）；迟到事件可以完成它——记账不受时间限制。
+- **当前反馈行**：**只展示最新一次用户触发的导入请求**（`latestRequestId`）；旧请求的迟到结果**不得改写反馈行**（记账更新，显示不动）。
 
 ```
-idle ─按钮/热键→ requesting(issuedImports += requestId)
+idle ─按钮/热键→ requesting(importOrder=最新; latestRequestId=Rn)
         ├─ok:true→ awaiting-delivery（等待定向事件，通道B="导入中…"）
-        │             ├─事件到达(requestId 匹配)→ done("已导入 N 字"/"内容未变", 2s 回 idle)
+        │             ├─事件到达(Rn 匹配且 importOrder 为最新)→ done("已导入 N 字"/"内容未变", 2s 回 idle)
+        │             ├─事件到达(Rn 但 importOrder 已过期)→ 只记账，文本/反馈行不动（§4.2 裁定 4）
         │             ├─断线→ 重连 sync 对账 → 补发到达 → done（§4.2 裁定 3）
-        │             └─3s 无响应→ failed("未连接")（迟到合法事件仍可回 done）
+        │             └─3s 无响应→ failed("未连接")（迟到合法事件仍可回 done，仅当 Rn 仍为 latest）
         ├─ok:false(reason)→ failed(对应文案, 保持到下次导入)
         └─超时/断连→ failed(未连接)
-done/failed ─新触发→ requesting（覆盖显示；旧 inflight 保留关联互不混淆）
+done/failed ─新触发(Rn+1)→ requesting（反馈行整体切换到新请求；Rn 的迟到结果只记账）
 ```
 
 ---
@@ -501,22 +562,22 @@ done/failed ─新触发→ requesting（覆盖显示；旧 inflight 保留关�
  │              │─────────────────────→│ holder={conn1,e}→{held:true,e}
  │              │ 引擎预清理+reader.play() ──────────────────→ onstart
  │              │←──────────────────────────────────────── onend/idle
- │              │ lease.release{e}      │                     │
+ │              │ lease.release{e,voluntary}│                     │
  │              │─────────────────────→│ holder=null(e+1)     │
 ```
 
-### 11.2 双 Tab 抢占（含 revoke→ack/超时→grant 完成协议）
+### 11.2 双 Tab 抢占（含 preempting→ack/超时→granted 完成协议）
 
 ```
 Tab1(持有者e,朗读中)   页面                 Host                Tab2
  │ playing            │                    │                    │ 用户点「朗读」
  │                    │                    │←─lease.acquire{manual}
- │←─lease.changed{owner:null,e+1,preempt}（定向）──│            │
- │ reader.cancel()+回release{e+1} ────────→│ ack 到达(或300ms超时)
- │                    │                    │ holder={conn2,e+2}
- │←─lease.changed{owner:conn2,e+2,granted}（广播）──│           │
+ │←─lease.changed{owner:null,e+1,reason:"preempting"}（广播）──│
+ │ reader.cancel()+回release{e+1,"preempt_ack"} ──→│ ack 到达(或300ms超时/断连)
+ │                    │                    │ 状态 GRANTED→HELD{conn2,e+2}
+ │←─lease.changed{owner:conn2,e+2,reason:"granted"}（广播）──│
  │ (若仍残留音频→被 Tab2 预清理切断)          │──{held:true,e+2}→│
- │                    │                    │                    │ 预清理+reader.play()
+ │ (迟到 preempt_ack → 幂等 ok，零状态变化)    │                    │ 预清理+reader.play()
  │                    │                    │←─lease.acquire{auto}（若 Tab2 自动路径）
  │                    │                    │──{held:false}─────→│ pendingRead 挂起
 ```
@@ -539,12 +600,14 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 ```
 页面                Host                     说明
  │←─WS close         │                       │ 通道A→"已断开（重试中）"
- │ (若是holder)      │ 撤销Lease(epoch++)+广播 │ 孤儿场景：他页获权
+ │ **本地立即 stop()**│                       │ 不等 Host 事件的显式安全动作（§10.2 断连行）
+ │ (若是holder)      │ 撤销Lease(epoch++,reason:"disconnected")+广播 │ 孤儿场景：他页获权
  │ (若inflight导入)  │ pendingDelivery 保留    │ 通道B保持"导入中…"
  │ 1.5s 重连 ───────→│                       │ 通道A→"连接中…"→"已连接"
  │ sync{pageId,lastEventSeq,inflight} ──────→│ 对账：只补发 seq>lastEventSeq
  │←─clipboard.changed{requestId}（定向补发）   │ 通道B→"已导入 N 字"
- │ (pendingRead 保留) │                       │ 激活态不变（页面未重载）；零朗读提交
+ │ (pendingRead 保留) │                       │ 激活态不变（页面未重载）；零朗读提交；
+ │                    │                       │ **朗读须重新 acquire，缓存 epoch 作废**
 ```
 
 ### 11.5 冷启动自动朗读（DORMANT 降级 + keydown 待实测路径）
@@ -586,10 +649,10 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 |---|---|---|---|
 | RPC+ | `clip.read` | **新增**（params `{requestId}`（+首连带 `pageId`）；响应状态不带文本、回显 requestId） | `rpc.cpp` 白名单 + 分发 |
 | RPC+ | `lease.acquire` | **新增**（`{priority}`；响应 `{held, owner?, epoch}`） | 同上 |
-| RPC+ | `lease.release` | **新增**（`{epoch}`，幂等） | 同上 |
+| RPC+ | `lease.release` | **新增**（`{epoch, reason:"voluntary"|"preempt_ack"}`，幂等；epoch ≠ 当前 → ok 零状态变化，**迟到 ack 不回退新 Lease**） | 同上 |
 | RPC~ | `sync` | **扩展**：返回 `{..., lease:{owner, self, epoch}, import:{pending:[requestId]}}`；**请求侧**接受 `{pageId, lastEventSeq, inflight}` 用于导入对账补发；**仍不带文本**（状态所有权规则不变） | `rpc.cpp` |
 | 事件~ | `clipboard.changed` | **语义变化**：由"监听自动广播"改为"clip.read 成功后的**定向**交付"；载荷 +`requestId`；**Host 不做内容抑制**（每次必发） | `clipboard.cpp` → `rpc.cpp` |
-| 事件+ | `lease.changed` | **新增** `{owner, epoch, reason}` 广播 | `server.cpp` |
+| 事件+ | `lease.changed` | **新增** `{owner, epoch, reason}` 广播；`reason ∈ {released, preempting, granted, disconnected}`（**仅 `released` 触发 auto 重申请**） | `server.cpp` |
 | 新增 | `pendingDelivery` | 内存级交付对账表（pageId/requestId/seq/TTL 60s）；**不落盘** | `rpc.cpp`/`AppContext` |
 | 删除 | `WM_CLIPBOARDUPDATE` 自动路径 | `clipWorker` 消息循环 + `handleClipboardUpdate`（含其去重）移除；`clipboardReadText` 保留 | `clipboard.cpp` |
 | ~~删除~~ | ~~`config.*` 加 `hotkey`~~ | **第一版不改 config**（D5：固定 `Ctrl+Shift+V`，降低配置复杂度；换键需求出现时再立项） | — |
@@ -622,13 +685,14 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 | E7 | 导入到达时正在朗读 | cancel 旧（taskRev++）→ 替换 → ON 起新文本 | C: 状态正常流转 |
 | E8 | 导入到达时 DORMANT + ON | 尝试→not-allowed→终止清队列→pendingRead | C 无报错 + [AR] 提示 |
 | E9 | Tab2 自动朗读 vs Tab1 持约 | acquire{auto} 被拒，不打断 Tab1 | C: 无（静默挂起 pendingRead） |
-| E9b | Tab1 释放/断连后 Tab2 pending 恢复 | Tab2 收 `owner:null` → **重新 acquire{auto}** → 校验 revision/ON → 起播（§6.3） | C: 正常起播 |
-| E10 | Tab1 朗读中被 Tab2 手动抢占 | revoke→ack(300ms 超时强制)→grant；Tab1 cancel+ack；Tab2 起播前引擎预清理；epoch 单调递增、stale 回调作废 | C(Tab1): "朗读权已移交" |
+| E9b | Tab1 释放/断连后 Tab2 pending 恢复 | Tab2 收 `reason:"released"`（`preempting` 不触发）→ **重新 acquire{auto}** → 校验 revision/ON → 起播（§6.3） | C: 正常起播 |
+| E10 | Tab1 朗读中被 Tab2 手动抢占 | `preempting`→`preempt_ack`(300ms 超时强制)→`granted`；Tab1 cancel+ack；Tab2 起播前引擎预清理；epoch 单调递增、stale 回调作废 | C(Tab1): "朗读权已移交" |
+| E10b | **抢占超时后旧持有者迟到 ACK** | 幂等 ok，**状态零变化**，新持有者不被撤销/回退（fencing 规则，§6.2） | 无异常；T34 断言 |
 | E11 | 持有者 Tab 被关闭/崩溃 | Host 断连立即撤销（无 ack 等待） | 他页 `lease.changed`；无孤儿占位 |
 | E12 | 持有者刷新 | 同 E11（断连撤销）；重连后需重新 acquire | 无残留 |
 | E13 | 在线语音 pause | cancel+断点（§8.1），不依赖 `onpause`；200ms 回调带 opToken | C: "已暂停" |
 | E13b | 200ms 验证窗口内 Stop/导入/切音色/被抢占 | opToken 失配 → 验证回调丢弃，不误伤新任务 | 无异常反馈 |
-| E14 | 在线语音 `synthesis-failed` 瞬态 | 同句 2s 重试 1 次（taskRev+epoch 校验），再失败才 error；**重试等待期间替换文本 → 旧重试作废** | C: "重试中…"→若失败"网络错误" |
+| E14 | 在线语音 `synthesis-failed` 瞬态 | 同句 2s 重试 1 次（taskRev+epoch 校验），再失败才 error；**重试等待期间替换文本 → 旧重试作废**；原始 `error` 留日志 | C: "暂态失败，重试中…"→再失败"语音服务不可用，请检查网络或重试"（§9.2-7） |
 | E15 | 朗读中手动编辑 | 不中断（taskRev 不变）；textRev++；下次 Read 收敛 | 无反馈（正常编辑） |
 | E16 | 编辑到空文本后点 Read | 不动作 | 按钮已禁用 |
 | E17 | 热键与其他应用冲突 | 窗口聚焦作用域（§17）：他处按下无效果、不被 ClipRead 吞键 | 无 |
@@ -637,16 +701,19 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 | E20 | 双 Host 进程（两个实例） | 各自 Lease/epoch 独立；TTS 按进程隔离（[R] F4） | 无交互 |
 | E21 | Edge discard 恢复 Tab | 激活 DORMANT、Lease 已撤销；恢复若重载 → 文本空（同刷新矩阵 §7） | 按 §7 矩阵 |
 | E22 | 导入成功但页面未收到事件（响应后、事件前断线） | Host pendingDelivery 保留；页面重连 `sync{pageId,lastEventSeq,inflight}` → 定向补发；**刷新/new pageId → 不补发**（B4） | A: 重连提示；B: "导入中…"→补发后"已导入 N 字" |
-| E23 | 快速连续两次导入（响应/事件交错） | 各按 `requestId` 关联；`issuedImports` 去重；互不错配 | B 按触发顺序覆盖显示 |
+| E23 | 快速连续两次导入（响应/事件**乱序**到达） | 各按 `requestId` 关联不错配；**文本应用按 `importOrder`**：只有最新触发的交付可改 `state.text`，旧请求迟到事件只记账（§4.2 裁定 4） | B 只显示最新触发的结果；T33 断言最终文本 = 最后一次导入内容 |
 | E24 | 旧持有者冻结不回 ack | 300ms 超时强制移交（host.log `LEASE_FORCE_GRANT`）；新持有者预清理切断残留音频 | T14 竞争断言通过 |
+| E25 | **holder 的 WS 断开但 Edge Tab 存活** | 页面检测 onclose → **本地立即 stop()**（不等 Host 事件）；Host 撤销 Lease + epoch++（`disconnected`）；其他 Tab 获权后**不会双重发声** | A: "已断开"；C(Tab1): 朗读停；T35 断言 |
+| E26 | **旧请求迟到反馈** | R1 结果迟到（R2 已触发）→ 只更新 `requestResults[R1]`，**不改当前反馈行、不改文本** | B 保持 R2 状态；T37 断言 |
+| E27 | 浏览器 `interrupted` vs Lease revoke | `interrupted` 仅记引擎级中断（日志留原始 error）；**不推断 Lease 丢失**——Lease 状态只看 `lease.changed`/epoch | C 不误报"朗读权移交"；§9.2-7 |
 
 ---
 
-## 14. 验收用例 T1–T32（2.3/2.4 执行；本阶段仅定义）
+## 14. 验收用例 T1–T37（2.3/2.4 执行；本阶段仅定义）
 
 | # | 用例 | 步骤 | 断言 |
 |---|---|---|---|
-| T1 | 显式导入成功 | 复制文本 → 窗口内按 Ctrl+Shift+V | `clip.read` 响应 ok 且回显 requestId；定向事件到达且 requestId 匹配；textarea 更新；`textRevision`+1；通道 B"已导入 N 字" |
+| T1 | 显式导入成功（**条件断言，第二轮评审修正**） | 复制文本 → 窗口内按 Ctrl+Shift+V | `clip.read` 响应 ok 且回显 requestId；定向事件到达且 requestId 匹配；**内容与当前不同** → textarea 更新、`textRevision`+1；**内容相同** → 版本不变、不重读；**两种情况通道 B 均显示成功反馈**（"已导入 N 字"/"内容未变"） |
 | T2 | 导入-空 | 清空剪贴板 → 按钮导入 | 无事件；文本不变；B"剪贴板为空"；errorBar 不出现 |
 | T3 | 导入-非文本 | 复制图片 → 导入 | 同 T2（"非纯文本"） |
 | T4 | 导入-占用 | 外部进程持锁剪贴板 → 导入 | 重试后或 B"被占用"；阅读区不清空 |
@@ -659,9 +726,9 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 | T11 | 编辑不中断 + 双版本隔离（评审修订） | 朗读中编辑一个字 | 朗读不停（onend 链不断）；`textRevision`+1 而 **`readerTaskRevision` 不变**；下次 Read 用新文本 |
 | T12 | 导入替换朗读 | 朗读中导入新文本 | 旧 cancel（taskRev++，stale 回调被过滤）→ 新文本 ON 时起播、OFF 时仅替换（[AR] T5/T6 回归） |
 | T13 | Lease 单页正常 | 单 Tab Read→Stop→Read | acquire/release 配对；epoch 单调递增；host.log 可见 `LEASE_GRANT/REVOKE` 记录 |
-| T14 | Lease 手动抢占 + 竞争（评审修订） | Tab1 朗读中，Tab2 点 Read；另构造旧持有者延迟 cancel 的竞争 | Tab1 收 revoke → cancel+ack（或 300ms 超时强制）；Tab2 获 grant（更高 epoch）→ 预清理 → onstart；**同实例仅一方出声**；stale epoch 回调作废 |
-| T15 | Lease 自动礼让 + pending 恢复（评审修订） | Tab1 朗读中 Tab2 自动路径被拒 → Tab1 释放/断连 | Tab2 acquire{auto} 被拒、挂起；Tab1 结束后 Tab2 收 `owner:null` → **重新 acquire** → 校验 revision/ON → 自动起播；期间 Stop 则 pending 取消 |
-| T16 | Lease 断连撤销 | 持有者直接杀 Tab | host.log 撤销记录；他页可 acquire |
+| T14 | Lease 手动抢占 + 竞争（评审修订） | Tab1 朗读中，Tab2 点 Read；另构造旧持有者延迟 cancel 的竞争 | Tab1 收 `reason:"preempting"` → cancel+`preempt_ack`（或 300ms 超时强制）；Tab2 获 `granted`（更高 epoch）→ 预清理 → onstart；**同实例仅一方出声**；stale epoch 回调作废 |
+| T15 | Lease 自动礼让 + pending 恢复（评审修订） | Tab1 朗读中 Tab2 自动路径被拒 → Tab1 释放/断连 | Tab2 acquire{auto} 被拒、挂起；Tab1 结束后 Tab2 收 `reason:"released"`（`preempting` 不触发）→ **重新 acquire** → 校验 revision/ON → 自动起播；期间 Stop 则 pending 取消 |
+| T16 | Lease 断连撤销 + 本地停止（评审修订） | 持有者直接杀 Tab；另：**断开 holder 的 WS 但保留 Edge Tab 存活** | host.log 撤销记录；他页可 acquire；**Tab 存活分支：页面 onclose → 本地朗读立即停止**，其他 Tab 获权后同实例不双重发声（T35 场景并入此处执行亦可） |
 | T17 | Lease 对账 | 持有者刷新后重连 `sync` | 返回 lease{owner,self,epoch}；页面非 owner 在读则 stop |
 | T18 | 手势-刷新 + keydown 异步往返实测（评审修订） | 激活后刷新（同进程）→ 导入+ON；另：新 Tab 冷启动**只按热键**（零点击），经真实 RPC/WS 往返 | 零点击起播（[H1] §6.2 回归）；文本从空开始；**keydown→clip.read→事件→speak 异步链是否放行 = 实测记录**（放行→记为优化路径成立；不放行→走 not-allowed 降级即为通过） |
 | T19 | 手势-新 Tab + keydown 异步往返实测（评审修订） | 新 Tab 导入+ON（零点击，按热键路径） | 若放行 → onstart；若不放行 → not-allowed → 终止清队列 + pendingRead + 提示；点击后补读（[AR] T4 回归）。两种结果均记录为 §7 实证数据 |
@@ -677,7 +744,12 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 | T29 | 默认关回归 | 新配置启动 | `timelyVoice=false`；导入只更新文本（[AR] T1 回归） |
 | T30 | 冻结区零改动 | `git diff v0.1-stage1-freeze -- stage0 stage01` | 无输出（B7） |
 | T31 | **导入可靠交付**（评审新增） | 导入后在响应与事件之间断线 → 等重连；另：导入成功后**刷新**页面 | 重连后 sync 对账补发 → 文本到达、B 显示成功；刷新后**不补发**、文本为空（B4） |
-| T32 | **Lease 抢占完成协议**（评审新增） | 双 Tab 抢占 + 人为延迟旧持有者 ack | revoke→ack/300ms 超时→grant 顺序成立；epoch 严格单调；`LEASE_FORCE_GRANT` 日志；同实例仅一方出声 |
+| T32 | **Lease 抢占完成协议**（评审新增） | 双 Tab 抢占 + 人为延迟旧持有者 ack | `preempting`→`preempt_ack`/300ms 超时→`granted` 顺序成立；epoch 严格单调；`LEASE_FORCE_GRANT` 日志；同实例仅一方出声 |
+| T33 | **导入事件反序到达**（第二轮评审新增） | R1（内容 A）、R2（内容 B）连续触发，Host 侧乱序交付（先 B 后 A 或人为延迟 R1） | 最终 `state.text` = **最后触发的 R2 内容 B**；迟到的 R1 只记账不覆盖（§4.2 裁定 4）；反馈行显示 R2 结果 |
+| T34 | **Lease ACK 迟到**（第二轮评审新增） | 300ms 超时授予新 holder 后，旧持有者才回 `preempt_ack` | Host 状态**不回退**，新 holder 仍持最新 epoch；迟到 ack 返回幂等 ok 零状态变化（§6.2 fencing） |
+| T35 | **holder WS 断开但 Tab 存活**（第二轮评审新增） | 断开 holder 的 WS 连接，不关闭 Edge Tab | 页面 onclose → **本地朗读立即停止**（不等 Host 事件）；Host 撤销 Lease + epoch++；其他 Tab 获权后**同实例不双重发声** |
+| T36 | **manual 与 auto 竞争**（第二轮评审新增） | Tab1 持约时，Tab2 分别发起 manual 与 auto | manual → 走抢占流程（`preempting`→ack/超时→`granted`）；auto → 仅被拒挂起 pending，**不得反向抢占**；与 §6.2/§10.2 状态表一致 |
+| T37 | **旧导入反馈迟到**（第二轮评审新增） | R1 超时 failed 后 R2 进行中，R1 迟到成功事件到达 | `requestResults[R1]` 更新为成功（记账），**当前反馈行保持 R2 状态、文本不被 R1 改写**（§10.3） |
 
 ---
 
@@ -688,7 +760,7 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 | `app/host/clipboard.cpp` | 删 `clipWorker`/`handleClipboardUpdate`/`AddClipboardFormatListener` 路径（**含其内容去重**）；保留 `clipboardReadText`；新增 `clipboardReadForRpc(result&)` 薄封装（复用截断+seq 推进，不做内容抑制） | `--cliptest` 模式监听保留（§12.2-E），用编译期或运行期分支隔离 |
 | `app/host/clipboard.hpp` | 导出 `clipboardReadForRpc`；注释更新（显式导入、定向交付语义） | |
 | `app/host/rpc.cpp` | 白名单 +3；`clip.read{requestId,pageId}`/`lease.acquire`/`lease.release{epoch}` 分发；定向事件发送；`pendingDelivery` 表 + TTL；`sync` 加 lease epoch + 导入对账字段 | Lease/pending 状态放 `AppContext` 或独立 `lease.hpp` |
-| `app/host/lease.hpp/cpp`（新） | `holder{connId,epoch}` 状态机 + epoch 单调递增 + revoke→ack/300ms 超时→grant 协议 + 断连钩子 + `lease.changed` 广播 + host.log 记录 | 挂接点：`server.cpp:wsUnregister`、rpc 分发 |
+| `app/host/lease.hpp/cpp`（新） | `holder{connId,epoch}` 状态机（含 PREEMPTING 中间态）+ epoch 单调递增 + `preempting`→`preempt_ack`/300ms 超时→`granted` 协议 + **迟到 ACK 幂等 fencing** + 断连钩子 + `lease.changed{reason}` 广播 + host.log 记录 | 挂接点：`server.cpp:wsUnregister`、rpc 分发 |
 | `app/host/server.cpp` | 连接表加 connId；**定向发送 `wsSendTo(connId, ...)`**（clipboard.changed 用）；`wsUnregister` 时调 lease 撤销；广播 `lease.changed` | 锁序遵守既有约定（clientsMu/sendMu 不嵌套） |
 | `app/host/config.hpp/cpp` | **不改**（D5：第一版固定热键，不进 config） | — |
 | `app/web/index.html` | `<pre>` → `<textarea id="requestText">`；加导入按钮 + 导入反馈行 | |
@@ -696,8 +768,19 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 | `app/web/js/reader.js` | **引入 `readerTaskRevision`**（与 textRevision 解耦）；pause 能力验证 + breakpoint 路径（§8.1，200ms 回调带 opToken）；synthesis-failed 同句重试（2s，taskRev+epoch 校验）；100ms 续读同样守卫 | metrics 增加 `pauseNative/pauseBreakpoint/retries/staleDrops` 便于断言 |
 | `app/web/js/rpc.js` | 三态已具备（`State`），无需改；`sync` 扩字段仅消费端读取；RPC 超时（3s）支持 | |
 | `app/web/css/app.css` | textarea、导入反馈行（含"导入中…"）、三通道样式 | |
-| `app/tests/r2/`（新） | T1–T32 驱动（沿用 autoplay/clip 范式：PowerShell + `test.event`） | T8/T14/T15/T32 需双 Tab/失焦/竞争编排；T31 需断线注入 |
+| `app/tests/r2/`（新） | T1–T37 驱动（沿用 autoplay/clip 范式：PowerShell + `test.event`） | T8/T14/T15/T32–T36 需双 Tab/失焦/竞争/断线编排；T31/T35 需断线注入；T33/T37 需乱序/延迟注入 |
 | 构建 | `embed_web` 重新生成 `web_embed.hpp`（改 web 即触发） | `cmake --build app/build --config Release` |
+
+**建议实施顺序（第二轮评审第五节；Stage 2.3 内部按依赖排序，不新增阶段）**：
+
+1. **Host Lease 核心**：`lease.hpp/cpp`——holder/epoch/`preempting`→ack/超时/断连撤销 + host.log。
+2. **Lease 确定性测试**：正常释放、manual 抢占、**迟到 ACK（T34）**、断连撤销——Host 侧先闭环，页面未动。
+3. **显式导入协议**：`clip.read`、定向交付、`pendingDelivery`、sync 对账、**乱序保护（importOrder）**。
+4. **页面文本状态**：textarea、双版本、导入反馈行（请求结果/反馈行分离）。
+5. **Reader 接入**：Lease 守卫（epoch）、pause 断点（opToken）、重试与延迟回调保护。
+6. **三通道 UI 与整体验收**：T1–T37。
+
+（评审理由：Lease 是多 Tab TTS 互斥的基础设施，必须先在 Host 侧以确定性测试证明抢占协议成立，再接页面，避免 `app.js`/`reader.js` 层返工。）
 
 **明确不改**：`edge.cpp`/`main.cpp` 启动与清理路径（bug#1 基线）、`utf8.hpp`（bug#2 基线）、`stage0/`、`stage01/`、既有测试文件（`part2/part4/clip/autoplay` 的断言不因本设计失效——`--cliptest` 监听保留使 part3 类回归继续可用）。
 
@@ -711,7 +794,7 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 |---|---|---|---|
 | D1 | `clip.read` 响应不带文本、文本走事件 | **有条件采纳**：增加请求关联和可靠交付 | §4.2 裁定 1/3（requestId + pendingDelivery + sync 对账）；T31 |
 | D2 | 编辑不中断在飞朗读 | **采纳**，但必须区分文本版本与朗读任务版本 | §5.1 双版本表；§8 opToken 守卫；T11 |
-| D3 | Lease：manual 抢占 / auto 礼让 | **有条件采纳**：增加 epoch 和抢占完成协议 | §6.2 fencing + revoke→ack/超时→grant；§6.3 pending 恢复；T14/T15/T32 |
+| D3 | Lease：manual 抢占 / auto 礼让 | **有条件采纳**：增加 epoch 和抢占完成协议 | §6.2 fencing + `preempting`→ack/超时→`granted`（R3 参数化）；§6.3 pending 恢复；T14/T15/T32/T34 |
 | D4 | 200ms pause 验证、句级断点 | **有条件采纳**：延迟回调必须有任务版本保护 | §8.1/§8.2（200ms、100ms、2s 全部绑定 taskRev+epoch）；T21/T23 |
 | D5 | hotkey 持久化 | **第一版固定 `Ctrl+Shift+V`**，不增加配置复杂度 | §12.1 删除 config 变更；§17 |
 | D6 | 冻结条款修订 | **原则批准，但需修订条文**，明确产品行为与测试模式边界 | §12.2 A–E 逐条修订（含 D 的实现位置变更、E 的模式边界）；T28 按模式审计 |
@@ -724,9 +807,21 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 | R2-1 | 定向交付 + Host 取消内容抑制（§4.2 裁定 1/2） | 采纳 | 待复审 |
 | R2-2 | 请求级恢复协议参数（pendingDelivery TTL 60s、sync 携带 pageId/lastEventSeq/inflight、RPC 3s 超时） | 采纳（数值 2.3 可调） | 待复审 |
 | R2-3 | 抢占协议细节（ack 等待 300ms、新持有者起播前引擎预清理、epoch 每次状态变更 +1） | 采纳 | 待复审 |
-| R2-4 | `lease.changed{owner:null}` = 空闲通知，恢复必须重新 acquire（事件不隐含授权） | 采纳 | 待复审 |
+| R2-4 | Lease 空闲通知语义（原拟 `owner:null`） | 采纳；**R3 细化**：`reason` 枚举（`released` 才触发重新 acquire，`preempting` 不触发）——见 §6.2/§16.3 | 已按 R3 落实，待复审 |
 | R2-5 | keydown 激活定位为"待实测优化路径"，T18/T19 双分支均算通过、记录实证 | 采纳 | 待复审 |
 | R2-6 | `pageId` 每次页面加载随机生成（不持久化），作为导入对账的页面身份 | 采纳（不违 B4） | 待复审 |
+
+### 16.3 第二轮评审决议与 R3 落实
+
+**第二轮评审决议：架构方向通过；Stage 2.3 编码暂不通过。四项阻塞问题须闭合。**
+
+| 阻塞项 | R3 落实位置 | 状态 |
+|---|---|---|
+| 1. Lease ACK/release 语义与超时 fencing | §6.2（`reason` 双语义参数化 + 持有者状态机 + 迟到 ACK 零状态变化规则）、§10.2、§11.2、E10b、T34 | 已闭合，待复审 |
+| 2. 快速连续导入顺序保护 | §4.2 裁定 4（`importOrder` 页面级权威）、§10.3（反馈行分离）、E23/E26、T33/T37 | 已闭合，待复审 |
+| 3. WS 断连本地停止与 Host 撤销一致 | §10.1 隔离规则澄清、§10.2 断连行、§11.4、E25、T16/T35 | 已闭合，待复审 |
+| 4. manual acquire 状态转换统一 | §10.2 头两行（manual 走抢占、仅协议失败报错；auto 静默挂起）、T36 | 已闭合，待复审 |
+| 补 | T1 条件断言、T33–T37、`owner:null` reason 枚举、通道 C 归因分层、§15 实施顺序 | 已落实，待复审 |
 
 ---
 
@@ -749,4 +844,4 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 
 ---
 
-*本文件为 Stage 2.2-R2 设计交付物（第二轮修订稿）：设计文档 + 状态转换表（§10）+ 关键时序图（§11）+ RPC/事件变化清单（§12）+ 异常场景矩阵（§13）+ 验收用例 T1–T32（§14）+ 文件级实施计划（§15）+ 热键专项审查（§17）。第一轮评审四项必改已全部落实（见文首修订记录）。等待第二轮复审；不进入 2.3 编码。*
+*本文件为 Stage 2.2-R2 设计交付物（第三轮修订稿 R3）：设计文档 + 状态转换表（§10）+ 关键时序图（§11）+ RPC/事件变化清单（§12）+ 异常场景矩阵（§13）+ 验收用例 T1–T37（§14）+ 文件级实施计划（§15）+ 热键专项审查（§17）。第一轮评审四项必改与第二轮评审四项阻塞问题均已闭合（见文首两份修订记录）。等待第三轮复审；不进入 2.3 编码。*
