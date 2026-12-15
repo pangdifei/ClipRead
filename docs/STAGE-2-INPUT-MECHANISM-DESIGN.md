@@ -1,6 +1,6 @@
 # Stage 2.2-R2 设计 — 输入机制重新设计（设计阶段）
 
-状态：**设计稿（Stage 2.2-R3 Final，第三轮评审六项修订 F1–F6 已落实）；待终审冻结；2.3 编码未授权；本文件不修改任何产品代码。**
+状态：**Stage 2.2-R3 Final（终审四项小修 G1–G4 已落实）；设计冻结；Stage 2.3 编码待单独授权；本文件不修改任何产品代码。**
 工程基线：bug#1 修复（profile 忙检测 / 备选 profile / 启动核验 / host.log 诊断）与 bug#2 修复（UTF-8 截断）已独立验证，**R2 不重复改动这些部分**。
 证据引用：`app/tests/stage22r/REPORT.md`（Stage 2.2-R，记为 [R]）、`docs/STAGE-2-AUTO-READ-FEASIBILITY.md`（2.1，记为 [H1]）、`docs/STAGE-2-AUTO-READ-DESIGN.md`（需求 2.2，记为 [AR]）。
 
@@ -37,6 +37,15 @@
 | F4 | `disconnected` 未唤醒 auto pending | §6.2 reason 表 + §6.3 + §10.2：**`released` 与 `disconnected` 均触发重新 acquire**（`preempting`/`granted` 不触发）；重新申请后仍校验 revision/ON/激活；E9b/T15 同步 |
 | F5 | preempt_ack 缺身份校验 | §6.2/§12.1：**ACK 必须同时校验（a）发送连接 = 本事务旧 holder、（b）epoch = 本 PREEMPTING 事务 epoch**；事务已完成 → 幂等 ok 零状态变化；其他连接/epoch 的 ACK 不推进事务；新增 T38 非法 ACK 测试 |
 | F6 | importOrder 作用域 / pageId 绑接未定义 | §4.2 裁定 3：pageId **首次由该 WS 连接提供即绑定**，后续 clip.read/sync 不得切换；裁定 4：importOrder **页面生命周期内单调**，requestId 管关联、importOrder 管顺序，**Host 不理解 importOrder** |
+
+**终审小修记录（G1–G4；Stage 2.2 冻结前最后修订）**：
+
+| # | 修正 | 本稿落实 |
+|---|---|---|
+| G1 | `opToken` 不能等于 `taskRev`（同一任务内多次操作 token 相同，旧回调无法识别） | §8.1/§8.2/§11.3：**`opToken` 独立递增**，每次异步操作捕获三元组 `{taskRev, leaseEpoch, opToken}`，200ms 验证/100ms 续读/2s 重试均**三项全匹配才执行，任一失配即丢弃** |
+| G2 | `voluntary` release 缺连接身份校验（任何知道 epoch 的 Tab 可释放他人 Lease） | §6.2 统一校验表：voluntary → **发送连接 = 当前 holder 且 epoch 匹配**；preempt_ack → 连接 = 事务旧 holder 且事务 epoch 匹配；不满足 → 幂等/拒绝均可，**状态、epoch、抢占事务进度零变化**；新增 T39 伪造释放测试（第 2 步门禁） |
+| G3 | §11.2 把 manual/auto 画在一条时序线（误示获得 manual 后还要再申请 auto） | §11.2 拆为 **manual 路径 / auto 路径**两个明确分支 |
+| G4 | §11.5 手势恢复未补全重新申请 Lease 流程 | §11.5：点击 → AWAKE → 校验 pendingRead.textRevision → **重新 acquire{auto}** → 确认 held → **再次校验 auto 开关与 revision** → play（F2 后不得沿用旧 Lease/旧申请结果）；另 §12.1 `clip.read` 行改为只收 `requestId`，消除 pageId 误读 |
 
 ---
 
@@ -286,6 +295,13 @@ lease.release：{ params: { epoch, reason: "voluntary" | "preempt_ack" } }
                  事务已完成授予（超时/已 granted）→ 幂等 ok、状态零变化；
                  其他连接、其他 epoch 的 ACK 一律不得推进抢占状态（T38）。
                幂等：epoch 非当前持有 epoch → 返回 ok 但**状态零变化**（迟到 ack/重复 release 均安全）
+               **统一连接身份校验（G2，release 两分支都查连接）**：
+                 | release 类型 | 必须同时验证 | 不满足时 |
+                 |---|---|---|
+                 | voluntary | **发送连接 = 当前 holder** 且 epoch 匹配 | 幂等/拒绝均可，**不得改变 Lease 状态、epoch 或抢占事务进度** |
+                 | preempt_ack | **发送连接 = 本 PREEMPTING 事务旧 holder** 且事务 epoch 匹配 | 同上（不推进事务） |
+                 理由：仅查 epoch 时，任何通过 `sync` 得知当前 epoch 的 Tab 都能伪造
+                 `release{epoch, voluntary}` 释放**别人**的 Lease（T39 伪造释放测试）。
 lease.changed 事件：{ data: { owner: <connId|null>, epoch, reason } }
                reason 枚举（第二轮评审问题 7：双义必须拆开）：
                  "released"      → 正常释放，Lease 真正空闲（**触发** auto 页面重新 acquire，F4）
@@ -409,17 +425,24 @@ PREEMPTING ──旧连接断连──→ 直接 GRANTED(newConn)
 ```
 pause():
   1. 若在 100ms 首句排队窗口 → 沿用既有逻辑（取消排队 → PAUSED）
-  2. 记 opToken = readerTaskRevision，调 speechSynthesis.pause()
-  3. 200ms 后验证（回调先校验 opToken === readerTaskRevision，
-     失配 → 直接丢弃，不 cancel、不改 state）：
+  2. opToken++（独立递增计数器，**不等于 taskRev**——G1）
+     捕获三元组 guard = {taskRev: readerTaskRevision,
+                         leaseEpoch: 当前持有 epoch,
+                         opToken}
+     调 speechSynthesis.pause()
+  3. 200ms 后验证（回调先比对 guard 三元组：
+     **三项全部匹配 → 执行验证结果；任一失配 → 直接丢弃**，
+     不 cancel、不改 state）：
      a. speechSynthesis.paused = true（本地语音） → native 暂停路径，state=PAUSED
      b. false（在线语音） → 记录断点 idx=currentIndex → cancel()
                             → state=PAUSED，pauseMode="breakpoint"
 resume():
   pauseMode="native"     → speechSynthesis.resume()（既有路径）
   pauseMode="breakpoint" → 从句 idx 起 speakSentence(rev, idx)（重读当前句，
-                            沿用 cancel 后 100ms 延迟提交约定，同样带 opToken 校验）
+                            沿用 cancel 后 100ms 延迟提交约定，同样捕获三元组校验）
 ```
+
+- **opToken 独立性（G1，实质性修正）**：`taskRev` 识别**任务**是否被替换/终止；`opToken` 识别**某一次异步操作**是否仍有效。同一任务内连续两次 pause/状态转换会得到不同 opToken——若 opToken 直接取 taskRev，同一任务内多个操作 token 相同，**第一次暂停的 200ms 延迟回调无法被识别为过期**。100ms 续读、2s 重试同样各自 `opToken++` 后捕获三元组。
 
 - **200ms 验证窗口的并发保护（评审问题 8）**：窗口内发生 Stop / 导入替换 / 切音色 / Lease 抢占 / 当前句自然结束 → `readerTaskRevision` 已变 → 验证回调作废，**不可能**对新任务执行 `cancel()` 或改写 `readerState`。
 - 断点粒度 = **句级**（`onboundary` 字符级断点列为未来增强，不在本期）。
@@ -438,7 +461,7 @@ resume():
 补充规则：
 - **编辑不中断朗读**是本设计的明确决策（双版本隔离保证，§5.1）：文本是人的持续输入，逐键 cancel 会把"改一个错字"变成"朗读重启"。朗读快照与权威文本的差异在**下次 Read 或下次导入**时收敛（Read 前 `reader.setText(state.text)` 保证读到最新）。
 - 朗读中 Read（重新点击）= 从头读**当前**权威文本（含编辑）：`setText` → `play`。
-- 在线语音偶发 `synthesis-failed`（[R] E run2）：**同句自动重试 1 次**（2s 退避）。**重试定时器绑定 `readerTaskRevision` + 当前 Lease epoch**（评审问题 8）：2s 内发生替换文本/Stop/切音色/被抢占 → 旧任务重试作废，不会覆盖新任务；重试发起时再次校验 Lease 仍归自己。**第二次失败（F3）：停止任务 + 清队列 + error 通道 + `release{epoch, voluntary}`（首次失败保留 Lease 等待重试）**——其他 Tab 不被失败任务占住朗读权。
+- 在线语音偶发 `synthesis-failed`（[R] E run2）：**同句自动重试 1 次**（2s 退避）。**重试定时器同样 `opToken++` 后捕获三元组 `{taskRev, leaseEpoch, opToken}`（G1）**：2s 内发生替换文本/Stop/切音色/被抢占/新一次 pause → 任一失配即作废旧重试，不会覆盖新任务；重试发起时再次校验 Lease 仍归自己。**第二次失败（F3）：停止任务 + 清队列 + error 通道 + `release{epoch, voluntary}`（首次失败保留 Lease 等待重试）**——其他 Tab 不被失败任务占住朗读权。
 
 ### 8.3 暂停中的导入/编辑
 
@@ -589,7 +612,9 @@ done/failed ─新触发(Rn+1)→ requesting（反馈行整体切换到新请求
  │              │─────────────────────→│ holder=null(e+1)     │
 ```
 
-### 11.2 双 Tab 抢占（含 preempting→ack/超时→granted 完成协议）
+### 11.2 双 Tab 抢占（含 preempting→ack/超时→granted 完成协议；**manual 与 auto 是两条互斥路径，G3**）
+
+**路径 A —— manual（用户点「朗读」，可抢占）：**
 
 ```
 Tab1(持有者e,朗读中)   页面                 Host                Tab2
@@ -600,22 +625,33 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
  │                    │                    │ 状态 GRANTED→HELD{conn2,e+2}
  │←─lease.changed{owner:conn2,e+2,reason:"granted"}（广播）──│
  │ (若仍残留音频→被 Tab2 预清理切断)          │──{held:true,e+2}→│
- │ (迟到 preempt_ack → 幂等 ok，零状态变化)    │                    │ 预清理+reader.play()
- │                    │                    │←─lease.acquire{auto}（若 Tab2 自动路径）
- │                    │                    │──{held:false}─────→│ pendingRead 挂起
+ │ (迟到/非法 preempt_ack → 幂等 ok 或不推进)  │                    │ 预清理+reader.play()
 ```
+
+**路径 B —— auto（自动朗读触发，不可抢占，与路径 A 互斥、不会在 A 之后再发生）：**
+
+```
+Tab1(持有者e,朗读中)   页面                 Host                Tab2
+ │ playing            │                    │←─lease.acquire{auto}
+ │ (完全不受扰)        │                    │──{held:false,e}───→│ 静默挂起 pendingRead
+ │ Tab1 释放/断连      │ 广播 reason:"released"/"disconnected" ──→│
+ │                    │                    │←─lease.acquire{auto}（重新申请）
+ │                    │                    │──{held:true,e'}───→│ 校验 revision/ON → play
+```
+
+> 实现提示：**获得 manual Lease 后不得再补申请 auto Lease**；两条路径在代码上是 `startRead("manual")` 与 `startRead("auto")` 两个入口，互不串联。
 
 ### 11.3 在线语音暂停/断点续读（带 opToken）
 
 ```
 页面                    speechSynthesis        备注
- │ pause():opToken=taskRev   │                 │ state→PAUSED(暂)
+ │ pause():opToken++，捕获{taskRev,epoch,opToken} │            │ state→PAUSED(暂)
  │ speech.pause() ──────────→│                 │
- │ 200ms 后校验 opToken ────→│ 未变            │ 若期间 Stop/替换/抢占→丢弃
+ │ 200ms 后校验三元组 ──────→│ 三项全匹配      │ 任一失配（Stop/替换/抢占/新操作）→丢弃
  │ paused? false（在线）─────→│                 │ [R] F5 实测
  │ 记 idx=3, cancel() ──────→│ cancel 生效      │ pauseMode=breakpoint
  │ ……用户点继续……            │                 │
- │ resume():100ms 延迟(opToken) → speak(sentence[3]) →│ onstart → 续读
+ │ resume():opToken++ 捕获三元组，100ms 延迟 → speak(sentence[3]) →│ onstart → 续读
 ```
 
 ### 11.4 WS 断线重连（冻结规则 7：不重读；导入按对账恢复）
@@ -644,7 +680,11 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
  │             │ reader.play()
  │             ├─实测放行→ onstart（keydown 优化路径成立）
  │             └─not-allowed→ 终止清队列+release{voluntary}(F2)→DORMANT+pendingRead(提示,不报错)
- │ 点击页面任意处│ 激活→AWAKE → 校验 revision 后补读 pendingRead → onstart
+ │ 点击页面任意处│ 激活→AWAKE → 校验 pendingRead.textRevision === state.textRevision
+ │             │ → 重新 acquire{auto}（F2 后不得沿用旧 Lease/旧申请结果）
+ │             │ → 确认 held:true + epoch 校验
+ │             │ → 再次校验 timelyVoice=ON 且 revision 仍匹配
+ │             │ → reader.play() → onstart（任一校验失败 → 丢弃 pending，不占 Lease）
 ```
 
 ### 11.6 导入事件丢失与请求级恢复（评审增补）
@@ -670,10 +710,10 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 
 | 类型 | 名称 | 变更 | 位置 |
 |---|---|---|---|
-| RPC+ | `clip.read` | **新增**（params `{requestId}`（+首连带 `pageId`）；响应状态不带文本、回显 requestId） | `rpc.cpp` 白名单 + 分发 |
+| RPC+ | `clip.read` | **新增**（params **只收 `requestId`**；`pageId` 仅在**首次 WS 连接建立时**随连接绑定，`clip.read` **不接受、也不可修改** `pageId`——G4 消除"首连带 pageId"误读；响应状态不带文本、回显 requestId） | `rpc.cpp` 白名单 + 分发 |
 | RPC+ | `lease.acquire` | **新增**（`{priority}`；响应 `{held, owner?, epoch}`） | 同上 |
-| RPC+ | `lease.release` | **新增**（`{epoch, reason:"voluntary"|"preempt_ack"}`，幂等；epoch ≠ 当前 → ok 零状态变化，**迟到 ack 不回退新 Lease**；**preempt_ack 另须校验发送连接 = 本事务旧 holder（F5，§6.2）**） | 同上 |
-| RPC~ | `sync` | **扩展**：返回 `{..., lease:{owner, self, epoch}, import:{pending:[requestId]}}`；**请求侧**接受 `{pageId, lastEventSeq, inflight}` 用于导入对账补发；**仍不带文本**（状态所有权规则不变） | `rpc.cpp` |
+| RPC+ | `lease.release` | **新增**（`{epoch, reason:"voluntary"|"preempt_ack"}`，幂等；epoch ≠ 当前 → ok 零状态变化，**迟到 ack 不回退新 Lease**；**统一连接身份校验（G2，§6.2 表）：voluntary 须发送连接 = 当前 holder，preempt_ack 须发送连接 = 本事务旧 holder——不满足不得改变状态/epoch/抢占进度**） | 同上 |
+| RPC~ | `sync` | **扩展**：返回 `{..., lease:{owner, self, epoch}, import:{pending:[requestId]}}`；**请求侧**接受 `{pageId, lastEventSeq, inflight}` 用于导入对账补发，其中 `pageId` **必须等于该连接绑定值，不得借 sync 切换页面身份**（G4）；**仍不带文本**（状态所有权规则不变） | `rpc.cpp` |
 | 事件~ | `clipboard.changed` | **语义变化**：由"监听自动广播"改为"clip.read 成功后的**定向**交付"；载荷 +`requestId`；**Host 不做内容抑制**（每次必发） | `clipboard.cpp` → `rpc.cpp` |
 | 事件+ | `lease.changed` | **新增** `{owner, epoch, reason}` 广播；`reason ∈ {released, preempting, granted, disconnected}`（**仅 `released` 触发 auto 重申请**） | `server.cpp` |
 | 新增 | `pendingDelivery` | 内存级交付对账表（pageId/requestId/seq/TTL 60s）；**不落盘** | `rpc.cpp`/`AppContext` |
@@ -733,7 +773,7 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 
 ---
 
-## 14. 验收用例 T1–T38（2.3/2.4 执行；本阶段仅定义）
+## 14. 验收用例 T1–T39（2.3/2.4 执行；本阶段仅定义）
 
 | # | 用例 | 步骤 | 断言 |
 |---|---|---|---|
@@ -775,6 +815,7 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 | T36 | **manual 与 auto 竞争**（第二轮评审新增） | Tab1 持约时，Tab2 分别发起 manual 与 auto | manual → 走抢占流程（`preempting`→ack/超时→`granted`）；auto → 仅被拒挂起 pending，**不得反向抢占**；与 §6.2/§10.2 状态表一致 |
 | T37 | **旧导入反馈迟到**（第二轮评审新增） | R1 超时 failed 后 R2 进行中，R1 迟到成功事件到达 | `requestResults[R1]` 更新为成功（记账），**当前反馈行保持 R2 状态、文本不被 R1 改写**（§10.3） |
 | T38 | **非法 Lease ACK（F5，终审新增）** | PREEMPTING 期间：① 由**非旧 holder 连接**发 `preempt_ack`；② 由旧 holder 发 **epoch ≠ 本事务** 的 ACK | 两种情况均**不推进抢占状态**（返回 ok、warn 日志）；事务按原节奏（合法 ack 或 300ms 超时）完成；**其他连接无法伪造 ACK 提前完成抢占**（§6.2 ACK 校验） |
+| T39 | **伪造 voluntary release（G2，终审新增）** | Tab1 持有 Lease（epoch=12）；Tab2 经 `sync` 得知 epoch 后发 `lease.release{epoch:12, reason:"voluntary"}` | Host **不释放 Tab1 的 Lease**（连接 ≠ 当前 holder → 幂等/拒绝，状态零变化）；Tab1 仍可正常朗读；Tab2 不能借此获得朗读权；**属 §15 第 2 步门禁测试** |
 
 ---
 
@@ -785,27 +826,27 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 | `app/host/clipboard.cpp` | 删 `clipWorker`/`handleClipboardUpdate`/`AddClipboardFormatListener` 路径（**含其内容去重**）；保留 `clipboardReadText`；新增 `clipboardReadForRpc(result&)` 薄封装（复用截断+seq 推进，不做内容抑制） | `--cliptest` 模式监听保留（§12.2-E），用编译期或运行期分支隔离 |
 | `app/host/clipboard.hpp` | 导出 `clipboardReadForRpc`；注释更新（显式导入、定向交付语义） | |
 | `app/host/rpc.cpp` | 白名单 +3；`clip.read{requestId,pageId}`/`lease.acquire`/`lease.release{epoch}` 分发；定向事件发送；`pendingDelivery` 表 + TTL；`sync` 加 lease epoch + 导入对账字段 | Lease/pending 状态放 `AppContext` 或独立 `lease.hpp` |
-| `app/host/lease.hpp/cpp`（新） | `holder{connId,epoch}` 状态机（含 PREEMPTING 中间态）+ epoch 单调递增 + `preempting`→`preempt_ack`/300ms 超时→`granted` 协议 + **迟到 ACK 幂等 fencing** + 断连钩子 + `lease.changed{reason}` 广播 + host.log 记录 | 挂接点：`server.cpp:wsUnregister`、rpc 分发 |
+| `app/host/lease.hpp/cpp`（新） | `holder{connId,epoch}` 状态机（含 PREEMPTING 中间态）+ epoch 单调递增 + `preempting`→`preempt_ack`/300ms 超时→`granted` 协议 + **release 双分支连接身份校验（voluntary=当前 holder、preempt_ack=事务旧 holder，G2/F5）** + **迟到/非法 ACK 幂等 fencing** + 断连钩子 + `lease.changed{reason}` 广播 + host.log 记录 | 挂接点：`server.cpp:wsUnregister`、rpc 分发 |
 | `app/host/server.cpp` | 连接表加 connId；**定向发送 `wsSendTo(connId, ...)`**（clipboard.changed 用）；`wsUnregister` 时调 lease 撤销；广播 `lease.changed` | 锁序遵守既有约定（clientsMu/sendMu 不嵌套） |
 | `app/host/config.hpp/cpp` | **不改**（D5：第一版固定热键，不进 config） | — |
 | `app/web/index.html` | `<pre>` → `<textarea id="requestText">`；加导入按钮 + 导入反馈行 | |
 | `app/web/js/app.js` | 导入触发（按钮+keydown+**preventDefault**）与 `clip.read` 处理（issuedImports/inflight/lastEventSeq/对账 sync）；textarea `input` → `state.text`/textRev（**不动 taskRev**）；双版本维护；三通道渲染（§9）；Lease acquire/release/`lease.changed`（epoch 校验、空闲→重新 acquire 的 pending 恢复）接入 `startRead`/stop/error | **不动** [AR] 的 timelyVoice/pendingRead(revision)/手势优先级语义 |
-| `app/web/js/reader.js` | **引入 `readerTaskRevision`**（与 textRevision 解耦）；pause 能力验证 + breakpoint 路径（§8.1，200ms 回调带 opToken）；synthesis-failed 同句重试（2s，taskRev+epoch 校验）；100ms 续读同样守卫 | metrics 增加 `pauseNative/pauseBreakpoint/retries/staleDrops` 便于断言 |
+| `app/web/js/reader.js` | **引入 `readerTaskRevision`**（与 textRevision 解耦）+ **独立 `opToken` 递增计数器（G1）**；pause 能力验证 + breakpoint 路径（§8.1，200ms 回调捕获三元组）；synthesis-failed 同句重试（2s，三元组校验）；100ms 续读同样守卫；not-allowed/最终失败触发 release（F2/F3） | metrics 增加 `pauseNative/pauseBreakpoint/retries/staleDrops` 便于断言 |
 | `app/web/js/rpc.js` | 三态已具备（`State`），无需改；`sync` 扩字段仅消费端读取；RPC 超时（3s）支持 | |
 | `app/web/css/app.css` | textarea、导入反馈行（含"导入中…"）、三通道样式 | |
-| `app/tests/r2/`（新） | T1–T38 驱动（沿用 autoplay/clip 范式：PowerShell + `test.event`） | T8/T14/T15/T32–T36/T38 需双 Tab/失焦/竞争/断线编排；T31/T35 需断线注入；T33/T37 需乱序/延迟注入；**T32/T34/T36/T38 属 Host 协议测试，第 2 步即须通过；T31/T33/T37 属导入协议，第 3 步即须通过** |
+| `app/tests/r2/`（新） | T1–T39 驱动（沿用 autoplay/clip 范式：PowerShell + `test.event`） | T8/T14/T15/T32–T36/T38/T39 需双 Tab/失焦/竞争/断线编排；T31/T35 需断线注入；T33/T37 需乱序/延迟注入；**T32/T34/T36/T38/T39 属 Host 协议测试，第 2 步即须通过；T31/T33/T37 属导入协议，第 3 步即须通过** |
 | 构建 | `embed_web` 重新生成 `web_embed.hpp`（改 web 即触发） | `cmake --build app/build --config Release` |
 
 **建议实施顺序（第二轮评审第五节；Stage 2.3 内部按依赖排序，不新增阶段）**：
 
 1. **Host Lease 核心**：`lease.hpp/cpp`——holder/epoch/`preempting`→ack/超时/断连撤销 + **ACK 双重校验（连接身份 + 事务 epoch，F5）** + host.log。
-2. **Lease 确定性测试**：正常释放、manual 抢占、**迟到 ACK（T34）**、**非法 ACK（T38）**、断连撤销、**manual/auto 竞争（T36）**——Host 侧先闭环，页面未动；**本步通过是进入第 3 步的门禁**。
+2. **Lease 确定性测试**：正常释放、manual 抢占、**迟到 ACK（T34）**、**非法 ACK（T38）**、**伪造 voluntary release（T39，G2）**、断连撤销、**manual/auto 竞争（T36）**——Host 侧先闭环，页面未动；**本步通过是进入第 3 步的门禁**。
 3. **显式导入协议**：`clip.read`、定向交付、`pendingDelivery`、sync 对账、**乱序保护（importOrder）**；**T31/T33/T37 本步通过**。
 4. **页面文本状态**：textarea、双版本、导入反馈行（请求结果/反馈行分离）。
 5. **Reader 接入**：Lease 守卫（epoch）、pause 断点（opToken）、重试与延迟回调保护、**not-allowed/最终失败的 Lease 释放（F2/F3）**。
-6. **三通道 UI 与整体验收**：T1–T38。
+6. **三通道 UI 与整体验收**：T1–T39。
 
-（评审理由：Lease 是多 Tab TTS 互斥的基础设施，必须先在 Host 侧以确定性测试证明抢占协议成立，再接页面，避免 `app.js`/`reader.js` 层返工。**测试门禁：T32/T34/T36/T38 在第 2 步、T31/T33/T37 在第 3 步即须通过，不得全部堆到第 6 步整体验收——否则协议问题发现过晚，返工范围大。**）
+（评审理由：Lease 是多 Tab TTS 互斥的基础设施，必须先在 Host 侧以确定性测试证明抢占协议成立，再接页面，避免 `app.js`/`reader.js` 层返工。**测试门禁：T32/T34/T36/T38/T39 在第 2 步、T31/T33/T37 在第 3 步即须通过，不得全部堆到第 6 步整体验收——否则协议问题发现过晚，返工范围大。**）
 
 **明确不改**：`edge.cpp`/`main.cpp` 启动与清理路径（bug#1 基线）、`utf8.hpp`（bug#2 基线）、`stage0/`、`stage01/`、既有测试文件（`part2/part4/clip/autoplay` 的断言不因本设计失效——`--cliptest` 监听保留使 part3 类回归继续可用）。
 
@@ -864,6 +905,20 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 
 **F1–F6 全部落实 → Stage 2.2 可冻结；Stage 2.3 单独授权后按 §15 六步实施（重点：Host Lease 确定性实现与测试）。**
 
+### 16.5 终审决议与冻结（G1–G4）
+
+**终审结论：R3 Final 主体设计通过；架构方向通过；§11–§17 完整性基本通过；四项小修（G1–G4）闭合后 Stage 2.2 正式冻结；不开第四轮架构评审；Stage 2.3 编码授权不自动生效，须单独下达。**
+
+| 终审项 | 结论 | 落实 |
+|---|---|---|
+| Lease 协议 | 补充连接身份校验 | G2：`voluntary` release 同样校验发送连接 = 当前 holder（§6.2 统一校验表）；T39 伪造释放测试进第 2 步门禁 |
+| 异步回调保护 | 明确独立 `opToken` | G1：`opToken` 独立递增（≠ taskRev），三元组 `{taskRev, leaseEpoch, opToken}` 三项全匹配才执行（§8.1/§8.2/§11.3） |
+| §11.2 表达 | manual/auto 分支拆画 | G3：路径 A（manual 抢占）/ 路径 B（auto 礼让→等待→重申请）互斥分支 + 实现提示 |
+| §11.5 补全 | 手势恢复重新申请 | G4：点击 → AWAKE → 校验 revision → 重新 acquire{auto} → held → 复验 auto 开关/revision → play；`clip.read` 只收 requestId、sync 不得切换 pageId |
+| 实施计划 | 六步 + 两道门禁保留 | 第 2 步 T32/T34/T36/T38/**T39**；第 3 步 T31/T33/T37 |
+
+**→ Stage 2.2 设计冻结（本文件为最终交付物）。下一动作：单独授权 Stage 2.3，从 §15 第 1 步（Host Lease 确定性状态机）开始。**
+
 ---
 
 ## 17. 附：热键作用域专项审查（全局 vs 窗口聚焦）
@@ -885,4 +940,4 @@ Tab1(持有者e,朗读中)   页面                 Host                Tab2
 
 ---
 
-*本文件为 Stage 2.2-R2 设计交付物（**Stage 2.2-R3 Final**）：设计文档 + 状态转换表（§10）+ 关键时序图（§11）+ RPC/事件变化清单（§12）+ 异常场景矩阵（§13）+ 验收用例 T1–T38（§14）+ 文件级实施计划（§15）+ 热键专项审查（§17）。三轮评审修订全部落实：第一轮四项必改、第二轮四项阻塞 + 补充项、第三轮 F1–F6（见文首三份修订记录与 §16）。**F1–F6 落实后 Stage 2.2 可冻结；Stage 2.3 待单独授权，按 §15 六步实施。***
+*本文件为 Stage 2.2 设计交付物（**Stage 2.2-R3 Final，已冻结**）：设计文档 + 状态转换表（§10）+ 关键时序图（§11）+ RPC/事件变化清单（§12）+ 异常场景矩阵（§13）+ 验收用例 T1–T39（§14）+ 文件级实施计划（§15）+ 热键专项审查（§17）。三轮评审 + 终审小修全部落实：第一轮四项必改、第二轮四项阻塞 + 补充项、第三轮 F1–F6、终审 G1–G4（见文首四份修订记录与 §16）。**设计冻结；Stage 2.3 编码待单独授权，按 §15 六步实施（第 2/3 步测试门禁前置）。***
