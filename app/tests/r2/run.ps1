@@ -1,20 +1,27 @@
-# ClipRead Stage 2.3 step 2 - Lease deterministic protocol test driver (ASCII only)
+# ClipRead Stage 2.3 step 2+3 - Lease + import protocol deterministic test driver
+# (ASCII only)
 #
-# Gate tests (design STAGE-2-INPUT-MECHANISM-DESIGN.md section 15, step 2):
-#   T13   single-connection grant/release/re-grant, epoch monotonic, sync snapshot
-#   T32   preemption completion: preempting -> ack -> granted, epoch+1, event order
-#   T34   late ACK fencing: timeout force-grant, late preempt_ack = idempotent no-op
-#   T36   auto priority: rejected while held (owner set) and during preempting (owner null)
-#   T38   invalid ACKs (wrong conn / wrong epoch) must NOT advance the transaction
-#   T39   forged voluntary release (epoch learned via sync) must NOT revoke the holder
-#   DISC-REVOKE   holder WS disconnect -> immediate revoke (reason=disconnected)
-#   DISC-PREEMPT  old holder disconnect during PREEMPTING -> immediate grant (<300ms)
-#   MONO   lease.changed epoch + seq strictly increasing across the whole run
-# Plus host.log evidence (LEASE_GRANT/REVOKE/PREEMPT/FORCE_GRANT/ACK_INVALID/RELEASE_NOOP).
+# Gate tests (design STAGE-2-INPUT-MECHANISM-DESIGN.md section 15):
+#   step 2: T13   single-connection grant/release/re-grant, epoch monotonic, sync snapshot
+#            T32   preemption completion: preempting -> ack -> granted, epoch+1, order
+#            T34   late ACK fencing: timeout force-grant, late preempt_ack = idempotent no-op
+#            T36   auto priority: rejected while held (owner set) and during preempting
+#            T38   invalid ACKs (wrong conn / wrong epoch) must NOT advance the transaction
+#            T39   forged voluntary release (epoch learned via sync) must NOT revoke holder
+#            DISC-REVOKE / DISC-PREEMPT disconnect revoke / disconnect grant
+#            MONO  lease.changed epoch + seq strictly increasing
+#   step 3: T31   reliable import delivery: disconnect between response and event ->
+#                 reconnect sync replay; confirmed pending cleared; refresh (new pageId)
+#                 no replay (B4); unbound clip.read rejected; bad-pageid rejected
+#           T33   reverse-order delivery (eventDelayMs injection): final text = last
+#                 triggered import; late request accounting-only (ruling 4)
+#           T37   late feedback: R1 RPC 3s timeout -> R1 late success event accounts
+#                 only; feedback line and text stay on R2 (section 10.3)
+# Plus host.log evidence (LEASE_* transition lines).
 #
-# The test page (index.html) drives multiple raw WS connections by itself; this
-# driver only launches the host in --gestures mode (testMode: test.event /
-# test.done whitelist), waits for exit, and asserts collected records + host.log.
+# The test page (index.html) drives everything itself; this driver stages a temp
+# webroot (index.html + product import.js), launches the host in --gestures mode,
+# waits for exit, and asserts collected records + host.log.
 $ErrorActionPreference = "Stop"
 
 $pageRoot = $PSScriptRoot
@@ -25,6 +32,11 @@ $evidence = Join-Path $pageRoot "evidence"
 
 if (-not (Test-Path $exe)) {
   Write-Output "FAIL: host binary not found: $exe (build first)"
+  exit 5
+}
+$importJs = Join-Path $appDir "web\js\import.js"
+if (-not (Test-Path $importJs)) {
+  Write-Output "FAIL: product import module not found: $importJs"
   exit 5
 }
 
@@ -40,6 +52,11 @@ if ($residual.Count -gt 0) {
 # ---------- 2. launch host --gestures (page is self-driven) ----------
 if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
 New-Item -ItemType Directory $outDir -Force | Out-Null
+# stage webroot: test page + product import.js (same bytes app.js loads, §15 step 3)
+$webRoot = Join-Path $outDir "web"
+New-Item -ItemType Directory (Join-Path $webRoot "js") -Force | Out-Null
+Copy-Item (Join-Path $pageRoot "index.html") (Join-Path $webRoot "index.html") -Force
+Copy-Item $importJs (Join-Path $webRoot "js\import.js") -Force
 $stdout    = Join-Path $outDir "host-stdout.txt"
 $stderr    = Join-Path $outDir "host-stderr.txt"
 $eventsPath = Join-Path $outDir "gesture-events.jsonl"
@@ -51,7 +68,7 @@ try {
   Write-Output "=== launching host --gestures (r2 lease protocol test) ==="
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $exe
-  $psi.Arguments = '"' + $pageRoot + '" "' + $outDir + '" --gestures'
+  $psi.Arguments = '"' + $webRoot + '" "' + $outDir + '" --gestures'
   $psi.UseShellExecute = $false
   $psi.RedirectStandardOutput = $true
   $psi.RedirectStandardError = $true
@@ -113,6 +130,9 @@ $evT38  = Get-Ev "T38"
 $evT39  = Get-Ev "T39"
 $evDR   = Get-Ev "DISC-REVOKE"
 $evDP   = Get-Ev "DISC-PREEMPT"
+$evT31  = Get-Ev "T31"
+$evT33  = Get-Ev "T33"
+$evT37  = Get-Ev "T37"
 $evMono = Get-Ev "MONO"
 $evDone = Get-Ev "done"
 $evFatal = Get-Ev "fatal"
@@ -151,6 +171,23 @@ Check "DISC-REVOKE: disconnected event at acqEpoch+1, lease reacquirable" `
 Check "DISC-PREEMPT: grant via disconnect faster than 300ms timeout" `
   ($evDP -and $evDP.ok -eq $true -and [int]$evDP.ms -lt 300 -and $evDP.viaDisconnect -eq $true) `
   ($(if ($evDP) { $evDP | ConvertTo-Json -Compress } else { "missing" }))
+
+Check "T31: replay after reconnect, confirm, refresh no-replay, bad-pageid, unbound rejected" `
+  ($evT31 -and $evT31.ok -eq $true -and $evT31.replayApplied -eq $true -and $evT31.confirmed -eq $true -and `
+   $evT31.refreshNoReplay -eq $true -and $evT31.badPageid -eq $true -and $evT31.unboundRejected -eq $true -and `
+   $evT31.unifiedSeq -eq $true) `
+  ($(if ($evT31) { $evT31 | ConvertTo-Json -Compress } else { "missing" }))
+
+Check "T33: final text = last triggered import, late R1 accounting-only, injection ok" `
+  ($evT33 -and $evT33.ok -eq $true -and $evT33.finalText -eq "CONTENT-B" -and `
+   $evT33.lateAccountedOnly -eq $true -and $evT33.injectionOk -eq $true) `
+  ($(if ($evT33) { $evT33 | ConvertTo-Json -Compress } else { "missing" }))
+
+Check "T37: R1 timeout + late success accounted only, feedback stable, text = R2" `
+  ($evT37 -and $evT37.ok -eq $true -and $evT37.r1TimedOut -eq $true -and `
+   $evT37.r1Accounted -eq $true -and $evT37.feedbackStable -eq $true -and `
+   $evT37.finalText -eq "NEW-CONTENT") `
+  ($(if ($evT37) { $evT37 | ConvertTo-Json -Compress } else { "missing" }))
 
 Check "MONO: epoch + seq strictly increasing over >=10 lease.changed events" `
   ($evMono -and $evMono.ok -eq $true -and [int]$evMono.count -ge 10 -and $evMono.epochMono -eq $true -and $evMono.seqMono -eq $true) `
@@ -199,8 +236,8 @@ $report = [pscustomobject]@{
   pass     = $pass
   total    = $total
   checks   = $checks
-  records  = @($evBoot, $evT13, $evT32, $evT36, $evT34, $evT38, $evT39, $evDR, $evDP, $evMono, $evDone |
-               Where-Object { $_ })
+  records  = @($evBoot, $evT13, $evT32, $evT36, $evT34, $evT38, $evT39, $evDR, $evDP,
+               $evT31, $evT33, $evT37, $evMono, $evDone | Where-Object { $_ })
 }
 $report | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outDir "r2-lease-report.json") -Encoding UTF8
 

@@ -20,6 +20,18 @@ bool serverRunning();
 // 广播服务端事件 { event, seq, data }（无 id，不占用 RPC 关联）
 void serverBroadcast(const std::string& event, long long seq, const mj::Value& data);
 
+// 定向发送服务端事件给单个连接（Stage 2.3 §4.2 裁定 1：clipboard.changed 只发
+// 发起 clip.read 的连接）。connId 不在连接表（已断线）→ 返回 false，不发。
+// 帧体锁外构造；连接表快照与发送分属 clientsMu/sendMu，两锁不嵌套。
+bool serverSendTo(long long connId, const std::string& event, long long seq,
+                  const mj::Value& data);
+
+// 引导页 GET / 被取次数（bug#1 启动核验：页面是否真正加载；原子计数线程安全）
+long serverPageFetchCount();
+
+// 共享日志：stdout + <outDir>/host.log（与内部 logLine 同实现，供启动/诊断路径用）
+void serverLog(const std::string& msg);
+
 // 安全自检（诊断能力，非产品功能路径）：stdout 输出 + 写 <outDir>/selftest-report.json
 // 返回 true = 全部通过
 bool serverSelftest(const std::string& outDir);

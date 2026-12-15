@@ -3,21 +3,44 @@
 #include "lease.hpp"
 #include "server.hpp"
 #include "utf8.hpp"
+#include "clipboard.hpp"
 
 #include <windows.h>
 
+#include <algorithm>
 #include <fstream>
+#include <thread>
 
 AppContext g_app;
 
 // ---------------------------------------------------------------------------
-// 产品 RPC 白名单（Stage 1）：ping / app.info / sync / config.get / config.set
-//   - 不提供剪贴板读取或回写 RPC：剪贴板只经事件推送进入页面，
-//     杜绝“刷新后从剪贴板重新拉取并恢复阅读状态”的通道（页面内存文本唯一权威）
-//   - 无回读/回写测试 RPC（测试专用入口已按审查移除）
-//   - 无测试专用 HTTP 入口（已按 P0-5 删除）
-//   - 无任何 shell / 文件执行类方法
-// 部分实现进度：部分1 = ping/app.info/sync/config.*；Stage 2.3 第1步 = lease.acquire/lease.release。
+// 全局事件序号 + testMode 延迟投递线程（Stage 2.3 §4.2 / §15 第 3 步）
+// ---------------------------------------------------------------------------
+long long nextEventSeq() {
+    std::lock_guard<std::mutex> lk(g_app.seqMu);
+    return ++g_app.eventSeq;
+}
+
+// clip.read 的 eventDelayMs 测试缝：把事件帧延迟到后续事件之后送达（乱序注入）。
+// 仅 testMode 可达；serverStop() 会 join（线程只 Sleep + serverSendTo，无其它状态）。
+namespace {
+std::mutex        g_delayMu;
+std::vector<std::thread> g_delayThreads;
+}
+
+void importJoinDelayed() {
+    std::vector<std::thread> ts;
+    {
+        std::lock_guard<std::mutex> lk(g_delayMu);
+        ts.swap(g_delayThreads);
+    }
+    for (auto& t : ts) if (t.joinable()) t.join();
+}
+
+// 白名单：产品方法 8 个（Stage 1 五个 + Stage 2.3 lease×2 + clip.read）
+//   - 文本只经 clipboard.changed 事件进入页面；clip.read 是触发器，响应只含状态
+//   - 无剪贴板回写、无执行类方法（Stage 1 审计框架不变）
+// 部分实现进度：部分1 = ping/app.info/sync/config.*；Stage 2.3 第1步 = lease.*；第3步 = clip.read。
 // ---------------------------------------------------------------------------
 static const char* kWhitelist[] = {
     "ping",
@@ -27,6 +50,7 @@ static const char* kWhitelist[] = {
     "config.set",
     "lease.acquire",     // Stage 2.3 §6.2：TTS Owner Lease 申请
     "lease.release",     // Stage 2.3 §6.2：{epoch, reason:"voluntary"|"preempt_ack"}
+    "clip.read",         // Stage 2.3 §4.2：显式导入触发器 {requestId}；文本走定向事件
 };
 
 std::string rpcWhitelistText() {
@@ -54,6 +78,51 @@ static mj::Value rpcError(const mj::Value* id, int code, const std::string& msg)
     if (id) r.set("id", *id); else r.set("id", mj::Value::makeNull());
     r.set("error", e);
     return r;
+}
+
+// ---------------------------------------------------------------------------
+// clip.read 读取与失败分类（§4.3：复用 clipboardReadText；分类逻辑自包含，
+// 不改动 clipboard.cpp 的既有实现）。reason 对应设计 §4.2 失败枚举：
+//   "empty" | "non-text" | "busy" | "disconnected-clipboard"
+// ---------------------------------------------------------------------------
+static constexpr size_t kMaxImportText = 48 * 1024;   // 事件帧 < 64KB（同 Stage 1）
+
+static bool clipReadForImport(std::string& text, std::string& reason) {
+    // 1) 打开探测 + 格式分类（区分空剪贴板与非文本格式）
+    bool opened = false;
+    for (int i = 0; i < 5 && !opened; ++i) {
+        if (OpenClipboard(nullptr)) opened = true;
+        else Sleep(15);
+    }
+    if (!opened) { reason = "busy"; return false; }
+    UINT formats = CountClipboardFormats();
+    bool cfText = IsClipboardFormatAvailable(CF_UNICODETEXT) != 0;
+    CloseClipboard();
+    if (formats == 0)  { reason = "empty"; return false; }
+    if (!cfText)       { reason = "non-text"; return false; }
+
+    // 2) 正式读取（复用既有只读实现：5 次重试 + 1MB 上限 + UTF-8 安全截断）
+    if (clipboardReadText(text, 1024 * 1024)) {
+        reason.clear();
+        return true;
+    }
+    // 3) 读取失败再分类：格式已消失 → 空；CF 在但内容为空串 → 空；否则被占用
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) { reason = "empty"; return false; }
+    opened = false;
+    for (int i = 0; i < 5 && !opened; ++i) {
+        if (OpenClipboard(nullptr)) opened = true;
+        else Sleep(15);
+    }
+    if (!opened) { reason = "busy"; return false; }
+    bool hasContent = false;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    if (h) {
+        const wchar_t* w = static_cast<const wchar_t*>(GlobalLock(h));
+        if (w) { hasContent = wcslen(w) > 0; GlobalUnlock(h); }
+    }
+    CloseClipboard();
+    reason = hasContent ? "busy" : "empty";
+    return false;
 }
 
 mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
@@ -91,21 +160,93 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
         // 状态所有权规则（冻结）：页面当前阅读文本是唯一权威状态；
         // 本返回值中的剪贴板状态仅是信息，不是状态恢复指令，
         // 页面不得用它覆盖自己较新的阅读状态。
+        //
+        // Stage 2.3 §4.2 裁定 3（F6）：请求侧可携带 {pageId, lastEventSeq, inflight}
+        //   - pageId：本连接首次提供即绑定；之后不同值 → {ok:false, reason:"bad-pageid"}
+        //   - lastEventSeq：页面已收事件最大 seq；Host 将 seq > lastEventSeq 的
+        //     pendingDelivery 定向补发，seq ≤ lastEventSeq 视为已确认 → 删除
+        //   - inflight：页面诊断用（权威 pending 列表由 Host 返回，不据此改状态）
+        std::string pageId;
+        long long lastEventSeq = -1;
+        {
+            const mj::Value* p = req.find("params");
+            if (p) {
+                pageId = p->getString("pageId", "");
+                const mj::Value* le = p->find("lastEventSeq");
+                if (le && le->type == mj::Value::Number)
+                    lastEventSeq = static_cast<long long>(le->number);
+            }
+        }
+
+        bool badPageId = false;
+        if (!pageId.empty()) {
+            std::lock_guard<std::mutex> li(g_app.importMu);
+            auto it = g_app.connPageId.find(connId);
+            if (it == g_app.connPageId.end()) g_app.connPageId[connId] = pageId;
+            else if (it->second != pageId)    badPageId = true;
+        }
+
         mj::Value r = mj::Value::makeObject();
         r.set("connected", mj::Value::makeBool(true));
-        std::lock_guard<std::mutex> lk(g_app.clipMu);
-        r.set("seq", mj::Value::makeNumber(static_cast<double>(g_app.clipSeq)));
-        mj::Value clip = mj::Value::makeObject();
-        clip.set("hasText", mj::Value::makeBool(g_app.clipHasText));
-        clip.set("seq", mj::Value::makeNumber(static_cast<double>(g_app.clipSeq)));
-        // 文本可能很大：sync 只带长度与前缀摘要，完整内容由 clipboard.changed 事件推送
-        clip.set("length", mj::Value::makeNumber(static_cast<double>(g_app.clipText.size())));
-        // 摘要同样必须是完整 UTF-8：重连后的 sync 若带半个汉字，浏览器会立刻
-        // 以 1007 关掉连接（表现为重连循环、状态恒为“未连接”）
-        clip.set("preview", mj::Value::makeString(utf8SafeTruncate(g_app.clipText, 80)));
-        r.set("clipboard", clip);
+        if (badPageId) {
+            // F6：不得借 sync 切换页面身份
+            r.set("ok", mj::Value::makeBool(false));
+            r.set("reason", mj::Value::makeString("bad-pageid"));
+            resp.set("result", r);
+            return resp;
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_app.clipMu);
+            r.set("seq", mj::Value::makeNumber(static_cast<double>(g_app.clipSeq)));
+            mj::Value clip = mj::Value::makeObject();
+            clip.set("hasText", mj::Value::makeBool(g_app.clipHasText));
+            clip.set("seq", mj::Value::makeNumber(static_cast<double>(g_app.clipSeq)));
+            // 文本可能很大：sync 只带长度与前缀摘要，完整内容由 clipboard.changed 事件推送
+            clip.set("length", mj::Value::makeNumber(static_cast<double>(g_app.clipText.size())));
+            // 摘要同样必须是完整 UTF-8：重连后的 sync 若带半个汉字，浏览器会立刻
+            // 以 1007 关掉连接（表现为重连循环、状态恒为“未连接”）
+            clip.set("preview", mj::Value::makeString(utf8SafeTruncate(g_app.clipText, 80)));
+            r.set("clipboard", clip);
+        }
         // Stage 2.3 §12.1：Lease 状态信息（页面重连对账用；非状态恢复指令）
         r.set("lease", leaseSnapshot(connId));
+
+        // ---- 导入对账（§4.2 裁定 3）：TTL 清扫 → 确认删除 → 未确认定向补发 ----
+        mj::Value pendingArr = mj::Value::makeArray();
+        if (!pageId.empty()) {
+            std::vector<PendingDelivery> toResend;
+            {
+                std::lock_guard<std::mutex> li(g_app.importMu);
+                long long now = static_cast<long long>(GetTickCount64());
+                auto it = g_app.pendingDelivery.find(pageId);
+                if (it != g_app.pendingDelivery.end()) {
+                    std::vector<PendingDelivery> keep;
+                    for (auto& e : it->second) {
+                        if (now - e.tMs > 60000) continue;                  // TTL 60s → 删
+                        if (lastEventSeq >= 0 && e.seq <= lastEventSeq) continue;  // 已确认 → 删
+                        keep.push_back(e);
+                        pendingArr.push(mj::Value::makeNumber(static_cast<double>(e.requestId)));
+                        if (lastEventSeq >= 0) toResend.push_back(e);       // 页面说没收到 → 补发
+                    }
+                    if (keep.empty()) g_app.pendingDelivery.erase(it);
+                    else              it->second = std::move(keep);
+                }
+            }
+            // 补发在 importMu 之外做（serverSendTo 内部取 clientsMu/sendMu）
+            for (auto& e : toResend) {
+                mj::Value d = mj::Value::makeObject();
+                d.set("requestId", mj::Value::makeNumber(static_cast<double>(e.requestId)));
+                d.set("text", mj::Value::makeString(e.text));
+                d.set("length", mj::Value::makeNumber(static_cast<double>(e.length)));
+                d.set("preview", mj::Value::makeString(e.preview));
+                d.set("truncated", mj::Value::makeBool(e.truncated));
+                serverSendTo(connId, "clipboard.changed", e.seq, d);
+            }
+        }
+        mj::Value import = mj::Value::makeObject();
+        import.set("pending", pendingArr);
+        r.set("import", import);
+
         resp.set("result", r);
         return resp;
     }
@@ -167,6 +308,128 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
             return rpcError(idv, -32602, "reason must be voluntary|preempt_ack");
         // 恒返回 ok：G2/F5 连接身份校验不满足时为幂等零状态变化（T38/T39）
         resp.set("result", leaseRelease(connId, epoch, reason));
+        return resp;
+    }
+
+    // ---- Stage 2.3 第3步：显式导入触发器（设计 §4.2 / §4.3）----
+    // 契约：params 只收 requestId（G4：不接受 pageId，连接身份由首次 sync 绑定）；
+    //       响应只含状态不含文本；文本经定向 clipboard.changed 事件交付发起连接。
+    if (method == "clip.read") {
+        const mj::Value* p = req.find("params");
+        if (!p) return rpcError(idv, -32602, "params required");
+        long long requestId = static_cast<long long>(p->getNumber("requestId", -1));
+        if (requestId < 0) return rpcError(idv, -32602, "requestId required");
+
+        std::string pageId;
+        {
+            std::lock_guard<std::mutex> li(g_app.importMu);
+            auto it = g_app.connPageId.find(connId);
+            if (it == g_app.connPageId.end())
+                return rpcError(idv, -32602, "pageId not bound (sync{pageId} first)");
+            pageId = it->second;
+        }
+
+        // 测试缝（仅 testMode；产品路径恒不读取这些参数）：
+        //   respDelayMs  — 同步延迟响应（T37：页面侧 RPC 3s 超时后迟到成功）
+        //   eventDelayMs — 异步延迟事件帧（T33：乱序交付注入）
+        //   hold         — 只记 pendingDelivery 不发事件（T31：响应后断线注入）
+        //   mockText     — 替代剪贴板读取（测试不触碰系统剪贴板）
+        long long respDelayMs = 0, eventDelayMs = 0;
+        bool hold = false;
+        std::string mockText;
+        bool hasMock = false;
+        if (g_app.testMode) {
+            respDelayMs  = static_cast<long long>(p->getNumber("respDelayMs", 0));
+            eventDelayMs = static_cast<long long>(p->getNumber("eventDelayMs", 0));
+            hold = p->getBool("hold", false);
+            const mj::Value* mv = p->find("mockText");
+            if (mv && mv->type == mj::Value::String) { hasMock = true; mockText = mv->str; }
+        }
+        if (respDelayMs > 0) Sleep(static_cast<DWORD>(respDelayMs));
+        // 读取（B1/B3：只读、零写入；失败分类 → 页面通道 B 反馈，不改任何状态）
+        std::string text, reason;
+        bool readOk;
+        if (hasMock) {
+            text = mockText;
+            readOk = !text.empty();
+            if (!readOk) reason = "empty";
+        } else {
+            readOk = clipReadForImport(text, reason);
+        }
+        if (!readOk) {
+            serverLog("CLIP_READ rid=" + std::to_string(requestId) +
+                      " delay=" + std::to_string(respDelayMs) + " -> " + reason);
+            mj::Value r = mj::Value::makeObject();
+            r.set("ok", mj::Value::makeBool(false));
+            r.set("requestId", mj::Value::makeNumber(static_cast<double>(requestId)));
+            r.set("reason", mj::Value::makeString(reason));
+            resp.set("result", r);
+            return resp;
+        }
+
+        // 交付准备：全局事件序号 → clip 预览信息 → pendingDelivery 记账
+        long long seq = nextEventSeq();
+        serverLog("CLIP_READ rid=" + std::to_string(requestId) +
+                  " delay=" + std::to_string(respDelayMs) +
+                  " hold=" + (hold ? "1" : "0") + " -> ok len=" +
+                  std::to_string(text.size()) + " seq=" + std::to_string(seq));
+        long long fullLen = static_cast<long long>(text.size());
+        std::string textToSend = utf8SafeTruncate(text, kMaxImportText);
+        bool truncated = (textToSend.size() != text.size());
+        std::string preview = utf8SafeTruncate(text, 80);
+        {
+            std::lock_guard<std::mutex> lk(g_app.clipMu);
+            // clipText 仅为 sync 信息预览（§4.2 裁定 2：不再影响交付）
+            g_app.clipText = text;
+            g_app.clipHasText = true;
+            g_app.clipSeq = seq;
+        }
+        {
+            std::lock_guard<std::mutex> li(g_app.importMu);
+            long long now = static_cast<long long>(GetTickCount64());
+            auto& q = g_app.pendingDelivery[pageId];
+            // TTL 清扫 + 上限保护（纯内存防御；正常页面每次导入都会确认/刷新）
+            q.erase(std::remove_if(q.begin(), q.end(),
+                                   [&](const PendingDelivery& e) { return now - e.tMs > 60000; }),
+                    q.end());
+            if (q.size() >= 64) q.erase(q.begin());
+            PendingDelivery e;
+            e.requestId = requestId;
+            e.seq = seq;
+            e.text = textToSend;
+            e.length = fullLen;
+            e.preview = preview;
+            e.truncated = truncated;
+            e.tMs = now;
+            q.push_back(std::move(e));
+        }
+
+        // 定向交付：只发给发起该 requestId 的连接（裁定 1）；不做内容抑制（裁定 2）
+        if (!hold) {
+            mj::Value d = mj::Value::makeObject();
+            d.set("requestId", mj::Value::makeNumber(static_cast<double>(requestId)));
+            d.set("text", mj::Value::makeString(textToSend));
+            d.set("length", mj::Value::makeNumber(static_cast<double>(fullLen)));
+            d.set("preview", mj::Value::makeString(preview));
+            d.set("truncated", mj::Value::makeBool(truncated));
+            if (g_app.testMode && eventDelayMs > 0) {
+                std::lock_guard<std::mutex> lk(g_delayMu);
+                g_delayThreads.emplace_back([connId, seq, d, eventDelayMs] {
+                    Sleep(static_cast<DWORD>(eventDelayMs));
+                    serverSendTo(connId, "clipboard.changed", seq, d);
+                });
+            } else {
+                serverSendTo(connId, "clipboard.changed", seq, d);
+            }
+        }
+
+        mj::Value r = mj::Value::makeObject();
+        r.set("ok", mj::Value::makeBool(true));
+        r.set("requestId", mj::Value::makeNumber(static_cast<double>(requestId)));
+        r.set("seq", mj::Value::makeNumber(static_cast<double>(seq)));
+        r.set("length", mj::Value::makeNumber(static_cast<double>(fullLen)));
+        r.set("truncated", mj::Value::makeBool(truncated));
+        resp.set("result", r);
         return resp;
     }
 

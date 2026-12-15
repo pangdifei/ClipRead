@@ -5,6 +5,7 @@
 
 #include "lease.hpp"
 #include "server.hpp"
+#include "rpc.hpp"     // nextEventSeq()：lease.changed 与 clipboard.changed 共用事件序号
 
 #include <chrono>
 #include <condition_variable>
@@ -24,8 +25,8 @@ struct LeaseState {
     long long   preOld = -1;      // 被撤销的旧 holder 连接
     long long   preNew = -1;      // 抢占请求方连接
     long long   preEpoch = 0;     // 进入抢占时的 epoch（E）；ack 必须携带此值
-
-    long long   eventSeq = 0;     // lease.changed 事件序号（每事件 +1，页面去重/排序用）
+    // 事件序号不再本地维护：lease.changed 与 clipboard.changed 共用
+    // rpc.cpp 的 nextEventSeq()（页面 sync 对账要求单一单调计数空间）。
 };
 LeaseState g_lease;
 
@@ -34,13 +35,12 @@ constexpr int kPreemptTimeoutMs = 300;   // §6.2：等旧持有者 ack 上限 3
 // 广播 lease.changed。调用方必须已持有 g_lease.mu（保证事件顺序与状态一致）。
 // owner 参数显式给出：PREEMPTING 广播 owner=null（设计 §6.2 步骤 1）。
 void broadcastLocked(long long owner, const char* reason) {
-    g_lease.eventSeq++;
     mj::Value d = mj::Value::makeObject();
     if (owner >= 0) d.set("owner", mj::Value::makeNumber(static_cast<double>(owner)));
     else             d.set("owner", mj::Value::makeNull());
     d.set("epoch", mj::Value::makeNumber(static_cast<double>(g_lease.epoch)));
     d.set("reason", mj::Value::makeString(reason));
-    serverBroadcast("lease.changed", g_lease.eventSeq, d);
+    serverBroadcast("lease.changed", nextEventSeq(), d);
 }
 
 // 授予：FREE → HELD（epoch++）。调用方持有锁。

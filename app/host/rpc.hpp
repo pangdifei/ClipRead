@@ -7,6 +7,19 @@
 #include "minjson.hpp"
 #include <string>
 #include <mutex>
+#include <map>
+#include <vector>
+
+// Stage 2.3 §4.2 裁定 3：内存级交付对账条目（TTL 60s，不落盘，刷新自然清空）
+struct PendingDelivery {
+    long long   requestId = 0;
+    long long   seq = 0;          // 全局事件序号（sync 对账用）
+    std::string text;             // 已按 WS 帧上限截断的 UTF-8 文本
+    long long   length = 0;       // 截断前完整长度
+    std::string preview;
+    bool        truncated = false;
+    long long   tMs = 0;          // 记录时刻（GetTickCount64，TTL 判定）
+};
 
 // 应用共享上下文（server / rpc / clipboard / edge / window）
 struct AppContext {
@@ -26,11 +39,28 @@ struct AppContext {
     // Edge 会话（edge 模块维护）
     unsigned long edgePid = 0;
 
+    // Stage 2.3 §4.2：显式导入交付对账（纯内存；TTL 60s；不落盘——B4）
+    std::mutex  importMu;
+    std::map<std::string, std::vector<PendingDelivery>> pendingDelivery;  // pageId → 未确认交付
+    std::map<long long, std::string> connPageId;                          // connId → 绑定的 pageId（F6）
+
+    // 全局事件序号（lease.changed 与 clipboard.changed 共用同一单调空间）。
+    // 页面 sync 对账用 lastEventSeq = 已收事件最大 seq；单连接帧有序 + 单一计数器
+    // 才能保证 “收到过 N ⇒ 收到过 ≤N 的全部事件”。两套计数器会破坏该不变式。
+    std::mutex  seqMu;
+    long long   eventSeq = 0;
+
     // 测试模式（--gestures 专用；产品模式恒 false）：
     // 允许白名单外的 test.event 方法，仅用于手势集成测试采集事件
     bool testMode = false;
 };
 extern AppContext g_app;
+
+// 取下一个全局事件序号（seqMu 内 +1）。lease/clipboard 事件共用。
+long long nextEventSeq();
+
+// serverStop 时调用：等待 testMode 延迟投递线程（clip.read eventDelayMs 测试缝）
+void importJoinDelayed();
 
 // 白名单分发；wantClose=true 表示响应发送后关闭该 WS 连接
 // connId = 本请求所在 WS 连接标识（Lease 连接身份校验 G2/F5 用，§6.2）

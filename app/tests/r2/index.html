@@ -83,9 +83,14 @@
           return new Promise(function (res, rej) {
             if (ws.readyState !== 1) return rej(new Error(name + ": ws not open"));
             var myId = ++id;
+            var _ms = timeoutMs || 5000;
+            try { (window.__tset = window.__tset || []).push(
+              { id: myId, m: method, ms: _ms, t: Date.now() }); } catch (e) {}
             var to = setTimeout(function () {
+              try { (window.__tmr = window.__tmr || []).push(
+                { id: myId, m: method, t: Date.now(), pending: !!pending[myId] }); } catch (e) {}
               if (pending[myId]) { delete pending[myId]; rej(new Error(name + ": " + method + " timeout")); }
-            }, timeoutMs || 5000);
+            }, _ms);
             pending[myId] = { resolve: res, reject: rej, timer: to };
             ws.send(JSON.stringify({ id: myId, method: method, params: params || {} }));
           });
@@ -123,8 +128,8 @@
             if (msg.error) p.reject(new Error(msg.error.message || "rpc error"));
             else p.resolve(msg.result);
           }
-        } else if (msg.event === "lease.changed") {
-          pushEvent({ conn: name, t: Date.now(), seq: msg.seq, data: msg.data });
+        } else if (msg.event === "lease.changed" || msg.event === "clipboard.changed") {
+          pushEvent({ conn: name, t: Date.now(), seq: msg.seq, ev: msg.event, data: msg.data });
         }
       };
       ws.onclose = function () { if (!opened) reject(new Error(name + ": ws closed before open")); };
@@ -154,6 +159,21 @@
   }
 
   function require(cond, msg) { if (!cond) throw new Error(msg); }
+
+  // 加载产品同款导入状态机（tests/r2 门禁与 app.js 共用同一份 app/web/js/import.js；
+  // run.ps1 将其暂存到测试 webroot 根）。带 token 的动态 script 与产品页同路（CSP 'self'）。
+  function loadImportModule() {
+    return new Promise(function (res, rej) {
+      var s = document.createElement("script");
+      s.src = "js/import.js?token=" + token;
+      s.onload = function () {
+        if (typeof ClipImport === "undefined") rej(new Error("ClipImport undefined"));
+        else res();
+      };
+      s.onerror = function () { rej(new Error("import.js load failed")); };
+      document.head.appendChild(s);
+    });
+  }
 
   // ------------------------------------------------------------------
   // T13：单连接正常授予/释放/再授予（epoch 单调 + sync self 快照）
@@ -432,11 +452,14 @@
   }
 
   // ------------------------------------------------------------------
-  // MONO：M 事件流 epoch 与 seq 全程严格单调
+  // MONO：M 的 lease.changed 流 epoch 与 seq 全程严格单调
+  //   （clipboard.changed 不在 M 上：定向交付；且 T33 注入了乱序到达——
+  //     seq 单调性在 Host 侧按“赋值序”成立，到达序允许乱序）
   // ------------------------------------------------------------------
   async function scenarioMono() {
     var eps = [], seqs = [], i;
     for (i = 0; i < M.events.length; i++) {
+      if (M.events[i].ev !== "lease.changed") continue;
       eps.push(M.events[i].data.epoch);
       seqs.push(M.events[i].seq);
     }
@@ -449,11 +472,202 @@
                            count: eps.length, epochMono: epochMono, seqMono: seqMono });
   }
 
+  // ==================================================================
+  // Stage 2.3 第 3 步门禁：T31 / T33 / T37（显式导入协议，设计 §14）
+  // ==================================================================
+
+  // T31：导入可靠交付——响应后断线 → 重连 sync 对账补发；
+  //      确认后 pending 清空；刷新（新 pageId）不补发（B4）；
+  //      未绑定 pageId 的 clip.read 被拒；同连接切换 pageId → bad-pageid。
+  async function scenarioT31() {
+    var c1 = null, c2 = null, c3 = null;
+    try {
+      require(typeof ClipImport !== "undefined", "ClipImport module not loaded");
+      var st = ClipImport.create();
+      var cur = "";
+      var maxSeqBefore = 0;
+      for (var i = 0; i < M.events.length; i++)
+        if (M.events[i].seq > maxSeqBefore) maxSeqBefore = M.events[i].seq;
+
+      c1 = await openConn("T31c1");
+      var b1 = await c1.call("sync", { pageId: "P31", lastEventSeq: 0 });
+      require(b1 && b1.ok !== false && b1.import, "bind sync failed: " + JSON.stringify(b1));
+
+      var t = st.trigger();
+      var r1 = await c1.call("clip.read", { requestId: t.requestId,
+                                            mockText: "T31-alpha", hold: true });
+      require(r1.ok === true && typeof r1.seq === "number", "clip.read(hold) not ok");
+      st.onResponse(t.requestId, r1);
+
+      // 响应与事件之间断线（hold 使事件确定性不发 → E22 注入）
+      c1.close(); c1 = null;
+
+      // 重连同 pageId → sync 对账 → 定向补发
+      c2 = await openConn("T31c2");
+      var sp = c2.call("sync", { pageId: "P31", lastEventSeq: 0 });
+      var ev1 = await c2.waitEvent(0, function (d) { return d.requestId === t.requestId; }, 3000);
+      var s2 = await sp;
+      require(s2.import && s2.import.pending.indexOf(t.requestId) >= 0,
+              "pending list missing requestId: " + JSON.stringify(s2.import));
+      // 事件序号空间统一（lease.changed 与 clipboard.changed 共用单调计数）
+      require(ev1.seq > maxSeqBefore, "event seq spaces not unified: " + ev1.seq + " <= " + maxSeqBefore);
+      var d1 = st.onDelivery(ev1.data, cur);
+      require(d1.apply === true && d1.text === "T31-alpha", "replay not applied");
+      cur = d1.text;
+
+      // 确认：lastEventSeq ≥ seq → pending 清空
+      var s3 = await c2.call("sync", { pageId: "P31", lastEventSeq: ev1.seq });
+      require(s3.import && s3.import.pending.length === 0,
+              "pending not confirmed: " + JSON.stringify(s3.import));
+
+      // 刷新 = 新 pageId → 不补发（B4）；先验证未绑定 clip.read 被拒
+      c3 = await openConn("T31c3");
+      var err = await c3.call("clip.read", { requestId: 999 }).then(
+        function () { return null; }, function (e) { return e; });
+      require(err && /pageId/.test(err.message),
+              "unbound clip.read not rejected: " + (err && err.message));
+      var m3 = c3.mark();
+      var s4 = await c3.call("sync", { pageId: "P31-fresh", lastEventSeq: 0 });
+      require(s4.import && s4.import.pending.length === 0,
+              "fresh pageId saw pending: " + JSON.stringify(s4.import));
+      var gotReplay = await c3.waitEvent(m3, function () { return true; }, 700).then(
+        function () { return true; }, function () { return false; });
+      require(!gotReplay, "fresh pageId received replay");
+
+      // F6：同连接不得借 sync 切换 pageId
+      var bad = await c3.call("sync", { pageId: "P31-other" });
+      require(bad && bad.ok === false && bad.reason === "bad-pageid",
+              "bad-pageid not rejected: " + JSON.stringify(bad));
+
+      await report("T31", { ok: true, seq: r1.seq, replayApplied: true, confirmed: true,
+                            refreshNoReplay: true, badPageid: true, unboundRejected: true,
+                            unifiedSeq: true });
+    } catch (e) {
+      await report("T31", { ok: false, error: String(e && e.message || e) });
+    } finally {
+      await cleanupConn(c1); await cleanupConn(c2); await cleanupConn(c3);
+    }
+  }
+
+  // T33：导入事件反序到达（Host eventDelayMs 注入：R1 延迟 400ms）——
+  //      最终 state.text = 最后触发的 R2 内容；迟到 R1 只记账（裁定 4）。
+  async function scenarioT33() {
+    var c = null;
+    try {
+      var st = ClipImport.create();
+      var cur = "";
+      c = await openConn("T33");
+      await c.call("sync", { pageId: "P33", lastEventSeq: 0 });
+
+      var t1 = st.trigger();
+      var r1 = await c.call("clip.read", { requestId: t1.requestId,
+                                           mockText: "CONTENT-A", eventDelayMs: 400 });
+      require(r1.ok === true, "R1 not ok"); st.onResponse(t1.requestId, r1);
+
+      var t2 = st.trigger();
+      var r2 = await c.call("clip.read", { requestId: t2.requestId, mockText: "CONTENT-B" });
+      require(r2.ok === true, "R2 not ok"); st.onResponse(t2.requestId, r2);
+
+      var evA = await c.waitEvent(0, function (d) {
+        return d.requestId === t1.requestId && d.text === "CONTENT-A"; }, 3000);
+      var evB = await c.waitEvent(0, function (d) {
+        return d.requestId === t2.requestId && d.text === "CONTENT-B"; }, 3000);
+      var idxA = c.events.indexOf(evA), idxB = c.events.indexOf(evB);
+      require(idxB < idxA, "delay injection failed (R1 arrived first): idxA=" + idxA + " idxB=" + idxB);
+
+      // 按到达顺序应用
+      var order = [evA, evB].sort(function (x, y) {
+        return c.events.indexOf(x) - c.events.indexOf(y); });
+      var dA = null, dB = null;
+      for (var i = 0; i < order.length; i++) {
+        var d = st.onDelivery(order[i].data, cur);
+        if (order[i] === evA) dA = d; else dB = d;
+        if (d.apply) cur = d.text;
+      }
+      require(cur === "CONTENT-B", "final text != CONTENT-B: " + cur);
+      require(dA && dA.accountingOnly === true, "late R1 not accounting-only");
+      require(dB && dB.apply === true, "R2 not applied");
+      require(st.requestResult(t1.requestId) && st.requestResult(t1.requestId).ok === true,
+              "R1 result not accounted");
+      require(st.getFeedback() === dB.feedback, "feedback not R2's");
+
+      await report("T33", { ok: true, finalText: cur, lateAccountedOnly: true,
+                            feedback: st.getFeedback(), injectionOk: true });
+    } catch (e) {
+      await report("T33", { ok: false, error: String(e && e.message || e) });
+    } finally {
+      await cleanupConn(c);
+    }
+  }
+
+  // T37：旧导入反馈迟到——R1 RPC 3s 超时 failed（Host respDelayMs=4500，
+  //      与页面 3s 超时留 1.5s 余量：Edge 测试窗定时器存在 ~0.5s 抖动），
+  //      R2 进行中时 R1 迟到成功事件到达 → 只更新 requestResults[R1]，
+  //      反馈行保持 R2 状态、文本不被 R1 改写（§10.3）。
+  async function scenarioT37() {
+    var c = null;
+    try {
+      var st = ClipImport.create();
+      var cur = "";
+      c = await openConn("T37");
+      await c.call("sync", { pageId: "P37", lastEventSeq: 0 });
+
+      var t1 = st.trigger();
+      var canary = { fired: false, t: 0 };
+      setTimeout(function () { canary.fired = true; canary.t = Date.now(); }, 1000);
+      var tCall = Date.now();
+      var r1 = await c.call("clip.read", { requestId: t1.requestId,
+                                           mockText: "OLD-FALLBACK", respDelayMs: 4500 }, 3000)
+        .then(function (res) { return { ok: true, res: res }; },
+              function (e) { return { ok: false, err: e }; });
+      var tSettle = Date.now();
+      require(!r1.ok, "R1 did not time out (elapsed=" + (tSettle - tCall) +
+              " canary=" + JSON.stringify(canary) +
+              " tset=" + JSON.stringify((window.__tset || []).slice(-3)) +
+              " tmr=" + JSON.stringify(window.__tmr || []) +
+              " tCall=" + tCall);
+      var f1 = st.onRpcTimeout(t1.requestId);
+      require(!!f1.feedback, "no failed feedback for R1");
+
+      // R2 触发（Host wsLoop 仍在 sleep，请求排队）
+      var t2 = st.trigger();
+      require(st.getFeedback() === "导入中…", "feedback not reset by R2 trigger");
+      var r2 = await c.call("clip.read", { requestId: t2.requestId,
+                                           mockText: "NEW-CONTENT" }, 8000);
+      require(r2.ok === true, "R2 not ok: " + JSON.stringify(r2));
+      st.onResponse(t2.requestId, r2);
+
+      // R1 迟到成功事件 → 只记账
+      var evA = await c.waitEvent(0, function (d) { return d.requestId === t1.requestId; }, 4000);
+      var fbBefore = st.getFeedback();
+      var dA = st.onDelivery(evA.data, cur);
+      require(dA.accountingOnly === true, "late R1 applied to text");
+      require(st.requestResult(t1.requestId) && st.requestResult(t1.requestId).ok === true,
+              "R1 result not updated: " + JSON.stringify(st.requestResult(t1.requestId)));
+      require(st.getFeedback() === fbBefore, "feedback line changed by late R1");
+
+      // R2 事件 → 应用为当前文本
+      var evB = await c.waitEvent(0, function (d) { return d.requestId === t2.requestId; }, 4000);
+      var dB = st.onDelivery(evB.data, cur);
+      require(dB.apply === true && dB.text === "NEW-CONTENT", "R2 not applied");
+      cur = dB.text;
+      require(st.getFeedback() === dB.feedback, "feedback not R2's");
+
+      await report("T37", { ok: true, r1TimedOut: true, r1Accounted: true,
+                            feedbackStable: true, finalText: cur });
+    } catch (e) {
+      await report("T37", { ok: false, error: String(e && e.message || e) });
+    } finally {
+      await cleanupConn(c);
+    }
+  }
+
   // ------------------------------------------------------------------
   async function run() {
     setState("连接主通道…");
     M = await openConn("M");
     await report("boot", { page: "r2-lease", ws: "ok" });
+    await loadImportModule();
     setState("运行 Lease 协议场景…");
     await scenarioT13();
     await scenarioT32T36();
@@ -462,6 +676,10 @@
     await scenarioT39();
     await scenarioDiscRevoke();
     await scenarioDiscPreempt();
+    setState("运行导入协议场景（T31/T33/T37）…");
+    await scenarioT31();
+    await scenarioT33();
+    await scenarioT37();
     await scenarioMono();
     await report("done", { allOk: allOk });
     setState(allOk ? "全部场景完成（页侧 ok）" : "存在失败场景");

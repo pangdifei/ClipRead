@@ -317,6 +317,22 @@ void serverBroadcast(const std::string& event, long long seq, const mj::Value& d
     for (SOCKET c : clients) wsSend(c, 1, out);
 }
 
+bool serverSendTo(long long connId, const std::string& event, long long seq,
+                  const mj::Value& data) {
+    SOCKET target = static_cast<SOCKET>(connId);
+    {
+        std::lock_guard<std::mutex> lc(g_srv.clientsMu);
+        bool alive = false;
+        for (SOCKET c : g_srv.wsClients) if (c == target) { alive = true; break; }
+        if (!alive) return false;   // 已断线：pendingDelivery 留待 sync 对账补发
+    }
+    mj::Value m = mj::Value::makeObject();
+    m.set("event", mj::Value::makeString(event));
+    m.set("seq", mj::Value::makeNumber(static_cast<double>(seq)));
+    m.set("data", data);
+    return wsSend(target, 1, mj::dump(m));
+}
+
 // ============================================================================
 // HTTP 响应（Stage 1：全部带 CSP + Referrer-Policy + nosniff + no-store）
 // ============================================================================
@@ -357,6 +373,7 @@ static const char* kStaticFiles[] = {
     "js/rpc.js",
     "js/reader.js",
     "js/app.js",
+    "js/import.js",     // Stage 2.3 §4.2：页面侧导入协议状态机（app.js 与测试页共用）
 };
 
 static bool isStaticFile(const std::string& rel) {
@@ -694,6 +711,9 @@ bool serverStart(const std::string& webRoot, std::string& err) {
 
 void serverStop() {
     g_srv.running = false;
+    // Stage 2.3：等待 testMode 延迟投递线程（clip.read eventDelayMs），
+    // 避免进程退出时线程仍在 Sleep/发送（仅测试模式可能有）。
+    importJoinDelayed();
     if (g_srv.listenFd != INVALID_SOCKET) {
         closesocket(g_srv.listenFd);
         g_srv.listenFd = INVALID_SOCKET;
