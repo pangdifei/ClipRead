@@ -18,7 +18,8 @@ $files = @(
     @{ rel = "css/app.css";  file = "css\app.css";  name = "kCssApp" },
     @{ rel = "js/rpc.js";    file = "js\rpc.js";    name = "kJsRpc" },
     @{ rel = "js/reader.js"; file = "js\reader.js"; name = "kJsReader" },
-    @{ rel = "js/app.js";    file = "js\app.js";    name = "kJsApp" }
+    @{ rel = "js/app.js";    file = "js\app.js";    name = "kJsApp" },
+    @{ rel = "js/import.js"; file = "js\import.js"; name = "kJsImport" }   # Stage 2.3 §4.2
 )
 
 function ConvertTo-CppLiteral([byte[]]$bytes) {

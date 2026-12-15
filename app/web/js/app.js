@@ -41,8 +41,14 @@
     voiceHintArg: "",
     // ---- Stage 2.3 §4.2/§5：显式导入协议（页面侧）----
     pageId: newPageId(),     // 每次页面加载随机生成；随 sync 首次绑定该 WS 连接（F6）
-    lastEventSeq: 0          // 已见最大事件序号（lease.changed 与 clipboard.changed
+    lastEventSeq: 0,         // 已见最大事件序号（lease.changed 与 clipboard.changed
                              // 共用 Host 单调计数）——sync 对账确认位（§4.2 裁定 3）
+    // ---- Stage 2.3 §6：TTS Owner Lease（Host 权威，页面仅缓存）----
+    leaseEpoch: 0,           // 已见最大 epoch（fencing：捕获三元组中 epoch 前进即过期）
+    leaseHeld: false,        // 自己当前是否持有（acquire 响应置位；事件/断连/错误清除）
+    leasePending: false,     // auto 被 Lease 拒绝 → pendingRead 挂起（§6.3 标志）
+    readIntent: 0,           // 起播意图代次：新的 startRead 递增（作废旧 acquire 响应）
+    readStopGen: 0           // 停止代次：Stop/断连/被抢递增（在途 acquire 归还 Lease）
   };
 
   // ---------------------------------------------------------------
@@ -80,6 +86,11 @@
       impBusy: "剪贴板被占用，请重试",
       impTruncated: "文本过长，已截断导入（{n} 字）",
       impNoConn: "导入失败：未连接 Host",
+      // Stage 2.3 §9.3 朗读通道（通道 C）文案——Lease 与语音服务错误
+      errLeaseLost: "朗读权已移交另一页面",
+      errLeaseBusy: "另一页面正在朗读",
+      errRetry: "语音服务暂态失败，重试中…",
+      errSpeechDown: "语音服务不可用，请检查网络或重试",
       rpcFail: "ClipRPC 加载失败",
       switchTo: "EN"
     },
@@ -112,6 +123,11 @@
       impBusy: "Clipboard busy — try again",
       impTruncated: "Text too long — imported truncated ({n} chars)",
       impNoConn: "Import failed: not connected to Host",
+      // Stage 2.3 §9.3 reading channel (C) — Lease & speech-service errors
+      errLeaseLost: "Reading rights passed to another page",
+      errLeaseBusy: "Another page is reading",
+      errRetry: "Transient speech failure, retrying…",
+      errSpeechDown: "Speech service unavailable — check network or retry",
       rpcFail: "ClipRPC failed to load",
       switchTo: "中文"
     }
@@ -131,19 +147,35 @@
   // onerror 显式状态转移均由 Reader 内部保证
   // ---------------------------------------------------------------
   var reader = new ClipReader.Reader({
+    // Stage 2.3 §6.2/§8.1：三元组中的 leaseEpoch 取页面缓存的当前 epoch；
+    // 同句瞬态重试仅产品页开启（tests/test-reader.js 不带选项 → Stage 1 语义）
+    getLeaseEpoch: function () { return state.leaseEpoch; },
+    retryOnTransientError: true,
+    onRetry: function () {
+      // §9.2.7 首次 synthesis-failed → 通道 C"重试中"（终次失败由 errorKeyOf 细分）
+      state.errorKey = "errRetry";
+      state.errorArg = "";
+      updateView();
+    },
     onStateChange: function (s, err) {
       state.readerState = s;
       var ea = (s === ClipReader.State.ERROR) ? errorKeyOf(err) : ["", ""];
       state.errorKey = ea[0];
       state.errorArg = ea[1];
+      // §6.3/§10.2：任务终止（idle：自然读完/Stop/替换）或错误（F2 not-allowed、
+      // F3 终次失败/其他错误）→ 统一归还 Lease（idle 不必持约；错误不占朗读权）。
+      // 被抢/断连路径先清 leaseHeld 再 stop → 本漏斗不会发出多余 release。
+      if (s === ClipReader.State.IDLE || s === ClipReader.State.ERROR) releaseIfHeld();
       // §3/§4.3：onerror:not-allowed 是激活态的事件最终权威（可覆盖探针）
       if (s === ClipReader.State.ERROR && err && /not-allowed/i.test(String(err))) {
         state.activation = "DORMANT";
         if (state.autoTask) {
           // 自动路径遭遇 not-allowed：终止任务+清队列（复用 reader 任务取消机制）、
-          // 记 pendingRead(当前 revision)、不报错不弹窗；唤醒后的补读是唯一调度链
+          // 记 pendingRead(当前 revision)、不报错不弹窗；唤醒后的补读是唯一调度链。
+          // F2：Lease 已在上方 ERROR 漏斗归还 → pending 等待期不占 Lease（T19/T20）
           state.autoTask = false;
           state.pendingRead = { revision: state.textRevision };
+          state.leasePending = false;
           reader.stop();          // 内部再触发 onStateChange(IDLE) → errorText 清空
           return;
         }
@@ -157,10 +189,17 @@
     },
     // §3：utterance onstart → AWAKE（事件最终权威；与 not-allowed→DORMANT 对偶）
     onSpeakStart: function () {
+      var changed = false;
+      if (state.errorKey === "errRetry") {   // 重试成功开口 → 清除"重试中"提示
+        state.errorKey = "";
+        state.errorArg = "";
+        changed = true;
+      }
       if (state.activation !== "AWAKE") {
         state.activation = "AWAKE";
-        updateView();
+        changed = true;
       }
+      if (changed) updateView();
     }
   });
   // 测试/诊断探针（产品逻辑不依赖）
@@ -183,6 +222,10 @@
   function errorKeyOf(err) {
     if (!err) return ["errUnknown", ""];
     var s = String(err);
+    // §9.2.7 首次/终次的区分由重试状态承担（首次 → errRetry"重试中"，由
+    // onRetry 设置；终次失败 → 本映射）。synthesis-failed 终次文案保持 Stage 1
+    // errNetwork（§15 冻结：part4 S7 断言 UI 含"网络不可用/Network unavailable"
+    // 不因本设计失效）；errSpeechDown 键已就位，供第 6 步三通道 UI 验收时裁定。
     if (/synthesis-failed|network|network-error/i.test(s)) return ["errNetwork", s];
     if (/not-allowed/i.test(s)) return ["errNotAllowed", s];
     if (/interrupted|canceled/i.test(s)) return ["errInterrupted", s];
@@ -531,9 +574,54 @@
     ClipRPC.call("config.set", { timelyVoice: state.timelyVoice === true }).catch(function () {});
   }
 
+  // ---------------------------------------------------------------
+  // Stage 2.3 §6.2/§6.3：TTS Owner Lease 页面侧接入
+  //   - Host 是唯一权威；页面只缓存 epoch（fencing）与 held 标志
+  //   - 释放单漏斗：reader 进入 idle/error 时统一 release（自然读完/Stop/
+  //     文本替换/F2/F3 全部经过）；被抢/断连路径先清 held 再 stop →
+  //     不会发出多余的 release（G2：voluntary 只能由当前持有者发起）
+  //   - 手动 = 抢占路径、自动 = 被拒挂 pending：两条互斥路径（G3，§10.2）
+  // ---------------------------------------------------------------
+  function releaseIfHeld(reason) {
+    if (!state.leaseHeld) return;
+    state.leaseHeld = false;
+    state.leasePending = false;
+    // 断连时不做页面侧 release——Host 的 wsUnregister 断连钩子负责撤销
+    if (!window.ClipRPC || !state.connected) return;
+    ClipRPC.call("lease.release", { epoch: state.leaseEpoch, reason: reason || "voluntary" })
+      .catch(function () {});
+  }
+
+  function acquireLease(priority, cb) {
+    if (!window.ClipRPC || !state.connected) { cb({ held: false, noConn: true }); return; }
+    // 超时须大于 Host 抢占等待（300ms）+ 往返
+    ClipRPC.call("lease.acquire", { priority: priority }, 4000).then(
+      function (res) {
+        // epoch fencing：响应携带 Host 当前 epoch；只接受前进（≥ 已见值）
+        if (res && typeof res.epoch === "number" && res.epoch >= state.leaseEpoch)
+          state.leaseEpoch = res.epoch;
+        cb(res || { held: false });
+      },
+      function () { cb({ held: false, rpcFail: true }); });
+  }
+
+  // §6.2/§6.3：Lease 归属异常丢失（防御路径：持约中收到 granted/released/
+  // disconnected 广播——正常被抢走 preempting 分支）。朗读权已失 → 停止 + 通道 C 提示。
+  function loseLease(msgKey) {
+    state.leaseHeld = false;
+    state.readStopGen++;              // 作废在途 acquire 响应（不得再 adopted）
+    if (state.readerState === "playing" || state.readerState === "paused") {
+      reader.stop();
+      state.errorKey = msgKey || "errLeaseLost";
+      state.errorArg = "";
+    }
+    updateView();
+  }
+
   // R5 就绪门（自动与手动两条路径唯一入口）：
   // 语音清单为空 → 挂起本次起播并给可见提示；onvoiceschanged 到达后
   // 经 refreshVoices 按当前语言+锁定音色解析再起播（绝不用浏览器默认语音）
+  // Stage 2.3 §6.3：起播前必须取得 Lease（manual=抢占 / auto=被拒挂 pending）
   function startRead(kind) {
     if (!state.text) return;
     if (window.speechSynthesis && !state.voices.length) {
@@ -541,17 +629,77 @@
       showVoiceHint("hintVoicesPending", "list");
       return;
     }
+    var myIntent = ++state.readIntent;
+    var myStop = state.readStopGen;
     state.autoTask = (kind === "auto");
-    reader.play();
+    acquireLease(kind === "manual" ? "manual" : "auto", function (res) {
+      if (myStop !== state.readStopGen) {
+        // 期间发生 Stop/断连/被抢：本次 acquire 若已获授则立即归还
+        //（断连时 connected=false → 不发 RPC，Host 断连钩子负责撤销）
+        if (res.held && state.connected) {
+          state.leaseHeld = true;
+          releaseIfHeld();
+        }
+        return;
+      }
+      if (myIntent !== state.readIntent) {
+        // 更新的起播意图在途：Lease 留给它（同连接 acquire 幂等命中，§6.2）
+        return;
+      }
+      if (res.rpcFail || res.noConn) {
+        // 协议失败（§10.2 idle 行）：manual → 通道 C 提示；auto → 静默挂 pending
+        if (kind === "auto") {
+          state.pendingRead = { revision: state.textRevision };
+          state.leasePending = true;
+        } else {
+          state.errorKey = "errLeaseBusy";
+          state.errorArg = "";
+        }
+        updateView();
+        return;
+      }
+      if (!res.held) {
+        if (kind === "auto") {
+          // §10.2 idle 行：auto 被拒（有 holder）→ 静默挂 pending，
+          // 等 lease.changed{released/disconnected} 重新申请（F4，T15/T36）
+          state.pendingRead = { revision: state.textRevision };
+          state.leasePending = true;
+        } else {
+          // manual 理论必得（含则为异常）→ 通道 C"另一页面正在朗读"（§6.3）
+          state.errorKey = "errLeaseBusy";
+          state.errorArg = "";
+        }
+        updateView();
+        return;
+      }
+      // 获授：先跑 setText（其内部 stop → IDLE 漏斗此时 held=false → 不会
+      // 误释放刚拿到的 Lease），再标记持有、起播
+      state.leaseHeld = false;
+      state.leasePending = false;
+      reader.setText(state.text);      // §8.2：Read 前取最新权威文本（编辑在此收敛）
+      if (!reader.sentences.length) {
+        state.leaseHeld = true;
+        releaseIfHeld();               // 空句子（纯空白）→ 不占约
+        return;
+      }
+      state.leaseHeld = true;
+      reader.play();                   // 内部 cancel() = 新持有者引擎预清理（§6.2 步骤5）
+    });
   }
 
   // §4.2 补读条件（全部满足才补读；读取当前 state.text，revision 相等即该版本文本）
+  // §6.3 F4：任一校验失败 → 丢弃 pending（含 Lease 挂起标志）
   function resumePendingRead() {
-    if (state.timelyVoice !== true) return;
     if (!state.pendingRead) return;
-    if (state.pendingRead.revision !== state.textRevision) return;
-    if (!state.text) return;
+    if (state.timelyVoice !== true ||
+        state.pendingRead.revision !== state.textRevision ||
+        !state.text) {
+      state.pendingRead = null;
+      state.leasePending = false;
+      return;
+    }
     state.pendingRead = null;
+    state.leasePending = false;
     startRead("auto");
   }
 
@@ -594,13 +742,15 @@
     if (action === "play") {
       if (!state.text) return;
       state.pendingRead = null;   // 手动朗读覆盖补读语义（§4.1-4）：文本已被读，旧 pending 作废
+      state.leasePending = false;
       startRead("manual");
     } else if (action === "pause") {
       reader.pause();
     } else if (action === "resume") {
       reader.resume();
     } else if (action === "stop") {
-      reader.stop();
+      state.readStopGen++;        // 作废在途 acquire（§6.3：Stop → 取消 pending + 归还 Lease）
+      reader.stop();              // → IDLE → releaseIfHeld 单漏斗归还
     } else if (action === "import") {
       triggerImport();
     } else if (action === "uilang") {
@@ -647,6 +797,7 @@
     // 1. Stop：停止朗读 + 清 pendingRead + 不补读（点击本身仍是手势 → 唤醒）
     if (act === "stop") {
       state.pendingRead = null;
+      state.leasePending = false;
       if (state.pendingStart === "auto") state.pendingStart = null;
       onAction("stop");
       wake();
@@ -722,10 +873,14 @@
       if (on) {
         // 点击即手势（click 分支已 wake）：从头朗读当前非空文本（D4）
         state.pendingRead = null;
+        state.leasePending = false;
         if (state.text) startRead("auto");
       } else {
         // 立即停朗读（cancel+清队列）→ OFF，清 pendingRead 与挂起的自动起播
+        // §6.3：OFF → 取消 pending + 归还 Lease（reader.stop → IDLE 漏斗）
+        state.readStopGen++;
         state.pendingRead = null;
+        state.leasePending = false;
         if (state.pendingStart === "auto") state.pendingStart = null;
         state.autoTask = false;
         reader.stop();
@@ -764,7 +919,16 @@
     }
 
     ClipRPC.onStateChange(function (s) {
+      var wasConnected = state.connected;
       state.connected = (s === ClipRPC.State.CONNECTED);
+      // §10.2 断连行（WS onclose 即触发，不等 Host 事件）：本地立即 stop
+      // （显式安全动作，非维度合并）+ 作废在途 acquire；缓存 epoch 不得用于
+      // 恢复朗读——重连后必须重新 acquire（§11.4/T25）
+      if (wasConnected && !state.connected) {
+        state.readStopGen++;
+        state.leaseHeld = false;     // 不发 release（socket 已死；Host 断连钩子撤销）
+        reader.stop();
+      }
       updateView();
       if (state.connected) {
         // Stage 2.3 §4.2 裁定 3/§11.4：身份与确认位 sync——pageId 随首次连接
@@ -772,6 +936,18 @@
         // 的 pendingDelivery（补发走 clipboard.changed 事件通道，sync 载荷仍不带文本）。
         // rpc.js 的裸 sync 仍先/并行发出（快照），本调用只补扩展字段。
         ClipRPC.call("sync", { pageId: state.pageId, lastEventSeq: state.lastEventSeq })
+          .then(function (res) {
+            // §6.2/T17 Lease 对账：epoch 与 Host 对齐；非 owner 却在读 → 停止。
+            // 对账只修正归属，绝不触发朗读（重连后零朗读提交，冻结规则 7）
+            var lg = res && res.lease;
+            if (!lg) return;
+            if (typeof lg.epoch === "number" && lg.epoch >= state.leaseEpoch)
+              state.leaseEpoch = lg.epoch;
+            if (lg.self === false && (state.leaseHeld ||
+                state.readerState === "playing" || state.readerState === "paused")) {
+              loseLease("errLeaseLost");
+            }
+          })
           .catch(function () {});
         ClipRPC.call("config.get").then(function (cfg) {
           if (cfg && typeof cfg.rate === "number" && cfg.rate >= 0.5 && cfg.rate <= 2.0) {
@@ -831,10 +1007,51 @@
       updateView();                       // 反馈行/文本/句数一并刷新（含记账-only 交付）
     });
 
-    // lease.changed：本步只记录共享事件序号（lease.changed 与 clipboard.changed
-    // 共用 Host 单调计数 → lastEventSeq 对账才正确）；Lease 语义接入属第 5 步
+    // lease.changed：与 clipboard.changed 共用 Host 单调事件序号（lastEventSeq
+    // 对账）+ §6.2/§6.3 Lease 语义接入（epoch fencing、让位、F4 pending 恢复）
     ClipRPC.on("lease.changed", function (data, seq) {
       if (typeof seq === "number" && seq > state.lastEventSeq) state.lastEventSeq = seq;
+      if (!data) return;
+      var ep = (typeof data.epoch === "number") ? data.epoch : -1;
+      if (ep >= 0) {
+        if (ep < state.leaseEpoch) return;   // 过期事件（fencing）：epoch 已前进 → 丢弃
+        state.leaseEpoch = ep;
+      }
+      var reason = data.reason || "";
+      var wasHeld = state.leaseHeld;
+
+      if (reason === "preempting") {
+        // §6.2 步骤 6/§10.2：自己是旧 holder → 立即 cancel（taskRev++）+ 让位确认。
+        // 此时 Lease 已 PREEMPTING：先清 held → IDLE 漏斗不会发 voluntary release
+        if (wasHeld) {
+          state.leaseHeld = false;
+          state.readStopGen++;              // 作废在途 acquire（不得再 adopted）
+          reader.stop();
+          state.errorKey = "errLeaseLost";  // 通道 C"朗读权已移交"（T26 提示）
+          state.errorArg = "";
+          updateView();
+          if (window.ClipRPC && state.connected)
+            ClipRPC.call("lease.release", { epoch: ep, reason: "preempt_ack" })
+              .catch(function () {});
+        }
+        return;                             // 旁观页：preempting 期间不得申请（F4）
+      }
+
+      if (reason === "granted") {
+        // 持约中收到他方授予（防御）→ 视为归属丢失；owner=self 的 granted 仅是
+        // 广播确认——**不用于恢复**，只有显式 acquire 成功才起播（§6.3）
+        if (wasHeld) loseLease("errLeaseLost");
+        return;
+      }
+
+      if (reason === "released" || reason === "disconnected") {
+        if (wasHeld) { loseLease("errLeaseLost"); return; }   // 防御：非本页发起的撤销
+        // §6.3 F4（真正空闲通知；preempting/granted 不触发）：pending 挂起且页面
+        // 已激活 → 重新 acquire{auto}（事件本身不隐含授予权）；DORMANT → 保留
+        // pending 等手势唤醒（[AR]：唤醒后的补读是唯一调度链）
+        if (state.pendingRead && state.activation === "AWAKE") resumePendingRead();
+        return;
+      }
     });
 
     // 重连 sync：仅信息上报（状态所有权规则）——绝不覆盖页面阅读文本
