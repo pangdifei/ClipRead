@@ -811,6 +811,13 @@
     // 2. 及时语音开关行：切换语义交给 change 事件（单次、以 checked 为准）；
     //    点击本身是手势，但此处不补读（避免"关"之前抢跑朗读）
     if (inTimely) {
+      // 修复（实测 phase trace）：updateView 会用 state 回写 checked，而 change
+      // 事件在 click 派发完之后才触发——若此处直接 wake()，原生刚切换好的
+      // checked 会被打回旧值（click-capture=true → click-bubble=false →
+      // change=false），开关永远无法打开。先按 DOM 当前 checked 提交 state，
+      // 渲染即与原生一致，change 随后以同值触发正式提交（config.set + 补读）。
+      var chkNow = document.getElementById("chkTimely");
+      if (chkNow) state.timelyVoice = (chkNow.checked === true);
       wake();
       return;
     }

@@ -1,22 +1,22 @@
-﻿[14:39:41.405] SERVER listening on http://127.0.0.1:10498
-EDGE_LAUNCH pid=20472 args="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --app="http://127.0.0.1:10498/#<fragment-stripped>" --user-data-dir="C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile" --no-first-run --no-default-browser-check --disable-background-mode --window-size=1000,760 --window-position=100,100
+﻿[15:57:08.415] SERVER listening on http://127.0.0.1:1410
+EDGE_LAUNCH pid=24416 args="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --app="http://127.0.0.1:1410/#<fragment-stripped>" --user-data-dir="C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile" --no-first-run --no-default-browser-check --disable-background-mode --window-size=1000,760 --window-position=100,100
 Clipboard input window is open. Click '开始自动测试' in the Edge window:
   C1 A/B/C storm / C2 transient lock / C3 persistent read failure
   C4 empty / C5 external clear / C6 non-text / C7 recovery
   C8 refresh: sync must not restore reading text
 Events -> C:\Users\pdf\AppData\Local\Temp\clipread-autoplay\gesture-events.jsonl
 Press Ctrl+C when all scenarios are done.
-[14:39:42.666] HTTP GET /
-[14:39:42.992] HTTP GET /js/rpc.js
-[14:39:43.153] HTTP GET /ws
-[14:39:43.154] WS_CONNECTED
-[14:39:44.178] HTTP GET /favicon.ico
-[14:40:56.615] HTTP GET /
-[14:40:56.630] WS_CLOSED by peer
-[14:40:56.736] HTTP GET /js/rpc.js
-[14:40:56.836] HTTP GET /ws
-[14:40:56.837] WS_CONNECTED
-[14:41:21.056] WS_CLOSED (eof/protocol)
+[15:57:09.750] HTTP GET /
+[15:57:10.122] HTTP GET /js/rpc.js
+[15:57:10.232] HTTP GET /ws
+[15:57:10.234] WS_CONNECTED
+[15:57:11.108] HTTP GET /favicon.ico
+[15:58:22.737] HTTP GET /
+[15:58:22.762] WS_CLOSED by peer
+[15:58:22.843] HTTP GET /js/rpc.js
+[15:58:22.890] HTTP GET /ws
+[15:58:22.892] WS_CONNECTED
+[15:58:59.147] WS_CLOSED (eof/protocol)
 INTEGRATION DONE: 13 events collected
-cleanup: {"killed":["pid 12064: already exited","pid 11532: already exited","pid 7384: already exited","pid 6984: already exited","pid 8920: already exited","pid 13604: already exited","pid 21092: already exited","pid 22308: already exited","pid 13648: already exited","pid 18188: already exited","pid 4616: already exited","pid 23036: already exited","pid 7960: already exited","pid 15296: already exited","pid 20472 (root)"],"skipped":[],"rootDead":true,"residual":0}
+cleanup: {"killed":["pid 12072: already exited","pid 17804: already exited","pid 16668: already exited","pid 24768: already exited","pid 20676: already exited","pid 12112: already exited","pid 7320: already exited","pid 1152: already exited","pid 19736: already exited","pid 7984: already exited","pid 9488: already exited","pid 7288: already exited","pid 18156: already exited","pid 18888: already exited","pid 24416 (root)"],"skipped":[],"rootDead":true,"residual":0}
 
