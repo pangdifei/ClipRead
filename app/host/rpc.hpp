@@ -33,7 +33,8 @@ struct AppContext {
 extern AppContext g_app;
 
 // 白名单分发；wantClose=true 表示响应发送后关闭该 WS 连接
-mj::Value rpcDispatch(const mj::Value& req, bool& wantClose);
+// connId = 本请求所在 WS 连接标识（Lease 连接身份校验 G2/F5 用，§6.2）
+mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId);
 
 // 白名单快照（诊断输出用）
 std::string rpcWhitelistText();

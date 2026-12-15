@@ -1,0 +1,11 @@
+{"scenario":"boot","t":1797299053741,"page":"r2-lease","ws":"ok"}
+{"scenario":"T13","t":1797299053956,"ok":true,"acq1":1,"rel1":2,"acq2":3}
+{"scenario":"T32","t":1797299054213,"ok":true,"preemptEpoch":6,"grantedEpoch":7,"epochPlusOne":true,"orderOk":true,"ackOk":true}
+{"scenario":"T36","t":1797299054249,"ok":true,"autoRejectedWhileHeld":true,"autoRejectedDuringPreempt":true}
+{"scenario":"T34","t":1797299054694,"ok":true,"preemptEpoch":10,"grantedEpoch":11,"forceMs":306,"lateAckOk":true,"noRollback":true}
+{"scenario":"T38","t":1797299054751,"ok":true,"preemptEpoch":14,"grantedEpoch":15,"invalidConnAckOk":true,"invalidEpochAckOk":true,"noAdvanceBeforeValid":true,"validAckCompleted":true}
+{"scenario":"T39","t":1797299054793,"ok":true,"forgedOk":true,"holderUnaffected":true,"epochUnchanged":true,"realReleaseEpoch":18}
+{"scenario":"DISC-REVOKE","t":1797299054827,"ok":true,"acqEpoch":19,"disconnectedEpoch":20,"reacquired":true}
+{"scenario":"DISC-PREEMPT","t":1797299054872,"ok":true,"preemptEpoch":24,"grantedEpoch":25,"ms":4,"viaDisconnect":true}
+{"scenario":"MONO","t":1797299054875,"ok":true,"count":26,"epochMono":true,"seqMono":true}
+{"scenario":"done","t":1797299054877,"allOk":true}

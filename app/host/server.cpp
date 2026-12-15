@@ -1,5 +1,13 @@
 #include "server.hpp"
 #include "rpc.hpp"
+#include "lease.hpp"
+#include "utf8.hpp"
+// 内嵌资源用 \ooo（固定 3 位八进制）转义非 ASCII 字节；其后紧跟的十进制
+// 数字属正常内容字节，MSVC C4125 提示无害——按标准 3 位即终止，字节精确。
+#pragma warning(push)
+#pragma warning(disable: 4125)
+#include "web_embed.hpp"   // 单文件桌面版：内嵌 app/web 静态资源（磁盘缺失时回退）
+#pragma warning(pop)
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -55,6 +63,12 @@ static void logLine(const std::string& msg) {
         }
     }
 }
+
+// 引导页取达计数（bug#1 启动核验：Edge 是否真正加载了页面）
+static std::atomic<long> g_pageFetches{0};
+
+void serverLog(const std::string& msg) { logLine(msg); }
+long serverPageFetchCount() { return g_pageFetches.load(); }
 
 // ============================================================================
 // 随机 / 令牌
@@ -195,6 +209,10 @@ static bool recvAll(SOCKET s, char* data, size_t len) {
     return true;
 }
 
+// 所有出站帧必须经 sendMu 串行化：wsLoop 的响应/关闭帧与 serverBroadcast
+// 的事件帧可能同时写同一 socket，交错会拼出坏帧，浏览器随即关闭连接。
+// 约定：帧体在锁外构造，sendMu 内只做一次性 sendAll（整帧原子写出）。
+// 锁序：绝不嵌套 clientsMu 与 sendMu（broadcast 先快照连接表再发送）。
 static bool wsSend(SOCKET s, int opcode, const std::string& payload) {
     std::string frame;
     frame += static_cast<char>(0x80 | (opcode & 0x0F));
@@ -211,6 +229,7 @@ static bool wsSend(SOCKET s, int opcode, const std::string& payload) {
             frame += static_cast<char>((static_cast<uint64_t>(n) >> (i * 8)) & 0xFF);
     }
     frame += payload;
+    std::lock_guard<std::mutex> lk(g_srv.sendMu);
     return sendAll(s, frame.data(), frame.size());
 }
 
@@ -270,10 +289,16 @@ static void wsRegister(SOCKET s) {
 }
 
 static void wsUnregister(SOCKET s) {
-    std::lock_guard<std::mutex> lk(g_srv.clientsMu);
-    g_srv.wsClients.erase(
-        std::remove(g_srv.wsClients.begin(), g_srv.wsClients.end(), s),
-        g_srv.wsClients.end());
+    {
+        std::lock_guard<std::mutex> lk(g_srv.clientsMu);
+        g_srv.wsClients.erase(
+            std::remove(g_srv.wsClients.begin(), g_srv.wsClients.end(), s),
+            g_srv.wsClients.end());
+    }
+    // Stage 2.3 §6.2：持有者断连即撤销 Lease（epoch++，reason:"disconnected"）。
+    // 必须在 clientsMu **之外**调用——lease 内部会广播（clientsMu→sendMu 单向锁序），
+    // 先移出连接表再撤销，死连接也不会进入本次广播名单。
+    leaseOnDisconnect(static_cast<long long>(s));
 }
 
 void serverBroadcast(const std::string& event, long long seq, const mj::Value& data) {
@@ -282,9 +307,14 @@ void serverBroadcast(const std::string& event, long long seq, const mj::Value& d
     m.set("seq", mj::Value::makeNumber(static_cast<double>(seq)));
     m.set("data", data);
     std::string out = mj::dump(m);
-    std::lock_guard<std::mutex> ls(g_srv.sendMu);
-    std::lock_guard<std::mutex> lc(g_srv.clientsMu);
-    for (SOCKET c : g_srv.wsClients) wsSend(c, 1, out);
+    // 只快照连接表（clientsMu 内不发数据），逐条发送由 wsSend 内部的 sendMu
+    // 保证同一 socket 上的帧不交错；两把锁永不嵌套。
+    std::vector<SOCKET> clients;
+    {
+        std::lock_guard<std::mutex> lc(g_srv.clientsMu);
+        clients = g_srv.wsClients;
+    }
+    for (SOCKET c : clients) wsSend(c, 1, out);
 }
 
 // ============================================================================
@@ -343,6 +373,18 @@ static std::string readFileText(const std::string& path) {
     return os.str();
 }
 
+// 读取 web 资源：开发模式（webRoot 指向磁盘目录）文件优先，改动即时生效；
+// 单文件桌面模式（webRoot 为空）或磁盘文件缺失时回退到编译期内嵌资源。
+static std::string loadWebFile(const std::string& rel) {
+    if (!g_srv.webRoot.empty()) {
+        std::string disk = readFileText(g_srv.webRoot + "/" + rel);
+        if (!disk.empty()) return disk;
+    }
+    std::string embedded;
+    if (webembed::find(rel, embedded)) return embedded;
+    return "";
+}
+
 // ============================================================================
 // WS 消息循环
 // ============================================================================
@@ -382,9 +424,10 @@ static void wsLoop(SOCKET s) {
             continue;
         }
         bool wantClose = false;
-        mj::Value respVal = rpcDispatch(req, wantClose);
+        mj::Value respVal = rpcDispatch(req, wantClose, static_cast<long long>(s));
         std::string out = mj::dump(respVal);
-        if (out.size() > kMaxFrameBytes) out.resize(kMaxFrameBytes);
+        // 超限截断必须保持 UTF-8 完整：半个汉字 → 浏览器 1007 关闭（重连循环）
+        if (out.size() > kMaxFrameBytes) out = utf8SafeTruncate(out, kMaxFrameBytes);
         if (!wsSend(s, 1, out)) break;
         if (wantClose) {
             wsSend(s, 0x8, std::string("\x03\xe8", 2));   // 1000 normal
@@ -454,7 +497,8 @@ static bool handleHttp(SOCKET s, const std::string& method, const std::string& t
 
     // ---- 引导页（无 token：fragment 不随请求到达，页面本身无敏感逻辑） ----
     if (method == "GET" && path == "/") {
-        std::string html = readFileText(g_srv.webRoot + "/index.html");
+        g_pageFetches.fetch_add(1);   // bug#1 启动核验：页面确实被取达
+        std::string html = loadWebFile("index.html");
         if (html.empty()) {
             sendHttpResponse(s, 404, "Not Found", "not found", "text/plain");
             return false;
@@ -480,7 +524,7 @@ static bool handleHttp(SOCKET s, const std::string& method, const std::string& t
                 sendHttpResponse(s, 403, "Forbidden", "forbidden", "text/plain");
                 return false;
             }
-            std::string content = readFileText(g_srv.webRoot + "/" + rel);
+            std::string content = loadWebFile(rel);
             if (content.empty()) {
                 sendHttpResponse(s, 404, "Not Found", "not found", "text/plain");
                 return false;

@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stage 2.3 Lease 协议确定性测试（非产品页）</title>
+<!-- 测试专用页面：Stage 2.3 第 2 步门禁（设计 §15）。
+     本页不开朗读、不碰剪贴板；只用多条裸 WS 连接驱动 Host Lease 协议：
+     T13 正常授予/释放 / T32 抢占完成协议 / T34 迟到 ACK fencing /
+     T36 manual-vs-auto 优先级 / T38 非法 ACK / T39 伪造释放 /
+     DISC-REVOKE 断连撤销 / DISC-PREEMPT 抢占中断连 / MONO epoch 单调。
+     断言以 run.ps1 为准；本页上报原始数据与页侧 ok 标志（test.event）。 -->
+<style nonce="__CLIPREAD_NONCE__">
+  body { font-family: "Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#1b1b1f; color:#e8e8ea; }
+  header { padding:14px 20px; background:#242429; border-bottom:1px solid #333; }
+  h1 { font-size:16px; margin:0 0 4px; }
+  #state { font-size:14px; color:#9ecbff; }
+  main { padding:16px 20px; }
+  .panel { background:#242429; border:1px solid #333; border-radius:8px; padding:14px; }
+  .panel h2 { font-size:14px; margin:0 0 10px; color:#c7c7cf; }
+  .hint { font-size:12px; color:#8a8a92; margin-top:6px; line-height:1.6; }
+  #log { font-family:Consolas,monospace; font-size:12px; height:420px; overflow-y:auto;
+         background:#141417; border:1px solid #333; border-radius:6px; padding:8px; white-space:pre-wrap; }
+  .ok { color:#7ede8a; } .bad { color:#ff8f8f; } .dim { color:#8a8a92; }
+</style>
+<script nonce="__CLIPREAD_NONCE__">
+(function () {
+  "use strict";
+
+  function main() {
+
+  // ---- 令牌：fragment 不随 HTTP 请求发送；读取后立即清除 ----
+  var m = /token=([0-9a-f]{64})/.exec(location.hash || "");
+  var token = m ? m[1] : "";
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+
+  var logEl = document.getElementById("log");
+  var stateEl = document.getElementById("state");
+  function log(cls, text) {
+    var d = new Date();
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    var line = document.createElement("div");
+    line.className = cls;
+    line.textContent = p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()) +
+                       "." + ("00" + d.getMilliseconds()).slice(-3) + "  " + text;
+    logEl.appendChild(line);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function setState(s) { stateEl.textContent = "状态：" + s; }
+
+  var wsUrl = "ws://" + location.host + "/ws?token=" + token;
+  var M = null;          // 主连接：test.event / test.done 上报 + lease.changed 事件流
+  var allOk = true;
+
+  // ------------------------------------------------------------------
+  // 连接工厂：独立 WS + RPC 关联 + lease.changed 事件收集 + 条件等待
+  // ------------------------------------------------------------------
+  function openConn(name) {
+    return new Promise(function (resolve, reject) {
+      var ws, id = 0, pending = {}, events = [], waiters = [], opened = false;
+
+      function pushEvent(rec) {
+        events.push(rec);
+        for (var i = waiters.length - 1; i >= 0; i--) {
+          var w = waiters[i], hit = null;
+          while (w.next < events.length) {
+            if (w.pred(events[w.next].data)) { hit = events[w.next]; w.next++; break; }
+            w.next++;
+          }
+          if (hit) {
+            clearTimeout(w.timer);
+            waiters.splice(i, 1);
+            w.resolve(hit);
+          }
+        }
+      }
+
+      var c = {
+        name: name,
+        events: events,
+        mark: function () { return events.length; },
+        call: function (method, params, timeoutMs) {
+          return new Promise(function (res, rej) {
+            if (ws.readyState !== 1) return rej(new Error(name + ": ws not open"));
+            var myId = ++id;
+            var to = setTimeout(function () {
+              if (pending[myId]) { delete pending[myId]; rej(new Error(name + ": " + method + " timeout")); }
+            }, timeoutMs || 5000);
+            pending[myId] = { resolve: res, reject: rej, timer: to };
+            ws.send(JSON.stringify({ id: myId, method: method, params: params || {} }));
+          });
+        },
+        // 等待 fromIdx 之后（含）第一条满足 pred 的 lease.changed 事件
+        waitEvent: function (fromIdx, pred, timeoutMs) {
+          return new Promise(function (res, rej) {
+            for (var i = fromIdx; i < events.length; i++) {
+              if (pred(events[i].data)) return res(events[i]);
+            }
+            var w = { next: events.length, pred: pred, resolve: res };
+            w.timer = setTimeout(function () {
+              var k = waiters.indexOf(w);
+              if (k >= 0) waiters.splice(k, 1);
+              rej(new Error(name + ": waitEvent timeout"));
+            }, timeoutMs || 3000);
+            waiters.push(w);
+          });
+        },
+        close: function () { try { ws.close(); } catch (e) {} }
+      };
+
+      try { ws = new WebSocket(wsUrl); }
+      catch (e) { reject(e); return; }
+
+      ws.onopen = function () { opened = true; resolve(c); };
+      ws.onmessage = function (ev) {
+        var msg;
+        try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        if (msg.id !== undefined && msg.id !== null) {
+          var p = pending[msg.id];
+          if (p) {
+            delete pending[msg.id];
+            clearTimeout(p.timer);
+            if (msg.error) p.reject(new Error(msg.error.message || "rpc error"));
+            else p.resolve(msg.result);
+          }
+        } else if (msg.event === "lease.changed") {
+          pushEvent({ conn: name, t: Date.now(), seq: msg.seq, data: msg.data });
+        }
+      };
+      ws.onclose = function () { if (!opened) reject(new Error(name + ": ws closed before open")); };
+      ws.onerror = function () { if (!opened) reject(new Error(name + ": ws error")); };
+    });
+  }
+
+  // 场景连接收尾：若仍持有 Lease 则先释放（失败路径不污染后续场景），再关闭
+  async function cleanupConn(c) {
+    if (!c) return;
+    try {
+      var s = await c.call("sync", {}, 2000);
+      if (s && s.lease && s.lease.self) {
+        await c.call("lease.release", { epoch: s.lease.epoch, reason: "voluntary" }, 2000);
+      }
+    } catch (e) { /* 尽力而为 */ }
+    c.close();
+  }
+
+  async function report(scenario, fields) {
+    if (fields.ok === false) allOk = false;
+    var rec = { scenario: scenario, t: Date.now() };
+    for (var k in fields) rec[k] = fields[k];
+    log(fields.ok === false ? "bad" : "dim", "[" + scenario + "] " + JSON.stringify(fields));
+    try { await M.call("test.event", rec, 5000); }
+    catch (e) { log("bad", "test.event failed for " + scenario + ": " + e.message); }
+  }
+
+  function require(cond, msg) { if (!cond) throw new Error(msg); }
+
+  // ------------------------------------------------------------------
+  // T13：单连接正常授予/释放/再授予（epoch 单调 + sync self 快照）
+  // ------------------------------------------------------------------
+  async function scenarioT13() {
+    var A = null;
+    try {
+      A = await openConn("A");
+      var r1 = await A.call("lease.acquire", { priority: "manual" });
+      require(r1.held === true, "acquire1 not held");
+      var s1 = await A.call("sync", {});
+      require(s1.lease && s1.lease.self === true, "sync.self != true after acquire");
+      require(s1.lease.epoch === r1.epoch, "sync epoch != acquire epoch");
+      require(s1.lease.owner !== null, "sync.owner null while holding");
+      var rel = await A.call("lease.release", { epoch: r1.epoch, reason: "voluntary" });
+      require(rel.ok === true, "release not ok");
+      var s2 = await A.call("sync", {});
+      require(s2.lease.self === false && s2.lease.owner === null, "still holder after release");
+      require(s2.lease.epoch > r1.epoch, "epoch not bumped on release");
+      var r2 = await A.call("lease.acquire", { priority: "manual" });
+      require(r2.held === true && r2.epoch > rel.epoch, "re-acquire epoch not greater");
+      await A.call("lease.release", { epoch: r2.epoch, reason: "voluntary" });
+      await report("T13", { ok: true, acq1: r1.epoch, rel1: rel.epoch, acq2: r2.epoch });
+    } catch (e) {
+      await report("T13", { ok: false, error: String(e && e.message || e) });
+    } finally {
+      await cleanupConn(A);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // T32 + T36：同一抢占序列的两个视角
+  //   T32：preempting → ack → granted 顺序、granted.epoch == preempt.epoch+1
+  //   T36：auto 在有 holder 时被拒（带 owner）、在 preempting 时被拒（owner:null）
+  // ------------------------------------------------------------------
+  async function scenarioT32T36() {
+    var A = null, B = null, C = null;
+    var d32 = null, d36 = null;
+    try {
+      A = await openConn("A"); B = await openConn("B"); C = await openConn("C");
+      var rA = await A.call("lease.acquire", { priority: "manual" });
+      require(rA.held === true, "A not holder");
+
+      // T36-1：有 holder 时 auto 必须被拒（带 owner，不抢占）
+      var auto1 = await B.call("lease.acquire", { priority: "auto" });
+      require(auto1.held === false && auto1.owner !== null, "auto not rejected while held");
+
+      // manual 抢占（响应挂起）
+      var mk = M.mark();
+      var bManual = B.call("lease.acquire", { priority: "manual" });
+      var preM = await M.waitEvent(mk, function (d) { return d.reason === "preempting"; }, 3000);
+
+      // T36-2：preempting 进行中 auto 仍被拒（owner:null = 暂不可申请）
+      var auto2 = await C.call("lease.acquire", { priority: "auto" });
+      require(auto2.held === false && auto2.owner === null, "auto not rejected during preempting");
+
+      // 旧 holder 收到 preempting → 回 preempt_ack（事务 epoch）
+      var preA = await A.waitEvent(0, function (d) { return d.reason === "preempting"; }, 3000);
+      require(preA.data.epoch === preM.data.epoch, "A/M preempting epoch mismatch");
+      var ack = await A.call("lease.release", { epoch: preA.data.epoch, reason: "preempt_ack" });
+      require(ack.ok === true, "ack not ok");
+
+      var rB = await bManual;
+      require(rB.held === true, "B not granted");
+      require(rB.epoch === preM.data.epoch + 1, "granted epoch != preempt+1");
+
+      var grM = await M.waitEvent(mk, function (d) {
+        return d.reason === "granted" && d.epoch === rB.epoch;
+      }, 3000);
+      var orderOk = M.events.indexOf(grM) > M.events.indexOf(preM);
+      require(orderOk, "granted before preempting in M stream");
+
+      await B.call("lease.release", { epoch: rB.epoch, reason: "voluntary" });
+      d32 = { ok: true, preemptEpoch: preM.data.epoch, grantedEpoch: rB.epoch,
+              epochPlusOne: (rB.epoch === preM.data.epoch + 1), orderOk: orderOk, ackOk: true };
+      d36 = { ok: true, autoRejectedWhileHeld: (auto1.held === false && auto1.owner !== null),
+              autoRejectedDuringPreempt: (auto2.held === false && auto2.owner === null) };
+    } catch (e) {
+      var msg = { ok: false, error: String(e && e.message || e) };
+      d32 = d32 || msg; d36 = d36 || msg;
+    } finally {
+      await cleanupConn(A); await cleanupConn(B); await cleanupConn(C);
+    }
+    await report("T32", d32);
+    await report("T36", d36);
+  }
+
+  // ------------------------------------------------------------------
+  // T34：旧 holder 不 ack → 300ms 超时强制授予；迟到 ACK 幂等零状态变化
+  // ------------------------------------------------------------------
+  async function scenarioT34() {
+    var A = null, B = null, C = null;
+    try {
+      A = await openConn("A"); B = await openConn("B"); C = await openConn("C");
+      var rA = await A.call("lease.acquire", { priority: "manual" });
+      require(rA.held === true, "A not holder");
+
+      var mk = M.mark();
+      var t0 = Date.now();
+      var bManual = B.call("lease.acquire", { priority: "manual" });
+      var preM = await M.waitEvent(mk, function (d) { return d.reason === "preempting"; }, 3000);
+      // A 故意不 ack → 等待 300ms 超时强制授予
+      var rB = await bManual;
+      var forceMs = Date.now() - t0;
+      require(rB.held === true, "B not granted after timeout");
+      require(rB.epoch === preM.data.epoch + 1, "granted epoch != preempt+1");
+      require(forceMs >= 250, "force grant too fast (ack path taken?): " + forceMs + "ms");
+
+      // 迟到 ACK：事务已完成 → 幂等 ok、状态零变化（fencing）
+      var late = await A.call("lease.release", { epoch: preM.data.epoch, reason: "preempt_ack" });
+      require(late.ok === true, "late ack not ok");
+
+      // 状态探针：B 仍是 holder、epoch 未回退
+      var probe = await C.call("lease.acquire", { priority: "auto" });
+      require(probe.held === false && probe.owner !== null, "late ack stole the lease");
+      require(probe.epoch === rB.epoch, "epoch rolled back after late ack: " +
+              probe.epoch + " != " + rB.epoch);
+
+      await B.call("lease.release", { epoch: rB.epoch, reason: "voluntary" });
+      await report("T34", { ok: true, preemptEpoch: preM.data.epoch, grantedEpoch: rB.epoch,
+                            forceMs: forceMs, lateAckOk: true, noRollback: true });
+    } catch (e) {
+      await report("T34", { ok: false, error: String(e && e.message || e) });
+    } finally {
+      await cleanupConn(A); await cleanupConn(B); await cleanupConn(C);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // T38：非法 ACK（错误连接 / 错误 epoch）不得推进抢占事务
+  // ------------------------------------------------------------------
+  async function scenarioT38() {
+    var A = null, B = null, C = null;
+    try {
+      A = await openConn("A"); B = await openConn("B"); C = await openConn("C");
+      var rA = await A.call("lease.acquire", { priority: "manual" });
+      require(rA.held === true, "A not holder");
+
+      var mk = M.mark();
+      var bManual = B.call("lease.acquire", { priority: "manual" });
+      var preM = await M.waitEvent(mk, function (d) { return d.reason === "preempting"; }, 3000);
+
+      // ① 非旧 holder 连接的 ACK（C 伪造）
+      var inv1 = await C.call("lease.release", { epoch: preM.data.epoch, reason: "preempt_ack" });
+      // ② 旧 holder 发 epoch ≠ 本事务 的 ACK
+      var inv2 = await A.call("lease.release", { epoch: preM.data.epoch + 999, reason: "preempt_ack" });
+      require(inv1.ok === true && inv2.ok === true, "invalid ack not idempotent-ok");
+
+      // 事务必须仍在进行（未被非法 ACK 推进）
+      var probe = await C.call("lease.acquire", { priority: "auto" });
+      require(probe.held === false && probe.owner === null, "txn advanced by invalid ack");
+
+      // 合法 ACK → 正常完成
+      var ack = await A.call("lease.release", { epoch: preM.data.epoch, reason: "preempt_ack" });
+      require(ack.ok === true, "valid ack not ok");
+      var rB = await bManual;
+      require(rB.held === true && rB.epoch === preM.data.epoch + 1, "B not granted after valid ack");
+      var grM = await M.waitEvent(mk, function (d) {
+        return d.reason === "granted" && d.epoch === rB.epoch;
+      }, 3000);
+      require(grM, "no granted event after valid ack");
+
+      await B.call("lease.release", { epoch: rB.epoch, reason: "voluntary" });
+      await report("T38", { ok: true, preemptEpoch: preM.data.epoch, grantedEpoch: rB.epoch,
+                            invalidConnAckOk: (inv1.ok === true),
+                            invalidEpochAckOk: (inv2.ok === true),
+                            noAdvanceBeforeValid: true, validAckCompleted: true });
+    } catch (e) {
+      await report("T38", { ok: false, error: String(e && e.message || e) });
+    } finally {
+      await cleanupConn(A); await cleanupConn(B); await cleanupConn(C);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // T39：伪造 voluntary release（借 sync 得知 epoch）不得释放他人 Lease
+  // ------------------------------------------------------------------
+  async function scenarioT39() {
+    var A = null, C = null;
+    try {
+      A = await openConn("A"); C = await openConn("C");
+      var rA = await A.call("lease.acquire", { priority: "manual" });
+      require(rA.held === true, "A not holder");
+
+      // 攻击者视角：经 sync 得知当前 epoch（设计 §6.2 攻击场景）
+      var sC = await C.call("sync", {});
+      require(sC.lease && sC.lease.epoch === rA.epoch && sC.lease.self === false,
+              "sync lease snapshot wrong");
+
+      var forged = await C.call("lease.release", { epoch: sC.lease.epoch, reason: "voluntary" });
+      require(forged.ok === true, "forged release not ok (either outcome allowed)");
+
+      // 关键断言：A 仍是 holder、epoch 未变
+      var sA = await A.call("sync", {});
+      require(sA.lease.self === true, "forged release revoked A's lease");
+      require(sA.lease.epoch === rA.epoch, "epoch changed by forged release");
+      var probe = await C.call("lease.acquire", { priority: "auto" });
+      require(probe.held === false && probe.owner !== null, "C gained lease via forgery");
+
+      // 真实持有者的释放仍然有效
+      var real = await A.call("lease.release", { epoch: rA.epoch, reason: "voluntary" });
+      require(real.ok === true && real.epoch > rA.epoch, "real release failed");
+      await report("T39", { ok: true, forgedOk: true, holderUnaffected: true,
+                            epochUnchanged: true, realReleaseEpoch: real.epoch });
+    } catch (e) {
+      await report("T39", { ok: false, error: String(e && e.message || e) });
+    } finally {
+      await cleanupConn(A); await cleanupConn(C);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // DISC-REVOKE：持有者 WS 断连 → 立即撤销（reason:"disconnected"）→ Lease 可被取得
+  // ------------------------------------------------------------------
+  async function scenarioDiscRevoke() {
+    var D = null, C = null;
+    try {
+      C = await openConn("C");
+      D = await openConn("D");
+      var rD = await D.call("lease.acquire", { priority: "manual" });
+      require(rD.held === true, "D not holder");
+
+      var mk = M.mark();
+      D.close();
+      var disc = await M.waitEvent(mk, function (d) {
+        return d.reason === "disconnected" && d.owner === null;
+      }, 3000);
+      require(disc.data.epoch === rD.epoch + 1, "disconnected epoch != acq+1");
+
+      // 空闲后其他连接可取得（F4：disconnected 同样唤醒等待方）
+      var probe = await C.call("lease.acquire", { priority: "auto" });
+      require(probe.held === true, "lease not free after disconnect revoke");
+      await C.call("lease.release", { epoch: probe.epoch, reason: "voluntary" });
+      await report("DISC-REVOKE", { ok: true, acqEpoch: rD.epoch,
+                                    disconnectedEpoch: disc.data.epoch, reacquired: true });
+    } catch (e) {
+      await report("DISC-REVOKE", { ok: false, error: String(e && e.message || e) });
+    } finally {
+      await cleanupConn(D); await cleanupConn(C);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // DISC-PREEMPT：抢占进行中旧 holder 断连 → 直接授予（不等 300ms 超时）
+  // ------------------------------------------------------------------
+  async function scenarioDiscPreempt() {
+    var A = null, B = null;
+    try {
+      A = await openConn("A"); B = await openConn("B");
+      var rA = await A.call("lease.acquire", { priority: "manual" });
+      require(rA.held === true, "A not holder");
+
+      var mk = M.mark();
+      var t0 = Date.now();
+      var bManual = B.call("lease.acquire", { priority: "manual" });
+      var preM = await M.waitEvent(mk, function (d) { return d.reason === "preempting"; }, 3000);
+      A.close();                       // 旧 holder 断连（而非 ack）
+      var rB = await bManual;
+      var ms = Date.now() - t0;
+      require(rB.held === true, "B not granted after old-holder disconnect");
+      require(rB.epoch === preM.data.epoch + 1, "granted epoch != preempt+1");
+      require(ms < 300, "disconnect grant not faster than timeout: " + ms + "ms");
+      var grM = await M.waitEvent(mk, function (d) {
+        return d.reason === "granted" && d.epoch === rB.epoch;
+      }, 3000);
+      require(grM, "no granted event");
+
+      await B.call("lease.release", { epoch: rB.epoch, reason: "voluntary" });
+      await report("DISC-PREEMPT", { ok: true, preemptEpoch: preM.data.epoch,
+                                     grantedEpoch: rB.epoch, ms: ms, viaDisconnect: (ms < 300) });
+    } catch (e) {
+      await report("DISC-PREEMPT", { ok: false, error: String(e && e.message || e) });
+    } finally {
+      await cleanupConn(A); await cleanupConn(B);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // MONO：M 事件流 epoch 与 seq 全程严格单调
+  // ------------------------------------------------------------------
+  async function scenarioMono() {
+    var eps = [], seqs = [], i;
+    for (i = 0; i < M.events.length; i++) {
+      eps.push(M.events[i].data.epoch);
+      seqs.push(M.events[i].seq);
+    }
+    var epochMono = true, seqMono = true;
+    for (i = 1; i < eps.length; i++) {
+      if (!(eps[i] > eps[i - 1])) epochMono = false;
+      if (!(seqs[i] > seqs[i - 1])) seqMono = false;
+    }
+    await report("MONO", { ok: epochMono && seqMono && eps.length >= 10,
+                           count: eps.length, epochMono: epochMono, seqMono: seqMono });
+  }
+
+  // ------------------------------------------------------------------
+  async function run() {
+    setState("连接主通道…");
+    M = await openConn("M");
+    await report("boot", { page: "r2-lease", ws: "ok" });
+    setState("运行 Lease 协议场景…");
+    await scenarioT13();
+    await scenarioT32T36();
+    await scenarioT34();
+    await scenarioT38();
+    await scenarioT39();
+    await scenarioDiscRevoke();
+    await scenarioDiscPreempt();
+    await scenarioMono();
+    await report("done", { allOk: allOk });
+    setState(allOk ? "全部场景完成（页侧 ok）" : "存在失败场景");
+    try { await M.call("test.done", {}, 2000); } catch (e) { /* 宿主可能已开始退出 */ }
+  }
+
+  run().catch(async function (e) {
+    allOk = false;
+    try { await report("fatal", { ok: false, error: String(e && e.message || e) }); } catch (e2) {}
+    try { if (M) await M.call("test.done", {}, 2000); } catch (e3) {}
+  });
+
+  }   // end main()
+
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", main);
+  else main();
+})();
+</script>
+</head>
+<body>
+<header>
+  <h1>Stage 2.3 第 2 步 — Lease 协议确定性测试（门禁 T13/T32/T34/T36/T38/T39 + 断连）</h1>
+  <div id="state">状态：加载中…</div>
+</header>
+<main>
+  <section class="panel">
+    <h2>场景说明（页面自动运行，无需人工操作）</h2>
+    <div class="hint">
+      本页通过多条独立 WS 连接模拟多 Tab：A/B/C/D 为不同"连接身份"，M 为主观察连接。<br>
+      T13 正常授予/释放 · T32 抢占协议顺序 · T34 迟到 ACK fencing · T36 auto 被拒路径 ·
+      T38 非法 ACK 不推进 · T39 伪造释放无效 · DISC 断连撤销/抢占中断连 · MONO epoch 单调。<br>
+      原始数据经 test.event 上报，权威断言在 app/tests/r2/run.ps1。
+    </div>
+  </section>
+  <section class="panel" style="margin-top:12px;">
+    <h2>事件日志</h2>
+    <div id="log"></div>
+  </section>
+</main>
+</body>
+</html>

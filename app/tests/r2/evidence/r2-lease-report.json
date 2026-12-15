@@ -1,0 +1,207 @@
+﻿{
+    "stage":  "2.3-step2-lease",
+    "overall":  "PASS",
+    "exitCode":  0,
+    "pass":  21,
+    "total":  21,
+    "checks":  [
+                   {
+                       "name":  "boot: test page connected and reported",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"boot\",\"t\":1797299053741,\"page\":\"r2-lease\",\"ws\":\"ok\"}"
+                   },
+                   {
+                       "name":  "T13: grant/release/re-grant ok + epoch strictly increasing",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"T13\",\"t\":1797299053956,\"ok\":true,\"acq1\":1,\"rel1\":2,\"acq2\":3}"
+                   },
+                   {
+                       "name":  "T32: grantedEpoch == preemptEpoch+1, order preempting\u003cgranted, ack ok",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"T32\",\"t\":1797299054213,\"ok\":true,\"preemptEpoch\":6,\"grantedEpoch\":7,\"epochPlusOne\":true,\"orderOk\":true,\"ackOk\":true}"
+                   },
+                   {
+                       "name":  "T36: auto rejected while held (owner set) and during preempting (owner null)",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"T36\",\"t\":1797299054249,\"ok\":true,\"autoRejectedWhileHeld\":true,\"autoRejectedDuringPreempt\":true}"
+                   },
+                   {
+                       "name":  "T34: timeout force-grant (\u003e=250ms) + late ack no rollback",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"T34\",\"t\":1797299054694,\"ok\":true,\"preemptEpoch\":10,\"grantedEpoch\":11,\"forceMs\":306,\"lateAckOk\":true,\"noRollback\":true}"
+                   },
+                   {
+                       "name":  "T38: invalid acks idempotent-ok, no advance, valid ack completes",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"T38\",\"t\":1797299054751,\"ok\":true,\"preemptEpoch\":14,\"grantedEpoch\":15,\"invalidConnAckOk\":true,\"invalidEpochAckOk\":true,\"noAdvanceBeforeValid\":true,\"validAckCompleted\":true}"
+                   },
+                   {
+                       "name":  "T39: forged release ok but holder unaffected, epoch unchanged",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"T39\",\"t\":1797299054793,\"ok\":true,\"forgedOk\":true,\"holderUnaffected\":true,\"epochUnchanged\":true,\"realReleaseEpoch\":18}"
+                   },
+                   {
+                       "name":  "DISC-REVOKE: disconnected event at acqEpoch+1, lease reacquirable",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"DISC-REVOKE\",\"t\":1797299054827,\"ok\":true,\"acqEpoch\":19,\"disconnectedEpoch\":20,\"reacquired\":true}"
+                   },
+                   {
+                       "name":  "DISC-PREEMPT: grant via disconnect faster than 300ms timeout",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"DISC-PREEMPT\",\"t\":1797299054872,\"ok\":true,\"preemptEpoch\":24,\"grantedEpoch\":25,\"ms\":4,\"viaDisconnect\":true}"
+                   },
+                   {
+                       "name":  "MONO: epoch + seq strictly increasing over \u003e=10 lease.changed events",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"MONO\",\"t\":1797299054875,\"ok\":true,\"count\":26,\"epochMono\":true,\"seqMono\":true}"
+                   },
+                   {
+                       "name":  "session completed: done(allOk=true), no fatal",
+                       "ok":  true,
+                       "detail":  "{\"scenario\":\"done\",\"t\":1797299054877,\"allOk\":true}"
+                   },
+                   {
+                       "name":  "host exit code 0",
+                       "ok":  true,
+                       "detail":  "exitCode=0"
+                   },
+                   {
+                       "name":  "log: LEASE_GRANT present",
+                       "ok":  true,
+                       "detail":  ""
+                   },
+                   {
+                       "name":  "log: LEASE_REVOKE reason=voluntary",
+                       "ok":  true,
+                       "detail":  ""
+                   },
+                   {
+                       "name":  "log: LEASE_REVOKE reason=disconnected",
+                       "ok":  true,
+                       "detail":  ""
+                   },
+                   {
+                       "name":  "log: LEASE_PREEMPT present",
+                       "ok":  true,
+                       "detail":  ""
+                   },
+                   {
+                       "name":  "log: LEASE_FORCE_GRANT reason=timeout (T34)",
+                       "ok":  true,
+                       "detail":  ""
+                   },
+                   {
+                       "name":  "log: LEASE_FORCE_GRANT reason=disconnect (DISC-PREEMPT)",
+                       "ok":  true,
+                       "detail":  ""
+                   },
+                   {
+                       "name":  "log: LEASE_ACK_INVALID present (T38)",
+                       "ok":  true,
+                       "detail":  ""
+                   },
+                   {
+                       "name":  "log: LEASE_RELEASE_NOOP present (T39)",
+                       "ok":  true,
+                       "detail":  ""
+                   },
+                   {
+                       "name":  "cleanup: no residual profile Edge processes",
+                       "ok":  true,
+                       "detail":  "profileEdge=0"
+                   }
+               ],
+    "records":  [
+                    {
+                        "scenario":  "boot",
+                        "t":  1797299053741,
+                        "page":  "r2-lease",
+                        "ws":  "ok"
+                    },
+                    {
+                        "scenario":  "T13",
+                        "t":  1797299053956,
+                        "ok":  true,
+                        "acq1":  1,
+                        "rel1":  2,
+                        "acq2":  3
+                    },
+                    {
+                        "scenario":  "T32",
+                        "t":  1797299054213,
+                        "ok":  true,
+                        "preemptEpoch":  6,
+                        "grantedEpoch":  7,
+                        "epochPlusOne":  true,
+                        "orderOk":  true,
+                        "ackOk":  true
+                    },
+                    {
+                        "scenario":  "T36",
+                        "t":  1797299054249,
+                        "ok":  true,
+                        "autoRejectedWhileHeld":  true,
+                        "autoRejectedDuringPreempt":  true
+                    },
+                    {
+                        "scenario":  "T34",
+                        "t":  1797299054694,
+                        "ok":  true,
+                        "preemptEpoch":  10,
+                        "grantedEpoch":  11,
+                        "forceMs":  306,
+                        "lateAckOk":  true,
+                        "noRollback":  true
+                    },
+                    {
+                        "scenario":  "T38",
+                        "t":  1797299054751,
+                        "ok":  true,
+                        "preemptEpoch":  14,
+                        "grantedEpoch":  15,
+                        "invalidConnAckOk":  true,
+                        "invalidEpochAckOk":  true,
+                        "noAdvanceBeforeValid":  true,
+                        "validAckCompleted":  true
+                    },
+                    {
+                        "scenario":  "T39",
+                        "t":  1797299054793,
+                        "ok":  true,
+                        "forgedOk":  true,
+                        "holderUnaffected":  true,
+                        "epochUnchanged":  true,
+                        "realReleaseEpoch":  18
+                    },
+                    {
+                        "scenario":  "DISC-REVOKE",
+                        "t":  1797299054827,
+                        "ok":  true,
+                        "acqEpoch":  19,
+                        "disconnectedEpoch":  20,
+                        "reacquired":  true
+                    },
+                    {
+                        "scenario":  "DISC-PREEMPT",
+                        "t":  1797299054872,
+                        "ok":  true,
+                        "preemptEpoch":  24,
+                        "grantedEpoch":  25,
+                        "ms":  4,
+                        "viaDisconnect":  true
+                    },
+                    {
+                        "scenario":  "MONO",
+                        "t":  1797299054875,
+                        "ok":  true,
+                        "count":  26,
+                        "epochMono":  true,
+                        "seqMono":  true
+                    },
+                    {
+                        "scenario":  "done",
+                        "t":  1797299054877,
+                        "allOk":  true
+                    }
+                ]
+}
