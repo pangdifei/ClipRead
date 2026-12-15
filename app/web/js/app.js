@@ -44,6 +44,8 @@
     lastEventSeq: 0,         // 已见最大事件序号（lease.changed 与 clipboard.changed
                              // 共用 Host 单调计数）——sync 对账确认位（§4.2 裁定 3）
     // ---- Stage 2.3 §6：TTS Owner Lease（Host 权威，页面仅缓存）----
+    // ---- Stage 2.3 §9.1 通道 A：连接三态（rpc.js 是状态所有者）----
+    connState: "disconnected",  // ClipRPC.State 原值：disconnected/connecting/connected
     leaseEpoch: 0,           // 已见最大 epoch（fencing：捕获三元组中 epoch 前进即过期）
     leaseHeld: false,        // 自己当前是否持有（acquire 响应置位；事件/断连/错误清除）
     leasePending: false,     // auto 被 Lease 拒绝 → pendingRead 挂起（§6.3 标志）
@@ -56,7 +58,7 @@
   // ---------------------------------------------------------------
   var STRINGS = {
     zh: {
-      conn: "连接：", connOn: "已连接", connOff: "未连接", stat: "状态：",
+      conn: "连接：", connOn: "已连接", connConnecting: "连接中…", connOff: "已断开（重试中）", stat: "状态：",
       idle: "待机", playing: "朗读中", paused: "已暂停", error: "错误",
       h3: "当前阅读文本（页面内存，唯一权威）",
       empty: "（暂无文本：复制一段文字后会自动载入）",
@@ -95,7 +97,7 @@
       switchTo: "EN"
     },
     en: {
-      conn: "Connection: ", connOn: "Connected", connOff: "Disconnected", stat: "Status: ",
+      conn: "Connection: ", connOn: "Connected", connConnecting: "Connecting…", connOff: "Disconnected (retrying)", stat: "Status: ",
       idle: "Idle", playing: "Reading", paused: "Paused", error: "Error",
       h3: "Current text (page memory — single source of truth)",
       empty: "(No text yet — copy something and it will load automatically)",
@@ -301,8 +303,10 @@
     var connText = document.getElementById("connText");
     if (!connText) return;   // 骨架未建
 
-    connText.textContent = state.connected ? t("connOn") : t("connOff");
-    connText.className = state.connected ? "ok" : "dim";
+    connText.textContent = state.connState === "connected" ? t("connOn")
+      : (state.connState === "connecting" ? t("connConnecting") : t("connOff"));
+    connText.className = state.connState === "connected" ? "ok"
+      : (state.connState === "connecting" ? "warn" : "dim");
 
     var stText = document.getElementById("stateText");
     var label = { idle: t("idle"), playing: t("playing"), paused: t("paused"), error: t("error") }[state.readerState] || state.readerState;
@@ -920,6 +924,7 @@
 
     ClipRPC.onStateChange(function (s) {
       var wasConnected = state.connected;
+      state.connState = s;                              // §9.1 通道 A 三态原始值
       state.connected = (s === ClipRPC.State.CONNECTED);
       // §10.2 断连行（WS onclose 即触发，不等 Host 事件）：本地立即 stop
       // （显式安全动作，非维度合并）+ 作废在途 acquire；缓存 epoch 不得用于

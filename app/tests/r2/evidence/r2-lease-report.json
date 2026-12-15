@@ -8,72 +8,72 @@
                    {
                        "name":  "boot: test page connected and reported",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"boot\",\"t\":1797314683964,\"page\":\"r2-lease\",\"ws\":\"ok\"}"
+                       "detail":  "{\"scenario\":\"boot\",\"t\":1797319266864,\"page\":\"r2-lease\",\"ws\":\"ok\"}"
                    },
                    {
                        "name":  "T13: grant/release/re-grant ok + epoch strictly increasing",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"T13\",\"t\":1797314684192,\"ok\":true,\"acq1\":1,\"rel1\":2,\"acq2\":3}"
+                       "detail":  "{\"scenario\":\"T13\",\"t\":1797319266911,\"ok\":true,\"acq1\":1,\"rel1\":2,\"acq2\":3}"
                    },
                    {
                        "name":  "T32: grantedEpoch == preemptEpoch+1, order preempting\u003cgranted, ack ok",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"T32\",\"t\":1797314684373,\"ok\":true,\"preemptEpoch\":6,\"grantedEpoch\":7,\"epochPlusOne\":true,\"orderOk\":true,\"ackOk\":true}"
+                       "detail":  "{\"scenario\":\"T32\",\"t\":1797319267000,\"ok\":true,\"preemptEpoch\":6,\"grantedEpoch\":7,\"epochPlusOne\":true,\"orderOk\":true,\"ackOk\":true}"
                    },
                    {
                        "name":  "T36: auto rejected while held (owner set) and during preempting (owner null)",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"T36\",\"t\":1797314684387,\"ok\":true,\"autoRejectedWhileHeld\":true,\"autoRejectedDuringPreempt\":true}"
+                       "detail":  "{\"scenario\":\"T36\",\"t\":1797319267005,\"ok\":true,\"autoRejectedWhileHeld\":true,\"autoRejectedDuringPreempt\":true}"
                    },
                    {
                        "name":  "T34: timeout force-grant (\u003e=250ms) + late ack no rollback",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"T34\",\"t\":1797314684792,\"ok\":true,\"preemptEpoch\":10,\"grantedEpoch\":11,\"forceMs\":317,\"lateAckOk\":true,\"noRollback\":true}"
+                       "detail":  "{\"scenario\":\"T34\",\"t\":1797319267357,\"ok\":true,\"preemptEpoch\":10,\"grantedEpoch\":11,\"forceMs\":311,\"lateAckOk\":true,\"noRollback\":true}"
                    },
                    {
                        "name":  "T38: invalid acks idempotent-ok, no advance, valid ack completes",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"T38\",\"t\":1797314684848,\"ok\":true,\"preemptEpoch\":14,\"grantedEpoch\":15,\"invalidConnAckOk\":true,\"invalidEpochAckOk\":true,\"noAdvanceBeforeValid\":true,\"validAckCompleted\":true}"
+                       "detail":  "{\"scenario\":\"T38\",\"t\":1797319267411,\"ok\":true,\"preemptEpoch\":14,\"grantedEpoch\":15,\"invalidConnAckOk\":true,\"invalidEpochAckOk\":true,\"noAdvanceBeforeValid\":true,\"validAckCompleted\":true}"
                    },
                    {
                        "name":  "T39: forged release ok but holder unaffected, epoch unchanged",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"T39\",\"t\":1797314684893,\"ok\":true,\"forgedOk\":true,\"holderUnaffected\":true,\"epochUnchanged\":true,\"realReleaseEpoch\":18}"
+                       "detail":  "{\"scenario\":\"T39\",\"t\":1797319267445,\"ok\":true,\"forgedOk\":true,\"holderUnaffected\":true,\"epochUnchanged\":true,\"realReleaseEpoch\":18}"
                    },
                    {
                        "name":  "DISC-REVOKE: disconnected event at acqEpoch+1, lease reacquirable",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"DISC-REVOKE\",\"t\":1797314684942,\"ok\":true,\"acqEpoch\":19,\"disconnectedEpoch\":20,\"reacquired\":true}"
+                       "detail":  "{\"scenario\":\"DISC-REVOKE\",\"t\":1797319267474,\"ok\":true,\"acqEpoch\":19,\"disconnectedEpoch\":20,\"reacquired\":true}"
                    },
                    {
                        "name":  "DISC-PREEMPT: grant via disconnect faster than 300ms timeout",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"DISC-PREEMPT\",\"t\":1797314684990,\"ok\":true,\"preemptEpoch\":24,\"grantedEpoch\":25,\"ms\":6,\"viaDisconnect\":true}"
+                       "detail":  "{\"scenario\":\"DISC-PREEMPT\",\"t\":1797319267509,\"ok\":true,\"preemptEpoch\":24,\"grantedEpoch\":25,\"ms\":7,\"viaDisconnect\":true}"
                    },
                    {
                        "name":  "T31: replay after reconnect, confirm, refresh no-replay, bad-pageid, unbound rejected",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"T31\",\"t\":1797314686245,\"ok\":true,\"seq\":27,\"replayApplied\":true,\"confirmed\":true,\"refreshNoReplay\":true,\"badPageid\":true,\"unboundRejected\":true,\"unifiedSeq\":true}"
+                       "detail":  "{\"scenario\":\"T31\",\"t\":1797319269251,\"ok\":true,\"seq\":27,\"replayApplied\":true,\"confirmed\":true,\"refreshNoReplay\":true,\"badPageid\":true,\"unboundRejected\":true,\"unifiedSeq\":true}"
                    },
                    {
                        "name":  "T33: final text = last triggered import, late R1 accounting-only, injection ok",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"T33\",\"t\":1797314686665,\"ok\":true,\"finalText\":\"CONTENT-B\",\"lateAccountedOnly\":true,\"feedback\":\"已导入 9 字\",\"injectionOk\":true}"
+                       "detail":  "{\"scenario\":\"T33\",\"t\":1797319269672,\"ok\":true,\"finalText\":\"CONTENT-B\",\"lateAccountedOnly\":true,\"feedback\":\"已导入 9 字\",\"injectionOk\":true}"
                    },
                    {
                        "name":  "T37: R1 timeout + late success accounted only, feedback stable, text = R2",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"T37\",\"t\":1797314691187,\"ok\":true,\"r1TimedOut\":true,\"r1Accounted\":true,\"feedbackStable\":true,\"finalText\":\"NEW-CONTENT\"}"
+                       "detail":  "{\"scenario\":\"T37\",\"t\":1797319274193,\"ok\":true,\"r1TimedOut\":true,\"r1Accounted\":true,\"feedbackStable\":true,\"finalText\":\"NEW-CONTENT\"}"
                    },
                    {
                        "name":  "MONO: epoch + seq strictly increasing over \u003e=10 lease.changed events",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"MONO\",\"t\":1797314691189,\"ok\":true,\"count\":26,\"epochMono\":true,\"seqMono\":true}"
+                       "detail":  "{\"scenario\":\"MONO\",\"t\":1797319274196,\"ok\":true,\"count\":26,\"epochMono\":true,\"seqMono\":true}"
                    },
                    {
                        "name":  "session completed: done(allOk=true), no fatal",
                        "ok":  true,
-                       "detail":  "{\"scenario\":\"done\",\"t\":1797314691191,\"allOk\":true}"
+                       "detail":  "{\"scenario\":\"done\",\"t\":1797319274199,\"allOk\":true}"
                    },
                    {
                        "name":  "host exit code 0",
@@ -129,13 +129,13 @@
     "records":  [
                     {
                         "scenario":  "boot",
-                        "t":  1797314683964,
+                        "t":  1797319266864,
                         "page":  "r2-lease",
                         "ws":  "ok"
                     },
                     {
                         "scenario":  "T13",
-                        "t":  1797314684192,
+                        "t":  1797319266911,
                         "ok":  true,
                         "acq1":  1,
                         "rel1":  2,
@@ -143,7 +143,7 @@
                     },
                     {
                         "scenario":  "T32",
-                        "t":  1797314684373,
+                        "t":  1797319267000,
                         "ok":  true,
                         "preemptEpoch":  6,
                         "grantedEpoch":  7,
@@ -153,24 +153,24 @@
                     },
                     {
                         "scenario":  "T36",
-                        "t":  1797314684387,
+                        "t":  1797319267005,
                         "ok":  true,
                         "autoRejectedWhileHeld":  true,
                         "autoRejectedDuringPreempt":  true
                     },
                     {
                         "scenario":  "T34",
-                        "t":  1797314684792,
+                        "t":  1797319267357,
                         "ok":  true,
                         "preemptEpoch":  10,
                         "grantedEpoch":  11,
-                        "forceMs":  317,
+                        "forceMs":  311,
                         "lateAckOk":  true,
                         "noRollback":  true
                     },
                     {
                         "scenario":  "T38",
-                        "t":  1797314684848,
+                        "t":  1797319267411,
                         "ok":  true,
                         "preemptEpoch":  14,
                         "grantedEpoch":  15,
@@ -181,7 +181,7 @@
                     },
                     {
                         "scenario":  "T39",
-                        "t":  1797314684893,
+                        "t":  1797319267445,
                         "ok":  true,
                         "forgedOk":  true,
                         "holderUnaffected":  true,
@@ -190,7 +190,7 @@
                     },
                     {
                         "scenario":  "DISC-REVOKE",
-                        "t":  1797314684942,
+                        "t":  1797319267474,
                         "ok":  true,
                         "acqEpoch":  19,
                         "disconnectedEpoch":  20,
@@ -198,16 +198,16 @@
                     },
                     {
                         "scenario":  "DISC-PREEMPT",
-                        "t":  1797314684990,
+                        "t":  1797319267509,
                         "ok":  true,
                         "preemptEpoch":  24,
                         "grantedEpoch":  25,
-                        "ms":  6,
+                        "ms":  7,
                         "viaDisconnect":  true
                     },
                     {
                         "scenario":  "T31",
-                        "t":  1797314686245,
+                        "t":  1797319269251,
                         "ok":  true,
                         "seq":  27,
                         "replayApplied":  true,
@@ -219,7 +219,7 @@
                     },
                     {
                         "scenario":  "T33",
-                        "t":  1797314686665,
+                        "t":  1797319269672,
                         "ok":  true,
                         "finalText":  "CONTENT-B",
                         "lateAccountedOnly":  true,
@@ -228,7 +228,7 @@
                     },
                     {
                         "scenario":  "T37",
-                        "t":  1797314691187,
+                        "t":  1797319274193,
                         "ok":  true,
                         "r1TimedOut":  true,
                         "r1Accounted":  true,
@@ -237,7 +237,7 @@
                     },
                     {
                         "scenario":  "MONO",
-                        "t":  1797314691189,
+                        "t":  1797319274196,
                         "ok":  true,
                         "count":  26,
                         "epochMono":  true,
@@ -245,7 +245,7 @@
                     },
                     {
                         "scenario":  "done",
-                        "t":  1797314691191,
+                        "t":  1797319274199,
                         "allOk":  true
                     }
                 ]
