@@ -6,6 +6,8 @@
 //   3. 100ms 窗口 pause/resume：speak() 提交次数=1 且 onstart=1（双指标断言，实施定义 4）
 //   4. 确定性触发旧 callback：捕获为 onend-stale 归属旧 rev，不污染新任务（实施定义 1）
 //   5. onerror 显式状态转移：网络错误立即退出 PLAYING 转为 ERROR，可再次发起
+//   6. 需求 2.2 R1：朗读中切换音色中断当前句续播，旧音色迟到回调 stale 隔离（T14 单元层）
+//   7. 需求 2.2 §4.3：not-allowed 终止任务清空队列，旧回调失效，可重新发起
 
 const assert = require("assert");
 const fs = require("fs");
@@ -291,6 +293,80 @@ async function runAll() {
     const u2 = mockSpeech.speakHistory[1];
     u2.onstart();
     assert.strictEqual(reader.metrics.onstartEvents, 1);
+  });
+
+  // 7. R1/T14（单元层）：朗读中切换音色 → 中断当前句、新音色续播；
+  //    旧音色迟到 onend 记为 stale、不推进新任务、不重复提交后续句子
+  await test("voice switch mid-play: restart current sentence, stale old voice callbacks", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t)
+    });
+    reader.setVoice({ voiceURI: "voice-A", name: "Voice A" });   // 待机时设置：不重启
+    reader.setText("第一句。第二句。");
+    reader.play();
+    await new Promise((r) => setTimeout(r, 120));
+    assert.strictEqual(mockSpeech.speakHistory.length, 1);
+    const uOld = mockSpeech.speakHistory[0];
+    assert.strictEqual(uOld.voice.voiceURI, "voice-A");
+    uOld.onstart();
+
+    // 朗读中切换音色（R1）：中断当前句，从当前句起用新音色续播
+    reader.setVoice({ voiceURI: "voice-B", name: "Voice B" });
+    const revAfter = reader.rev;
+    await new Promise((r) => setTimeout(r, 150));
+    assert.strictEqual(mockSpeech.speakHistory.length, 2, "新任务恰好补提交 1 次（当前句）");
+    const uNew = mockSpeech.speakHistory[1];
+    assert.strictEqual(uNew.text, "第一句。", "从当前句续播，不跳句");
+    assert.strictEqual(uNew.voice.voiceURI, "voice-B", "新音色开口");
+
+    // 旧音色迟到回调：必须记 stale，绝不推进新任务、绝不重复提交
+    const staleBefore = reader.metrics.staleEvents;
+    uOld.onend();
+    assert.strictEqual(reader.metrics.staleEvents, staleBefore + 1, "旧 onend 记为 stale");
+    assert.strictEqual(reader.currentIndex, 0, "新任务 currentIndex 不被旧回调推进");
+    await new Promise((r) => setTimeout(r, 150));
+    assert.strictEqual(mockSpeech.speakHistory.length, 2, "旧回调不触发任何额外提交");
+
+    // 新任务正常推进：仅 1 次后续提交（第二句），无重复
+    uNew.onstart();
+    uNew.onend();
+    await new Promise((r) => setTimeout(r, 150));
+    assert.strictEqual(mockSpeech.speakHistory.length, 3, "后续句子恰好提交 1 次");
+    assert.strictEqual(mockSpeech.speakHistory[2].text, "第二句。");
+    assert.strictEqual(mockSpeech.speakHistory[2].voice.voiceURI, "voice-B");
+  });
+
+  // 8. §4.3（单元层）：not-allowed → 立即终止任务并清空已排队后续句子；
+  //    旧回调全部失效（补读是唯一调度链），且可重新发起
+  await test("not-allowed terminates task: queue cleared, stale callbacks, restartable", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t)
+    });
+    reader.setText("一句。二句。三句。");
+    reader.play();
+    await new Promise((r) => setTimeout(r, 120));
+    assert.strictEqual(mockSpeech.speakHistory.length, 1);
+    const u = mockSpeech.speakHistory[0];
+
+    u.onerror({ error: "not-allowed" });
+    assert.strictEqual(reader.state, ClipReader.State.ERROR);
+    assert.strictEqual(reader.lastError, "not-allowed");
+
+    // 任务已终止：旧句的迟到 onend 不得推进队列，无任何新提交
+    u.onend();
+    assert.ok(reader.metrics.staleEvents >= 1, "终止后的旧回调记为 stale");
+    await new Promise((r) => setTimeout(r, 150));
+    assert.strictEqual(mockSpeech.speakHistory.length, 1, "后续句子提交 0 次（队列已清空）");
+
+    // 可再次发起（唤醒补读/手动重试共用同一起播入口）
+    reader.play();
+    await new Promise((r) => setTimeout(r, 150));
+    assert.strictEqual(mockSpeech.speakHistory.length, 2, "重新 play 可正常提交");
+    assert.strictEqual(reader.state, ClipReader.State.PLAYING);
   });
 
   console.log("\n==========================================");

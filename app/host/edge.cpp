@@ -1,6 +1,7 @@
 #include "edge.hpp"
 #include "minjson.hpp"
 #include "rpc.hpp"
+#include "server.hpp"
 #include "config.hpp"
 
 #include <windows.h>
@@ -58,6 +59,19 @@ std::wstring widenAscii(const std::string& s) {
 bool fileExistsW(const std::wstring& p) {
     DWORD a = GetFileAttributesW(p.c_str());
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// bug#1：profile 忙检测。Chromium 运行期间独占持有 <profile>\lockfile，
+// 以无共享方式打开返回 ERROR_SHARING_VIOLATION = 有 Edge 正在使用该 profile。
+// 文件不存在或可正常打开 = 空闲（Chromium 退出后残留文件不被持有）。
+// 与实验 stage22r 的实测结论一致（lockfile 独占打开在 Edge 运行时失败）。
+bool profileDirBusy(const std::wstring& dir) {
+    HANDLE h = CreateFileW((dir + L"\\lockfile").c_str(), GENERIC_READ, 0,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_SHARING_VIOLATION;
+    CloseHandle(h);
+    return false;
 }
 
 std::wstring envW(const wchar_t* name) {
@@ -301,7 +315,25 @@ bool edgeLaunch(const std::string& url, std::wstring& err) {
     if (local.empty()) { err = L"LOCALAPPDATA/APPDATA not set"; return false; }
     std::wstring clipDir = local + L"\\ClipRead";
     CreateDirectoryW(clipDir.c_str(), nullptr);
-    g_profileDir = clipDir + L"\\EdgeProfile";   // 独立 profile（不触碰用户日常 profile）
+
+    // bug#1：profile 忙检测 + 备选目录。已有 Edge 持有同一 profile 时，新进程会把
+    // 导航 handoff 给既有实例、新 root 在 ~1s 内退出 → 旧实现误判"启动成功"，主循环
+    // 随即结束（首启闪退）。备选 profile 的语音能力已实测与主 profile 完全一致
+    // （stage22r probe4：全新 profile 324 语音含 321 在线，朗读 onstart→onend 成功）。
+    static const wchar_t* kProfileNames[] = { L"EdgeProfile", L"EdgeProfile2",
+                                              L"EdgeProfile3" };
+    std::wstring chosen;
+    for (const wchar_t* name : kProfileNames) {
+        std::wstring cand = clipDir + L"\\" + name;
+        if (!profileDirBusy(cand)) { chosen = cand; break; }
+        serverLog(std::string("PROFILE_BUSY ") + utf8FromW(cand));
+    }
+    if (chosen.empty()) {
+        err = L"all ClipRead profile dirs are in use (EdgeProfile/EdgeProfile2/"
+              L"EdgeProfile3); close the other ClipRead window and retry";
+        return false;
+    }
+    g_profileDir = chosen;
 
     std::wstring wurl = widenAscii(url);
     std::wstring cmd = L"\"" + g_edgePath + L"\"";
@@ -380,6 +412,7 @@ bool edgeLaunch(const std::string& url, std::wstring& err) {
 }
 
 std::string edgeLaunchArgsSanitized() { return g_argsSan; }
+std::string edgeProfileDir()          { return utf8FromW(g_profileDir); }
 bool        edgeRootAlive()           { return rootAlive(); }
 unsigned long edgeRootPid()           { return g_rootPid; }
 std::string edgeRootCreateTimeIso()   { return ftIso(g_rootCreate); }

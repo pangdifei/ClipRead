@@ -21,6 +21,19 @@ h2 {
   margin: 0 0 12px;
   color: #fff;
 }
+/* 界面语言切换按钮（标题旁，中英互切） */
+.lang-toggle {
+  font-size: 11px;
+  padding: 2px 8px;
+  margin-left: 6px;
+  vertical-align: middle;
+  background: #3a3a42;
+  color: #c7c7cf;
+  border: 1px solid #555;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.lang-toggle:hover { background: #47474f; color: #fff; }
 h3 {
   font-size: 14px;
   margin: 0 0 8px;
@@ -40,6 +53,7 @@ h3 {
 .bad { color: #ff8f8f; }
 
 .error-bar {
+  display: none;            /* 默认隐藏（CSP style-src 禁内联 style 属性，改由 CSS 控制） */
   background: #3a2226;
   border: 1px solid #7a2f39;
   color: #ff9a9a;
@@ -55,21 +69,63 @@ h3 {
   border-radius: 6px;
   padding: 14px;
 }
-.text-preview {
+/* Stage 2.3 §5.1：阅读区顶部工具行（左侧标题，右侧导入按钮 + 反馈行） */
+.text-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.text-toolbar h3 { margin: 0; }
+.import-block {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+#btnImport {
+  font-size: 13px;
+  padding: 6px 14px;
+  background: #2f6fed;
+  color: #fff;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+#btnImport:hover { background: #3d7cf5; }
+#btnImport:disabled { background: #333; color: #777; cursor: default; }
+/* 导入反馈行（通道 B）：瞬时提示，成功 2s 消失、错误保留（§9.1） */
+.import-feedback {
+  font-size: 12px;
+  max-width: 340px;
+  text-align: right;
+}
+.import-feedback.ok { color: #7ede8a; }
+.import-feedback.dim { color: #8a8a92; }
+.import-feedback.bad { color: #ff8f8f; }
+/* Stage 2.3 §5.1：<pre> → <textarea>（原生编辑/选择/滚动；不引入 contenteditable） */
+.text-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
   font-family: Consolas, monospace;
   font-size: 13px;
   color: #e8e8ea;
   background: #141417;
-  padding: 10px;
+  border: 1px solid #333;
   border-radius: 4px;
+  padding: 10px;
+  min-height: 120px;
   max-height: 260px;
-  overflow-y: auto;
+  resize: vertical;
   white-space: pre-wrap;
   word-break: break-all;
   margin: 0 0 8px;
-  user-select: text;
-  cursor: text;
+  outline: none;
 }
+.text-input:focus { border-color: #555; }
+.text-input::placeholder { color: #8a8a92; font-style: italic; }
 .meta {
   font-size: 11px;
   color: #8a8a92;
@@ -117,6 +173,60 @@ h3 {
   border-radius: 4px;
   padding: 5px;
   font-size: 12px;
+}
+.ctl-label select:disabled { color: #777; cursor: default; }
+/* Stage 2 需求 1：语言单选 + 语音提示 */
+.lang-group {
+  display: inline-flex;
+  gap: 12px;
+}
+.lang-group label {
+  font-size: 13px;
+  color: #a9a9b2;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.lang-group input { accent-color: #2f6fed; }
+.voice-hint {
+  display: none;            /* 默认隐藏，updateView 按提示内容显示 */
+  font-style: italic;
+  color: #ffd479;
+  font-size: 12px;
+  width: 100%;
+  margin: 0;
+}
+/* Stage 2 需求 2.2：及时语音开关（三态视觉）与 D3 待唤醒提示（独立元素） */
+.timely-block {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+}
+.timely-row {
+  font-size: 13px;
+  color: #6f6f78;            /* OFF：置灰（默认态） */
+  cursor: pointer;
+  user-select: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.timely-row input { accent-color: #2f6fed; }
+.timely-row.on { color: #7ede8a; }   /* ON：高亮 */
+.timely-hint {
+  display: none;            /* 默认隐藏，updateView 按开关+激活态显示 */
+  width: 100%;
+  margin: 0;
+  font-size: 12px;
+  color: #ffd479;
+  background: #2c2a20;
+  border: 1px solid #55492a;
+  border-radius: 6px;
+  padding: 7px 10px;
 }
 .metrics {
   margin-top: 12px;

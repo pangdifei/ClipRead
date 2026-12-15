@@ -55,6 +55,7 @@
     this.onSentence = options.onSentence || null;
     this.onStaleCallback = options.onStaleCallback || null;   // stale 回调监控通知
     this.onSpeakSubmit = options.onSpeakSubmit || null;       // speak() 提交监控通知
+    this.onSpeakStart = options.onSpeakStart || null;         // utterance onstart（当前任务，非 stale）
 
     this.state = State.IDLE;
     this.rev = 0;                     // 单调递增的任务版本号
@@ -89,7 +90,35 @@
     }
   };
 
-  Reader.prototype.setVoice = function (v) { this.voice = v; };
+  // R1 音色联动：朗读中切换音色 → 中断当前句，从当前句起用新音色续播。
+  // 新 rev 使旧音色的迟到 onend/onerror 全部记为 stale：绝不推进新任务、
+  // 绝不重复提交后续句子（T14 断言，不只验证新音色开口）。
+  // 音色未实际变化（URI 相同）不重启——刷新/清单变化不应打断朗读。
+  function voiceKey(v) { return v ? String(v.voiceURI || v.name || "") : ""; }
+
+  Reader.prototype.setVoice = function (v) {
+    var changed = voiceKey(v) !== voiceKey(this.voice);
+    this.voice = v;
+    if (!changed) return;
+    if (this.state !== State.PLAYING) return;   // 待机/暂停：下一句（或恢复后当前句）自然使用新音色
+    if (!this.speech || !this.sentences || this.sentences.length === 0) return;
+
+    var self = this;
+    var taskRev = ++this.rev;                   // 作废旧音色任务的全部回调
+    this.clearPendingTimer();
+    if (this.speech.cancel) this.speech.cancel();
+    this.submittedInTask = 0;                   // 本任务重新计数（pause/resume 重排队依赖）
+    this.isPendingStart = true;
+    var idx = Math.min(Math.max(this.currentIndex, 0), this.sentences.length - 1);
+    // 沿用 P0-4：cancel 后延迟 100ms 提交，避免与 cancel 竞争
+    this.pendingTimer = setTimeout(function () {
+      self.pendingTimer = null;
+      self.isPendingStart = false;
+      if (self.rev === taskRev && self.state === State.PLAYING) {
+        self.speakSentence(taskRev, idx);
+      }
+    }, 100);
+  };
   Reader.prototype.setRate = function (r) { this.rate = r; };
   Reader.prototype.setPitch = function (p) { this.pitch = p; };
   Reader.prototype.setVolume = function (v) { this.volume = v; };
@@ -160,6 +189,9 @@
         return;
       }
       self.metrics.onstartEvents++;
+      if (typeof self.onSpeakStart === "function") {
+        try { self.onSpeakStart(taskRev, index); } catch (e) {}
+      }
     };
 
     u.onend = function () {
@@ -196,6 +228,14 @@
       }
 
       // 真实错误（如 network、synthesis-failed、not-allowed）：显式退出朗读态转移至 ERROR
+      // §4.3（需求 2.2）：not-allowed → 立即终止当前任务并清空已排队的后续句子，
+      // 确保唤醒后的补读是唯一调度链（旧任务残余句子不得与补读竞争）。
+      if (errStr === "not-allowed") {
+        self.rev++;
+        self.clearPendingTimer();
+        self.isPendingStart = false;
+        if (self.speech && self.speech.cancel) self.speech.cancel();
+      }
       self.setState(State.ERROR, errStr);
     };
 
@@ -232,17 +272,20 @@
     var self = this;
     var taskRev = this.rev;
 
-    // 如果当前任务从未提交过（即被 pause 拦截在排队窗口中），则重新排队提交首句。
+    // 如果当前任务从未提交过（即被 pause 拦截在排队窗口中），则重新排队提交当前句。
     // 注意：必须用「本任务」计数 submittedInTask，而不是全局累计 speakCalls ——
     // 否则同一会话中此前的任务提交过之后，本分支会永远不可达（集成测试暴露的真实缺陷）。
-    if (this.submittedInTask === 0 && this.currentIndex === 0) {
+    // 需求 2.2 R1：音色切换重启后 currentIndex 可能非 0（中断续播），按 currentIndex 重排队。
+    if (this.submittedInTask === 0) {
+      var requeueIdx = Math.min(Math.max(this.currentIndex, 0),
+                                Math.max(this.sentences.length - 1, 0));
       this.isPendingStart = true;
       this.clearPendingTimer();
       this.pendingTimer = setTimeout(function () {
         self.pendingTimer = null;
         self.isPendingStart = false;
         if (self.rev === taskRev && self.state === State.PLAYING) {
-          self.speakSentence(taskRev, 0);
+          self.speakSentence(taskRev, requeueIdx);
         }
       }, 100);
       return;

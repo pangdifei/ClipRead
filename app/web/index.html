@@ -28,9 +28,15 @@
       var sReader = document.createElement("script");
       sReader.src = "/js/reader.js?token=" + token;
       sReader.onload = function () {
-        var sApp = document.createElement("script");
-        sApp.src = "/js/app.js?token=" + token;
-        document.head.appendChild(sApp);
+        // Stage 2.3 §4.2：导入协议状态机先于 app.js（app.js boot 即创建实例）
+        var sImport = document.createElement("script");
+        sImport.src = "/js/import.js?token=" + token;
+        sImport.onload = function () {
+          var sApp = document.createElement("script");
+          sApp.src = "/js/app.js?token=" + token;
+          document.head.appendChild(sApp);
+        };
+        document.head.appendChild(sImport);
       };
       document.head.appendChild(sReader);
     };
@@ -43,6 +49,6 @@
 </script>
 </head>
 <body>
-<div id="app">ClipRead 正在启动…</div>
+<div id="app">ClipRead …</div>
 </body>
 </html>

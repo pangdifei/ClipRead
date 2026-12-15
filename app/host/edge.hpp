@@ -24,6 +24,9 @@ bool  edgeLaunch(const std::string& url, std::wstring& err);
 // 最近一次启动参数（URL 的 #fragment 已剥离，绝不含会话令牌）
 std::string edgeLaunchArgsSanitized();
 
+// 最近一次 launch 实际使用的 profile 目录（含忙检测后的备选；未 launch 时为空）
+std::string edgeProfileDir();
+
 // 根进程存活（经句柄核验）
 bool  edgeRootAlive();
 unsigned long edgeRootPid();

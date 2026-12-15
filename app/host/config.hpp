@@ -7,6 +7,11 @@ struct AppConfig {
     // 语音偏好（页面经 config.get/set RPC 读写）
     std::string voiceURI;        // 空 = 使用默认语音
     double      rate = 1.0;
+    // Stage 2 需求 2.2：及时语音（自动朗读）开关——仅偏好布尔，绝不存阅读文本。
+    // 默认 false：新安装/无字段/读取失败一律关，用户打开才持久化 true（opt-in 原则）
+    bool timelyVoice = false;
+    // 界面语言偏好（"zh" | "en"，默认中文）——仅 UI 偏好，不涉阅读内容
+    std::string uiLang = "zh";
     // 窗口位置（宿主启动/关闭时读写）
     bool hasWindow = false;
     int  winLeft   = 100;

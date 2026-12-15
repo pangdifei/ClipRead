@@ -1,0 +1,237 @@
+
+########## run 2026-12-14T12:28:31.630Z ##########
+[2026-12-14T12:28:31.632Z] setup: 清理旧的 ClipRead-profile Edge / clipread_host …
+[2026-12-14T12:28:32.775Z] setup: 启动实验静态服务器 127.0.0.1:8931
+[2026-12-14T12:28:32.776Z] setup: 启动实例1 Edge (profile=C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile, cdp=9331)
+[2026-12-14T12:28:35.170Z]   {"Browser":"Edg/159.0.4402.55","File-Path-Style":"windows","Protocol-Version":"1.3","User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0","V8-Version":"15.9.17.4","WebKit-Version":"537.36 (@981554cd2b984e60274c04a
+[2026-12-14T12:28:37.607Z] 
+=== A: Edge 全新启动 + 普通 Tab 打开 ClipRead（基准） ===
+[2026-12-14T12:28:49.873Z] SCENARIO ERROR: Error: lab page did not initialize: http://127.0.0.1:8931/tts-lab.html?role=clipread&label=A
+    at openTab (file:///C:/py--projects/ClipRead/app/tests/stage22r/drive.mjs:186:18)
+    at async file:///C:/py--projects/ClipRead/app/tests/stage22r/drive.mjs:305:16
+    at async scenario (file:///C:/py--projects/ClipRead/app/tests/stage22r/drive.mjs:274:9)
+    at async main (file:///C:/py--projects/ClipRead/app/tests/stage22r/drive.mjs:304:20)
+[2026-12-14T12:28:50.944Z]   step ok : process-evidence 
+[2026-12-14T12:28:50.947Z] A -> evidence/A.json  key=null
+[2026-12-14T12:28:52.022Z] 
+===== 汇总 =====
+[2026-12-14T12:28:52.024Z]  A: null
+[2026-12-14T12:28:52.025Z] evidence/summary.json written
+[2026-12-14T12:28:53.279Z] cleanup done
+
+########## run 2026-12-14T12:30:12.816Z ##########
+[2026-12-14T12:30:12.818Z] setup: 清理旧的 ClipRead-profile Edge / clipread_host …
+[2026-12-14T12:30:14.112Z] setup: 启动实验静态服务器 127.0.0.1:8931
+[2026-12-14T12:30:14.113Z] setup: 启动实例1 Edge (profile=C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile, cdp=9331)
+[2026-12-14T12:30:16.245Z]   {"Browser":"Edg/159.0.4402.55","File-Path-Style":"windows","Protocol-Version":"1.3","User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0","V8-Version":"15.9.17.4","WebKit-Version":"537.36 (@981554cd2b984e60274c04a
+[2026-12-14T12:30:18.315Z] 
+=== A: Edge 全新启动 + 普通 Tab 打开 ClipRead（基准） ===
+[2026-12-14T12:30:21.125Z]   step ok : front+focus {"focus":true,"raised":null}
+[2026-12-14T12:30:21.133Z]   step ok : wait-voices [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:30:21.135Z] SCENARIO ERROR: TypeError: Cannot read properties of undefined (reading 'results')
+    at file:///C:/py--projects/ClipRead/app/tests/stage22r/drive.mjs:317:9
+    at async scenario (file:///C:/py--projects/ClipRead/app/tests/stage22r/drive.mjs:283:9)
+    at async main (file:///C:/py--projects/ClipRead/app/tests/stage22r/drive.mjs:313:20)
+[2026-12-14T12:30:22.180Z]   step ok : process-evidence 
+[2026-12-14T12:30:22.184Z] A -> evidence/A.json  key=null
+[2026-12-14T12:30:23.203Z] 
+===== 汇总 =====
+[2026-12-14T12:30:23.204Z]  A: null
+[2026-12-14T12:30:23.205Z] evidence/summary.json written
+[2026-12-14T12:30:24.721Z] cleanup done
+
+########## run 2026-12-14T12:30:49.236Z ##########
+[2026-12-14T12:30:49.238Z] setup: 清理旧的 ClipRead-profile Edge / clipread_host …
+[2026-12-14T12:30:50.222Z] setup: 启动实验静态服务器 127.0.0.1:8931
+[2026-12-14T12:30:50.224Z] setup: 启动实例1 Edge (profile=C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile, cdp=9331)
+[2026-12-14T12:30:52.281Z]   {"Browser":"Edg/159.0.4402.55","File-Path-Style":"windows","Protocol-Version":"1.3","User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0","V8-Version":"15.9.17.4","WebKit-Version":"537.36 (@981554cd2b984e60274c04a
+[2026-12-14T12:30:54.636Z] 
+=== A: Edge 全新启动 + 普通 Tab 打开 ClipRead（基准） ===
+[2026-12-14T12:30:57.294Z]   step ok : front+focus {"focus":true,"raised":null}
+[2026-12-14T12:30:57.303Z]   step ok : wait-voices [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:31:06.335Z]   step ok : speak-short {"id":1,"submittedAt":"2026-12-14T12:30:57.321Z","preState":{"role":"clipread","label":"A","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=A","ts":1797251457321,"vis":"visible","focus":true,"speaking":false,"paused":false,"pending":false,"voices":324},"events":[{"t":1797251457306,"perf":2466,"type":"speak-submit","detail":{"id":1,"len":11,"rate":1,"voice":"Microsoft Adri Online (Natu
+[2026-12-14T12:31:07.341Z]   step ok : process-evidence 
+[2026-12-14T12:31:07.345Z] A -> evidence/A.json  key="1-voices-but-cannot-start"
+[2026-12-14T12:31:08.373Z] 
+===== 汇总 =====
+[2026-12-14T12:31:08.374Z]  A: "1-voices-but-cannot-start"
+[2026-12-14T12:31:08.375Z] evidence/summary.json written
+[2026-12-14T12:31:09.599Z] cleanup done
+
+########## run 2026-12-14T12:32:08.430Z ##########
+[2026-12-14T12:32:08.431Z] setup: 清理旧的 ClipRead-profile Edge / clipread_host …
+[2026-12-14T12:32:09.467Z] setup: 启动实验静态服务器 127.0.0.1:8931
+[2026-12-14T12:32:09.468Z] setup: 启动实例1 Edge (profile=C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile, cdp=9331)
+[2026-12-14T12:32:11.640Z]   {"Browser":"Edg/159.0.4402.55","File-Path-Style":"windows","Protocol-Version":"1.3","User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0","V8-Version":"15.9.17.4","WebKit-Version":"537.36 (@981554cd2b984e60274c04a
+[2026-12-14T12:32:14.019Z] 
+=== A: Edge 全新启动 + 普通 Tab 打开 ClipRead（基准） ===
+[2026-12-14T12:32:16.615Z]   step ok : front+focus {"focus":true,"raised":null}
+[2026-12-14T12:32:16.623Z]   step ok : wait-voices [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:32:25.666Z]   step ok : speak-short {"id":1,"submittedAt":"2026-12-14T12:32:16.654Z","preState":{"role":"clipread","label":"A","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=A","ts":1797251536654,"vis":"visible","focus":true,"speaking":false,"paused":false,"pending":false,"voices":324},"events":[{"t":1797251536635,"perf":2513,"type":"speak-submit","detail":{"id":1,"len":11,"rate":1,"voice":"Microsoft 晓晓 Online (Natura
+[2026-12-14T12:32:26.734Z]   step ok : process-evidence 
+[2026-12-14T12:32:26.738Z] A -> evidence/A.json  key="1-voices-but-cannot-start"
+[2026-12-14T12:32:27.805Z] 
+===== 汇总 =====
+[2026-12-14T12:32:27.806Z]  A: "1-voices-but-cannot-start"
+[2026-12-14T12:32:27.807Z] evidence/summary.json written
+[2026-12-14T12:32:29.085Z] cleanup done
+
+########## run 2026-12-14T12:38:50.213Z ##########
+[2026-12-14T12:38:50.214Z] setup: 清理旧的 ClipRead-profile Edge / clipread_host …
+[2026-12-14T12:38:51.505Z] setup: 启动实验静态服务器 127.0.0.1:8931
+[2026-12-14T12:38:51.506Z] setup: 启动实例1 Edge (profile=C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile, cdp=9331)
+[2026-12-14T12:38:53.747Z]   {"Browser":"Edg/159.0.4402.55","File-Path-Style":"windows","Protocol-Version":"1.3","User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0","V8-Version":"15.9.17.4","WebKit-Version":"537.36 (@981554cd2b984e60274c04a
+[2026-12-14T12:38:56.024Z] 
+=== A: Edge 全新启动 + 普通 Tab 打开 ClipRead（基准） ===
+[2026-12-14T12:38:58.677Z]   step ok : front+focus {"focus":true,"raised":null}
+[2026-12-14T12:38:58.685Z]   step ok : wait-voices [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:39:13.013Z]   step ok : warm-up (真实手势) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:39:22.039Z]   step ok : speak-short {"id":3,"submittedAt":"2026-12-14T12:39:13.030Z","preState":{"role":"clipread","label":"A","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=A","ts":1797251953030,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797251953024,"perf":16889,"type":"speak-submit","detail":{"id":3,"len":11,"rate":1,"voic
+[2026-12-14T12:39:23.151Z]   step ok : process-evidence 
+[2026-12-14T12:39:23.159Z] A -> evidence/A.json  key="0-completed"
+[2026-12-14T12:39:23.160Z] 
+=== B: 普通网站朗读后暂停，再打开 ClipRead Tab ===
+[2026-12-14T12:39:25.770Z]   step ok : front+focus normal {"focus":true,"raised":null}
+[2026-12-14T12:39:25.781Z]   step ok : wait-voices normal [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:39:38.813Z]   step ok : warm-up normal (真实手势) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:39:45.846Z]   step ok : normal speak LONG {"id":3,"submittedAt":"2026-12-14T12:39:38.833Z","preState":{"role":"normal","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=B","ts":1797251978833,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797251978829,"perf":15573,"type":"speak-submit","detail":{"id":3,"len":266,"rate":1,"voice":
+[2026-12-14T12:39:46.561Z]   step ok : normal pause {"role":"normal","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=B","ts":1797251986561,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true}
+[2026-12-14T12:39:49.574Z]   step ok : front+focus clipread {"focus":true,"raised":null}
+[2026-12-14T12:39:49.582Z]   step ok : wait-voices clipread [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:40:04.288Z]   step ok : warm-up clipread (真实手势) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:40:13.385Z]   step ok : clipread speak SHORT (normal paused) {"id":3,"submittedAt":"2026-12-14T12:40:04.373Z","preState":{"role":"clipread","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=B","ts":1797252004373,"vis":"hidden","focus":false,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797252004353,"perf":17540,"type":"speak-submit","detail":{"id":3,"len":11,"rate":1,"voic
+[2026-12-14T12:40:14.651Z]   step ok : process-evidence 
+[2026-12-14T12:40:14.655Z] B -> evidence/B.json  key={"clip":"0-completed","normalAtSpeak":{"role":"normal","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=B","ts":1797251986568,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true}}
+[2026-12-14T12:40:14.657Z] 
+=== C: 普通网站正在朗读（不暂停），切到 ClipRead 朗读 ===
+[2026-12-14T12:40:16.174Z]   step ok : normal resume {"role":"normal","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=B","ts":1797252016173,"vis":"hidden","focus":false,"speaking":false,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true}
+[2026-12-14T12:40:17.883Z]   step ok : front clipread {"focus":true,"raised":null}
+[2026-12-14T12:40:26.909Z]   step ok : clipread speak SHORT (normal speaking) {"id":4,"submittedAt":"2026-12-14T12:40:17.897Z","preState":{"role":"clipread","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=B","ts":1797252017897,"vis":"hidden","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797252017892,"perf":31079,"type":"speak-submit","detail":{"id":4,"len":11,"rate":1,"voice
+[2026-12-14T12:40:27.980Z]   step ok : process-evidence 
+[2026-12-14T12:40:27.983Z] C -> evidence/C.json  key={"clip":"0-completed","normalAtSpeak":{"speaking":false,"paused":false},"normalErrors":[{"t":1797251989609,"perf":26353,"type":"onerror","detail":{"id":3,"at":1797251989609,"error":"interrupted"}}]}
+[2026-12-14T12:40:27.984Z] 
+=== D: 普通网站暂停 → 切回普通 Tab → 再切 ClipRead ===
+[2026-12-14T12:40:28.595Z]   step ok : normal pause {"role":"normal","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=B","ts":1797252028594,"vis":"hidden","focus":false,"speaking":false,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true}
+[2026-12-14T12:40:29.781Z]   step ok : front normal tab {"role":"normal","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=B","ts":1797252029780,"vis":"hidden","focus":true,"speaking":false,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true}
+[2026-12-14T12:40:31.302Z]   step ok : front clipread tab {"focus":true,"raised":null}
+[2026-12-14T12:40:40.336Z]   step ok : clipread speak SHORT {"id":5,"submittedAt":"2026-12-14T12:40:31.318Z","preState":{"role":"clipread","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=B","ts":1797252031318,"vis":"hidden","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797252031312,"perf":44499,"type":"speak-submit","detail":{"id":5,"len":11,"rate":1,"voice
+[2026-12-14T12:40:41.420Z]   step ok : process-evidence 
+[2026-12-14T12:40:41.423Z] D -> evidence/D.json  key={"clip":"0-completed"}
+[2026-12-14T12:40:41.426Z] 
+=== E: 同一 Edge 实例打开两个 ClipRead Tab ===
+[2026-12-14T12:40:43.030Z]   step ok : front E1 + voices [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:40:56.214Z]   step ok : warm-up E1 (真实手势) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:40:56.702Z]   step ok : front E2 + voices [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:41:09.728Z]   step ok : warm-up E2 (真实手势) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:41:10.708Z]   step ok : front E1 again true
+[2026-12-14T12:41:12.223Z]   step ok : E1 speak MED {"id":3,"stateWhileSpeaking":{"role":"clipread","label":"E1","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=E1","ts":1797252072222,"vis":"hidden","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true}}
+[2026-12-14T12:41:13.792Z]   step ok : front E2 {"focus":true,"raised":null}
+[2026-12-14T12:41:22.820Z]   step ok : E2 speak SHORT while E1 speaking {"id":3,"submittedAt":"2026-12-14T12:41:13.808Z","preState":{"role":"clipread","label":"E2","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=E2","ts":1797252073808,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797252073802,"perf":31735,"type":"speak-submit","detail":{"id":3,"len":11,"rate":1,"vo
+[2026-12-14T12:41:34.354Z]   step ok : E2 speak alone (after E1 finished) {"id":4,"submittedAt":"2026-12-14T12:41:25.346Z","preState":{"role":"clipread","label":"E2","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=E2","ts":1797252085346,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797252085342,"perf":43275,"type":"speak-submit","detail":{"id":4,"len":11,"rate":1,"vo
+[2026-12-14T12:41:35.409Z]   step ok : process-evidence 
+[2026-12-14T12:41:35.414Z] E -> evidence/E.json  key={"e1WhileE2Speaks":"3-started-then-error","e2WhileE1Speaks":"0-completed","e2Alone":"0-completed"}
+[2026-12-14T12:41:35.417Z] 
+=== F: 两个独立 Edge 进程：普通网站 vs ClipRead（对照） ===
+[2026-12-14T12:41:35.419Z]   启动实例2 Edge (profile=C:\Users\pdf\AppData\Local\ClipRead\stage22r-p2, cdp=9332)
+[2026-12-14T12:41:42.166Z]   step ok : front+focus F-normal {"focus":true,"raised":null}
+[2026-12-14T12:41:42.174Z]   step ok : wait-voices F-normal (instance2) [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:41:56.879Z]   step ok : warm-up F-normal (真实手势) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:42:03.900Z]   step ok : F-normal speak LONG {"id":3,"submittedAt":"2026-12-14T12:41:56.893Z","preState":{"role":"normal","label":"F","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=F","ts":1797252116893,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797252116889,"perf":18004,"type":"speak-submit","detail":{"id":3,"len":266,"rate":1,"voice":
+[2026-12-14T12:42:03.902Z] SCENARIO ERROR: TypeError: fetch failed
+    at node:internal/deps/undici/undici:15157:13
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async newTab (file:///C:/py--projects/ClipRead/app/tests/stage22r/drive.mjs:178:11)
+    at async openTab (file:///C:/py--projects/ClipRead/app/tests/stage22r/drive.mjs:185:13)
+    at async file:///C:/py--projects/ClipRead/app/tests/stage22r/drive.mjs:468:24
+    at async scenario (file:///C:/py--projects/ClipRead/app/tests/stage22r/drive.mjs:323:9)
+    at async main (file:///C:/py--projects/ClipRead/app/tests/stage22r/drive.mjs:456:20)
+[2026-12-14T12:42:04.949Z]   step ok : process-evidence 
+[2026-12-14T12:42:04.951Z] F -> evidence/F.json  key=null
+[2026-12-14T12:42:04.952Z] 
+=== G: 关闭普通网站朗读，ClipRead 重新尝试（资源释放） ===
+
+########## run 2026-12-14T12:54:09.479Z ##########
+[2026-12-14T12:54:09.482Z] setup: 清理旧的 ClipRead-profile Edge / clipread_host …
+[2026-12-14T12:54:10.536Z] setup: 启动实验静态服务器 127.0.0.1:8931
+[2026-12-14T12:54:10.537Z] setup: 启动实例1 Edge (profile=C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile, cdp=9331)
+[2026-12-14T12:54:12.909Z]   {"Browser":"Edg/159.0.4402.55","File-Path-Style":"windows","Protocol-Version":"1.3","User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0","V8-Version":"15.9.17.4","WebKit-Version":"537.36 (@981554cd2b984e60274c04a
+[2026-12-14T12:54:15.541Z] 
+=== A: Edge 全新启动 + 普通 Tab 打开 ClipRead（基准） ===
+[2026-12-14T12:54:18.880Z]   step ok : front+focus {"focus":true,"raised":null}
+[2026-12-14T12:54:18.891Z]   step ok : wait-voices [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:54:33.599Z]   step ok : warm-up (真实手势) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:54:42.618Z]   step ok : speak-short {"id":3,"submittedAt":"2026-12-14T12:54:33.610Z","preState":{"role":"clipread","label":"A","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=A","ts":1797252873610,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797252873607,"perf":17884,"type":"speak-submit","detail":{"id":3,"len":11,"rate":1,"voic
+[2026-12-14T12:54:43.702Z]   step ok : process-evidence 
+[2026-12-14T12:54:43.707Z] A -> evidence/A.json  key="0-completed"
+[2026-12-14T12:54:43.708Z] 
+=== B: 普通网站朗读后暂停，再打开 ClipRead Tab ===
+[2026-12-14T12:54:46.241Z]   step ok : front+focus normal {"focus":true,"raised":null}
+[2026-12-14T12:54:46.249Z]   step ok : wait-voices normal [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:54:59.301Z]   step ok : warm-up normal (真实手势) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:55:06.324Z]   step ok : normal speak LONG {"id":3,"submittedAt":"2026-12-14T12:54:59.316Z","preState":{"role":"normal","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=B","ts":1797252899316,"vis":"hidden","focus":false,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797252899311,"perf":15412,"type":"speak-submit","detail":{"id":3,"len":266,"rate":1,"voice":
+[2026-12-14T12:55:07.038Z]   step ok : normal pause {"role":"normal","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=B","ts":1797252907037,"vis":"hidden","focus":false,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true}
+[2026-12-14T12:55:12.055Z]   step ok : front+focus clipread {"focus":true,"raised":null}
+[2026-12-14T12:55:12.062Z]   step ok : wait-voices clipread [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:55:23.517Z]   step ok : warm-up clipread (真实手势) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:55:32.537Z]   step ok : clipread speak SHORT (normal paused) {"id":3,"submittedAt":"2026-12-14T12:55:23.531Z","preState":{"role":"clipread","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=B","ts":1797252923531,"vis":"hidden","focus":false,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797252923526,"perf":13874,"type":"speak-submit","detail":{"id":3,"len":11,"rate":1,"voic
+[2026-12-14T12:55:33.639Z]   step ok : process-evidence 
+[2026-12-14T12:55:33.643Z] B -> evidence/B.json  key={"clip":"0-completed","pauseState":{"speaking":true,"paused":false},"longUtteranceInterruptedByPause":false,"normalAtClipSpeak":{"speaking":true,"paused":false}}
+[2026-12-14T12:55:33.644Z] 
+=== C: 普通网站正在朗读（不暂停），切到 ClipRead 朗读 ===
+[2026-12-14T12:55:36.677Z]   step ok : normal ensure actually speaking {"speaking":true,"paused":false}
+[2026-12-14T12:55:38.241Z]   step ok : front clipread {"focus":true,"raised":null}
+[2026-12-14T12:55:47.277Z]   step ok : clipread speak SHORT (normal speaking) {"id":4,"events":[{"t":1797252938253,"perf":28601,"type":"speak-submit","detail":{"id":4,"len":11,"rate":1,"voice":"Microsoft 晓晓 Online (Natural) - Chinese (Mandarin, Simplified)","uri":"Microsoft 晓晓 Online (Natural) - Chinese (Mandarin, Simplified)","speakingBefore":false,"t0":1797252938253}},{"t":1797252939281,"perf":29629,"type":"onstart","detail":{"id":4,"at":1797252939281,"voice":"Microsoft 晓
+[2026-12-14T12:55:48.391Z]   step ok : process-evidence 
+[2026-12-14T12:55:48.393Z] C -> evidence/C.json  key={"clip":"0-completed","normalBeforeSpeaking":true,"normal400msAfterClipSpeak":{"speaking":false,"paused":false},"normalErrors":[{"t":1797252912090,"perf":28191,"type":"onerror","detail":{"id":3,"at":1797252912090,"error":"interrupted"}},{"t":1797252938254,"perf":54354,"type":"onerror","detail":{"id":4,"at":1797252938254,"error":"interrupted"}}]}
+[2026-12-14T12:55:48.394Z] 
+=== D: 普通网站暂停 → 切回普通 Tab → 再切 ClipRead ===
+[2026-12-14T12:55:49.000Z]   step ok : normal pause {"role":"normal","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=B","ts":1797252949000,"vis":"hidden","focus":false,"speaking":false,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true}
+[2026-12-14T12:55:50.231Z]   step ok : front normal tab {"role":"normal","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=B","ts":1797252950230,"vis":"visible","focus":true,"speaking":false,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true}
+[2026-12-14T12:55:51.812Z]   step ok : front clipread tab {"focus":true,"raised":null}
+[2026-12-14T12:56:00.831Z]   step ok : clipread speak SHORT {"id":5,"submittedAt":"2026-12-14T12:55:51.824Z","preState":{"role":"clipread","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=B","ts":1797252951824,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797252951821,"perf":42169,"type":"speak-submit","detail":{"id":5,"len":11,"rate":1,"voic
+[2026-12-14T12:56:01.938Z]   step ok : process-evidence 
+[2026-12-14T12:56:01.941Z] D -> evidence/D.json  key={"clip":"0-completed"}
+[2026-12-14T12:56:01.942Z] 
+=== E: 同一 Edge 实例打开两个 ClipRead Tab ===
+[2026-12-14T12:56:04.342Z]   step ok : front E1 + voices [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:56:17.405Z]   step ok : warm-up E1 (真实手势) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:56:17.886Z]   step ok : front E2 + voices [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:56:30.889Z]   step ok : warm-up E2 (真实手势) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:56:31.881Z]   step ok : front E1 again true
+[2026-12-14T12:56:33.397Z]   step ok : E1 speak MED {"id":3,"stateWhileSpeaking":{"role":"clipread","label":"E1","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=E1","ts":1797252993396,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true}}
+[2026-12-14T12:56:36.836Z]   step ok : front E2 {"focus":true,"raised":"raised"}
+[2026-12-14T12:56:45.868Z]   step ok : E2 speak SHORT while E1 speaking {"id":3,"submittedAt":"2026-12-14T12:56:36.850Z","preState":{"role":"clipread","label":"E2","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=E2","ts":1797252996850,"vis":"hidden","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797252996844,"perf":33890,"type":"speak-submit","detail":{"id":3,"len":11,"rate":1,"voi
+[2026-12-14T12:56:57.411Z]   step ok : E2 speak alone (after E1 finished) {"id":4,"submittedAt":"2026-12-14T12:56:48.399Z","preState":{"role":"clipread","label":"E2","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=E2","ts":1797253008399,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797253008395,"perf":45442,"type":"speak-submit","detail":{"id":4,"len":11,"rate":1,"vo
+[2026-12-14T12:56:58.472Z]   step ok : process-evidence 
+[2026-12-14T12:56:58.476Z] E -> evidence/E.json  key={"e1WhileE2Speaks":"3-started-then-error","e2WhileE1Speaks":"1-voices-but-cannot-start","e2Alone":"1-voices-but-cannot-start"}
+[2026-12-14T12:56:58.477Z] 
+=== F: 两个独立 Edge 进程：普通网站 vs ClipRead（对照） ===
+[2026-12-14T12:56:58.478Z]   启动实例2 Edge (profile=C:\Users\pdf\AppData\Local\ClipRead\stage22r-p2, cdp=9332)
+[2026-12-14T12:57:04.443Z]   step ok : front+focus F-normal {"focus":true,"raised":null}
+[2026-12-14T12:57:04.451Z]   step ok : wait-voices F-normal (instance2) [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:57:18.723Z]   step ok : warm-up F-normal (真实手势) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:57:25.745Z]   step ok : F-normal speak LONG {"id":3,"submittedAt":"2026-12-14T12:57:18.739Z","preState":{"role":"normal","label":"F","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=F","ts":1797253038739,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797253038735,"perf":17269,"type":"speak-submit","detail":{"id":3,"len":266,"rate":1,"voice":
+[2026-12-14T12:57:28.391Z]   step ok : front F-clip (instance1) {"focus":true,"raised":null}
+[2026-12-14T12:57:28.397Z]   step ok : wait-voices F-clip [{"name":"Microsoft Huihui - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Huihui - Chinese (Simplified, PRC)","local":true,"def":true},{"name":"Microsoft Kangkang - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Kangkang - Chinese (Simplified, PRC)","local":true,"def":false},{"name":"Microsoft Yaoyao - Chinese (Simplified, PRC)","lang":"zh-CN","uri":"Microsoft Yaoyao - Ch
+[2026-12-14T12:57:43.072Z]   step ok : warm-up F-clip (真实手势，另一进程朗读中) {"uaBeen":true,"verify":"0-completed","error":null}
+[2026-12-14T12:57:52.101Z]   step ok : F-clip speak SHORT (other process speaking) {"id":3,"submittedAt":"2026-12-14T12:57:43.086Z","preState":{"role":"clipread","label":"F","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=F","ts":1797253063086,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797253063081,"perf":17206,"type":"speak-submit","detail":{"id":3,"len":11,"rate":1,"voic
+[2026-12-14T12:57:54.133Z]   step ok : process-evidence 
+[2026-12-14T12:57:54.138Z] F -> evidence/F.json  key={"clip":"0-completed","instance2Voices":324,"roots":[{"pid":9252,"ppid":10784,"profile":"P1"},{"pid":25152,"ppid":10784,"profile":"P2"}]}
+[2026-12-14T12:57:54.139Z] 
+=== G: 关闭普通网站朗读，ClipRead 重新尝试（资源释放） ===
+[2026-12-14T12:57:55.151Z]   step ok : normal cancel {"role":"normal","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=normal&label=B","ts":1797253075150,"vis":"hidden","focus":false,"speaking":false,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true}
+[2026-12-14T12:57:56.744Z]   step ok : front clipread {"focus":true,"raised":null}
+[2026-12-14T12:58:05.770Z]   step ok : clipread speak SHORT (after normal cancelled) {"id":6,"submittedAt":"2026-12-14T12:57:56.757Z","preState":{"role":"clipread","label":"B","url":"http://127.0.0.1:8931/tts-lab.html?role=clipread&label=B","ts":1797253076757,"vis":"visible","focus":true,"speaking":true,"paused":false,"pending":false,"voices":324,"uaActive":false,"uaBeen":true},"events":[{"t":1797253076753,"perf":167101,"type":"speak-submit","detail":{"id":6,"len":11,"rate":1,"voi
+[2026-12-14T12:58:06.792Z]   step ok : process-evidence 
+[2026-12-14T12:58:06.795Z] G -> evidence/G.json  key={"clip":"0-completed"}
+[2026-12-14T12:58:07.833Z] 
+===== 汇总 =====
+[2026-12-14T12:58:07.834Z]  A: "0-completed"
+[2026-12-14T12:58:07.835Z]  B: {"clip":"0-completed","pauseState":{"speaking":true,"paused":false},"longUtteranceInterruptedByPause":false,"normalAtClipSpeak":{"speaking":true,"paused":false}}
+[2026-12-14T12:58:07.836Z]  C: {"clip":"0-completed","normalBeforeSpeaking":true,"normal400msAfterClipSpeak":{"speaking":false,"paused":false},"normalErrors":[{"t":1797252912090,"perf":28191,"type":"onerror","detail":{"id":3,"at":1797252912090,"error":"interrupted"}},{"t":1797252938254,"perf":54354,"type":"onerror","detail":{"id":4,"at":1797252938254,"error":"interrupted"}}]}
+[2026-12-14T12:58:07.837Z]  D: {"clip":"0-completed"}
+[2026-12-14T12:58:07.838Z]  E: {"e1WhileE2Speaks":"3-started-then-error","e2WhileE1Speaks":"1-voices-but-cannot-start","e2Alone":"1-voices-but-cannot-start"}
+[2026-12-14T12:58:07.839Z]  F: {"clip":"0-completed","instance2Voices":324,"roots":[{"pid":9252,"ppid":10784,"profile":"P1"},{"pid":25152,"ppid":10784,"profile":"P2"}]}
+[2026-12-14T12:58:07.840Z]  G: {"clip":"0-completed"}
+[2026-12-14T12:58:07.842Z] evidence/summary.json written
+[2026-12-14T12:58:09.277Z] cleanup done

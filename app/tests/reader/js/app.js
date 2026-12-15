@@ -1,5 +1,5 @@
 "use strict";
-// ClipRead 主界面（Stage 1 部分 4：阅读与语音层）
+// ClipRead 主界面（Stage 1 部分 4：阅读与语音层；Stage 2 需求 1：语音两级筛选）
 // 职责边界：
 //   - 页面内存文本是唯一权威阅读状态（剪贴板仅输入源）
 //   - 调度全部在 ClipReader（前端）；C++ Host 不参与句子级调度
@@ -14,13 +14,117 @@
     connected: false,
     text: "",
     readerState: "idle",       // idle | playing | paused | error
-    errorText: "",
+    errorKey: "",            // 错误文案 key（渲染经 t()，语言切换后自动跟随）
+    errorArg: "",
     sentenceIndex: 0,
     sentenceCount: 0,
     voices: [],
     voiceURI: "",
-    rate: 1.0
+    rate: 1.0,
+    // Stage 2 需求 1：语言单选（zh|en）；配置不存 lang，启动时从 voiceURI 推导一次
+    lang: "zh",
+    langResolved: false,     // 推导只执行一次，之后 lang 归用户所有
+    configLoaded: false,     // config.get 已返回（含失败）才允许推导
+    voiceHintKind: "",       // 提示生命周期（"config" 跨清单保留 / "list" 清单恢复即清除）
+    // ---- Stage 2 需求 2.2：及时语音（自动朗读）----
+    timelyVoice: false,      // 唯一持久化状态，默认关（config.get 严格恢复，仅字面 true 才开）
+    textRevision: 0,         // 文本版本计数：每次有效新文本到达递增（不比较字符串）
+    pendingRead: null,       // {revision} | null：待补读标记，绑定创建时的 textRevision
+    activation: (typeof navigator !== "undefined" && navigator.userActivation &&
+                 navigator.userActivation.hasBeenActive) ? "AWAKE" : "DORMANT",
+    autoTask: false,         // 当前朗读任务是否由自动路径发起（not-allowed 分流用）
+    pendingStart: null,      // R5 挂起的起播请求："auto" | "manual" | null（语音清单未就绪）
+    // 界面语言（"zh" | "en"，默认中文；config.get 严格恢复，经 config.set 持久化）
+    uiLang: "zh",
+    uiLangBuilt: "zh",       // 当前骨架所用语言（切换语言时按需重建）
+    voiceHintKey: "",        // 可见提示（按 key 存储，渲染时经 t() 取当前语言）
+    voiceHintArg: "",
+    // ---- Stage 2.3 §4.2/§5：显式导入协议（页面侧）----
+    pageId: newPageId(),     // 每次页面加载随机生成；随 sync 首次绑定该 WS 连接（F6）
+    lastEventSeq: 0          // 已见最大事件序号（lease.changed 与 clipboard.changed
+                             // 共用 Host 单调计数）——sync 对账确认位（§4.2 裁定 3）
   };
+
+  // ---------------------------------------------------------------
+  // 界面文案（中英双语；zh 文案与 Stage 1 逐字一致——测试断言依赖）
+  // ---------------------------------------------------------------
+  var STRINGS = {
+    zh: {
+      conn: "连接：", connOn: "已连接", connOff: "未连接", stat: "状态：",
+      idle: "待机", playing: "朗读中", paused: "已暂停", error: "错误",
+      h3: "当前阅读文本（页面内存，唯一权威）",
+      empty: "（暂无文本：复制一段文字后会自动载入）",
+      sentenceInfo: "共 {0} 句 · 当前第 {1} 句",
+      play: "朗读", pause: "暂停", resume: "继续", stop: "停止",
+      lang: "语言", langZh: "中文", langEn: "English", voice: "语音", rate: "语速",
+      timely: "及时语音",
+      timelyHint: "点击页面任意处启用自动朗读。尚未朗读的最新文本将在点击后开始播放。",
+      errUnknown: "发生未知错误，可点击「朗读」重试",
+      errNetwork: "网络不可用（{err}）。恢复网络后点击「朗读」重试",
+      errNotAllowed: "浏览器拒绝了播放（{err}）。请点击页面后重试",
+      errInterrupted: "朗读被中断（{err}）",
+      errGeneric: "朗读失败（{err}），可点击「朗读」重试",
+      hintLangUnsupported: "原语音语言不在支持范围，已切换为中文",
+      hintVoiceMissing: "原语音已不可用，已切换为中文默认语音",
+      hintNoZhVoices: "未检测到中文（zh-*）语音，已保留当前语音",
+      hintNoEnVoices: "未检测到 English（en-*）语音，已保留当前语音",
+      hintVoicesPending: "语音清单尚未就绪，就绪后将自动开始朗读",
+      // Stage 2.3 §9.3 导入通道（通道 B）文案——显示时由 import.js 内部
+      // zh 规范串经 feedbackKey() 映射到这些 key（与既有 STRINGS 同表管理）
+      importBtn: "导入剪贴板",
+      impPending: "导入中…",
+      impOk: "已导入 {n} 字",
+      impSame: "已导入 {n} 字（内容未变）",
+      impEmpty: "剪贴板为空，未导入",
+      impNonText: "剪贴板不是纯文本，未导入",
+      impBusy: "剪贴板被占用，请重试",
+      impTruncated: "文本过长，已截断导入（{n} 字）",
+      impNoConn: "导入失败：未连接 Host",
+      rpcFail: "ClipRPC 加载失败",
+      switchTo: "EN"
+    },
+    en: {
+      conn: "Connection: ", connOn: "Connected", connOff: "Disconnected", stat: "Status: ",
+      idle: "Idle", playing: "Reading", paused: "Paused", error: "Error",
+      h3: "Current text (page memory — single source of truth)",
+      empty: "(No text yet — copy something and it will load automatically)",
+      sentenceInfo: "{0} sentences · at {1}",
+      play: "Read", pause: "Pause", resume: "Resume", stop: "Stop",
+      lang: "Language", langZh: "Chinese", langEn: "English", voice: "Voice", rate: "Speed",
+      timely: "Timely Voice",
+      timelyHint: "Click anywhere on the page to enable auto-read. The latest text not yet read will start playing after you click.",
+      errUnknown: "Unknown error — click Read to retry",
+      errNetwork: "Network unavailable ({err}). Click Read after the network recovers",
+      errNotAllowed: "Browser blocked playback ({err}). Click the page and retry",
+      errInterrupted: "Reading interrupted ({err})",
+      errGeneric: "Reading failed ({err}) — click Read to retry",
+      hintLangUnsupported: "Previous voice language unsupported — switched to Chinese",
+      hintVoiceMissing: "Previous voice unavailable — switched to the Chinese default",
+      hintNoZhVoices: "No Chinese (zh-*) voices detected — current voice kept",
+      hintNoEnVoices: "No English (en-*) voices detected — current voice kept",
+      hintVoicesPending: "Voice list not ready — reading starts automatically once ready",
+      importBtn: "Import clipboard",
+      impPending: "Importing…",
+      impOk: "Imported {n} chars",
+      impSame: "Imported {n} chars (content unchanged)",
+      impEmpty: "Clipboard is empty — nothing imported",
+      impNonText: "Clipboard is not plain text — nothing imported",
+      impBusy: "Clipboard busy — try again",
+      impTruncated: "Text too long — imported truncated ({n} chars)",
+      impNoConn: "Import failed: not connected to Host",
+      rpcFail: "ClipRPC failed to load",
+      switchTo: "中文"
+    }
+  };
+
+  function t(key, arg) {
+    var d = STRINGS[state.uiLang] || STRINGS.zh;
+    var s = (d[key] !== undefined) ? d[key]
+          : (STRINGS.zh[key] !== undefined ? STRINGS.zh[key] : key);
+    if (arg !== undefined && arg !== null && arg !== "")
+      s = s.replace("{err}", String(arg));
+    return s;
+  }
 
   // ---------------------------------------------------------------
   // 阅读调度器（reader.js）：rev/回调闭包隔离、pause/resume 双指标、
@@ -29,29 +133,60 @@
   var reader = new ClipReader.Reader({
     onStateChange: function (s, err) {
       state.readerState = s;
-      state.errorText = (s === ClipReader.State.ERROR) ? formatError(err) : "";
+      var ea = (s === ClipReader.State.ERROR) ? errorKeyOf(err) : ["", ""];
+      state.errorKey = ea[0];
+      state.errorArg = ea[1];
+      // §3/§4.3：onerror:not-allowed 是激活态的事件最终权威（可覆盖探针）
+      if (s === ClipReader.State.ERROR && err && /not-allowed/i.test(String(err))) {
+        state.activation = "DORMANT";
+        if (state.autoTask) {
+          // 自动路径遭遇 not-allowed：终止任务+清队列（复用 reader 任务取消机制）、
+          // 记 pendingRead(当前 revision)、不报错不弹窗；唤醒后的补读是唯一调度链
+          state.autoTask = false;
+          state.pendingRead = { revision: state.textRevision };
+          reader.stop();          // 内部再触发 onStateChange(IDLE) → errorText 清空
+          return;
+        }
+      }
       updateView();
     },
     onSentence: function (idx, text) {
       state.sentenceIndex = idx;
       state.sentenceCount = reader.sentences.length;
       updateView();
+    },
+    // §3：utterance onstart → AWAKE（事件最终权威；与 not-allowed→DORMANT 对偶）
+    onSpeakStart: function () {
+      if (state.activation !== "AWAKE") {
+        state.activation = "AWAKE";
+        updateView();
+      }
     }
   });
   // 测试/诊断探针（产品逻辑不依赖）
   window.__CLIPREAD_READER__ = reader;
   window.__CLIPREAD_STATE__ = state;
 
-  function formatError(err) {
-    if (!err) return "发生未知错误，可点击「朗读」重试";
+  // Stage 2.3 §4.2/§10.3：导入状态机（与 tests/r2 门禁页共用同一份 import.js：
+  // requestId 关联、importOrder 最新触发权威、记账/反馈行分离、内容比较）
+  var imp = window.ClipImport ? ClipImport.create() : null;
+
+  // pageId：crypto.randomUUID 优先，回退到时间戳+随机（加载内单调唯一即可）
+  function newPageId() {
+    try {
+      if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+    } catch (e) { /* 回退 */ }
+    return "p-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+  }
+
+  // 返回 [文案 key, 原始错误]——按 key 存储，渲染经 t() 取当前界面语言
+  function errorKeyOf(err) {
+    if (!err) return ["errUnknown", ""];
     var s = String(err);
-    if (/synthesis-failed|network|network-error/i.test(s))
-      return "网络不可用（" + s + "）。恢复网络后点击「朗读」重试";
-    if (/not-allowed/i.test(s))
-      return "浏览器拒绝了播放（" + s + "）。请点击页面后重试";
-    if (/interrupted|canceled/i.test(s))
-      return "朗读被中断（" + s + "）";
-    return "朗读失败（" + s + "），可点击「朗读」重试";
+    if (/synthesis-failed|network|network-error/i.test(s)) return ["errNetwork", s];
+    if (/not-allowed/i.test(s)) return ["errNotAllowed", s];
+    if (/interrupted|canceled/i.test(s)) return ["errInterrupted", s];
+    return ["errGeneric", s];
   }
 
   // ---------------------------------------------------------------
@@ -63,31 +198,56 @@
   }
 
   function buildSkeleton() {
+    state.uiLangBuilt = state.uiLang;
     appEl.innerHTML =
       '<div class="clipread-box">' +
-      '  <h2>ClipRead</h2>' +
+      '  <h2>ClipRead <button id="btnUiLang" class="lang-toggle" data-action="uilang"' +
+      '    title="Switch language / 切换语言">' + t("switchTo") + '</button></h2>' +
       '  <div class="status-row">' +
-      '    <span>连接：<strong id="connText" class="dim">未连接</strong></span>' +
+      '    <span>' + t("conn") + '<strong id="connText" class="dim">' + t("connOff") + '</strong></span>' +
       '    <span class="sep">·</span>' +
-      '    <span>状态：<strong id="stateText" class="dim">待机</strong></span>' +
+      '    <span>' + t("stat") + '<strong id="stateText" class="dim">' + t("idle") + '</strong></span>' +
       '  </div>' +
-      '  <div id="errorBar" class="error-bar" style="display:none"></div>' +
+      '  <div id="errorBar" class="error-bar"></div>' +
       '  <div class="content-box">' +
-      '    <h3>当前阅读文本（页面内存，唯一权威）</h3>' +
-      '    <pre id="requestText" class="text-preview">（暂无文本：复制一段文字后会自动载入）</pre>' +
-      '    <div id="sentenceInfo" class="meta">共 0 句 · 当前第 0 句</div>' +
+      // Stage 2.3 §5.1：顶部右侧 [导入剪贴板] + 导入反馈行（通道 B）
+      '    <div class="text-toolbar">' +
+      '      <h3>' + t("h3") + '</h3>' +
+      '      <span class="import-block">' +
+      '        <button id="btnImport" data-action="import">' + t("importBtn") + '</button>' +
+      '        <span id="importFeedback" class="import-feedback"></span>' +
+      '      </span>' +
+      '    </div>' +
+      // §5.1：<pre> → <textarea>（可编辑、可滚动；textarea 是 state.text 的视图+编辑入口）
+      '    <textarea id="requestText" class="text-input" spellcheck="false"' +
+      '      placeholder="' + esc(t("empty")) + '"></textarea>' +
+      '    <div id="sentenceInfo" class="meta">' + t("sentenceInfo").replace("{0}", "0").replace("{1}", "0") + '</div>' +
       '  </div>' +
       '  <div class="controls">' +
-      '    <button id="btnPlay" data-action="play">朗读</button>' +
-      '    <button id="btnPause" data-action="pause" class="secondary">暂停</button>' +
-      '    <button id="btnStop" data-action="stop" class="secondary">停止</button>' +
-      '    <label class="ctl-label">语音 ' +
+      '    <button id="btnPlay" data-action="play">' + t("play") + '</button>' +
+      '    <button id="btnPause" data-action="pause" class="secondary">' + t("pause") + '</button>' +
+      '    <button id="btnStop" data-action="stop" class="secondary">' + t("stop") + '</button>' +
+      '    <span class="ctl-label">' + t("lang") +
+      '      <span class="lang-group">' +
+      '        <label><input type="radio" name="voiceLang" value="zh" checked> ' + t("langZh") + '</label>' +
+      '        <label><input type="radio" name="voiceLang" value="en"> ' + t("langEn") + '</label>' +
+      '      </span>' +
+      '    </span>' +
+      '    <label class="ctl-label">' + t("voice") + ' ' +
       '      <select id="selVoice"></select>' +
       '    </label>' +
-      '    <label class="ctl-label">语速 ' +
+      '    <label class="ctl-label">' + t("rate") + ' ' +
       '      <input id="inpRate" type="range" min="0.5" max="2" step="0.1" value="1">' +
       '      <span id="rateVal">1.0x</span>' +
       '    </label>' +
+      // Stage 2 需求 2.2：及时语音开关（默认关）+ D3 待唤醒提示（独立元素，不复用 voiceHint）
+      '    <div class="timely-block">' +
+      '      <label class="timely-row" data-timely="1">' +
+      '        <input id="chkTimely" type="checkbox" data-timely="1"> ' + t("timely") +
+      '      </label>' +
+      '      <p id="timelyHint" class="timely-hint">' + t("timelyHint") + '</p>' +
+      '    </div>' +
+      '    <p id="voiceHint" class="voice-hint"></p>' +
       '  </div>' +
       '  <div id="metricsText" class="metrics">speak 0 · onstart 0 · onend 0 · onerror 0 · stale 0</div>' +
       '</div>';
@@ -98,39 +258,65 @@
     var connText = document.getElementById("connText");
     if (!connText) return;   // 骨架未建
 
-    connText.textContent = state.connected ? "已连接" : "未连接";
+    connText.textContent = state.connected ? t("connOn") : t("connOff");
     connText.className = state.connected ? "ok" : "dim";
 
     var stText = document.getElementById("stateText");
-    var label = { idle: "待机", playing: "朗读中", paused: "已暂停", error: "错误" }[state.readerState] || state.readerState;
+    var label = { idle: t("idle"), playing: t("playing"), paused: t("paused"), error: t("error") }[state.readerState] || state.readerState;
     stText.textContent = label;
     stText.className = state.readerState === "playing" ? "ok"
       : (state.readerState === "error" ? "bad"
       : (state.readerState === "paused" ? "warn" : "dim"));
 
     var errBar = document.getElementById("errorBar");
-    if (state.errorText) {
+    if (state.errorKey) {
       errBar.style.display = "block";
-      errBar.textContent = state.errorText;
+      errBar.textContent = t(state.errorKey, state.errorArg);
     } else {
       errBar.style.display = "none";
       errBar.textContent = "";
     }
 
     var reqText = document.getElementById("requestText");
-    if (state.text) {
-      if (reqText.textContent !== state.text) reqText.textContent = state.text;
-    } else {
-      reqText.textContent = "（暂无文本：复制一段文字后会自动载入）";
+    if (reqText) {
+      // §5.1：textarea 是 state.text 的视图——导入整体替换；编辑时二者相等 → 不写回（光标不跳）
+      var want = state.text || "";
+      if (reqText.value !== want) reqText.value = want;
     }
 
+    renderImportFeedback();
+
     document.getElementById("sentenceInfo").textContent =
-      "共 " + state.sentenceCount + " 句 · 当前第 " + (state.sentenceCount ? state.sentenceIndex + 1 : 0) + " 句";
+      t("sentenceInfo").replace("{0}", String(state.sentenceCount))
+                       .replace("{1}", String(state.sentenceCount ? state.sentenceIndex + 1 : 0));
 
     var btnPause = document.getElementById("btnPause");
-    btnPause.textContent = state.readerState === "paused" ? "继续" : "暂停";
+    btnPause.textContent = state.readerState === "paused" ? t("resume") : t("pause");
     btnPause.setAttribute("data-action", state.readerState === "paused" ? "resume" : "pause");
     document.getElementById("btnPlay").disabled = !state.text;
+
+    // 及时语音三态视觉（内部 = 布尔开关 × 激活态；提示仅 ON·待唤醒出现）
+    var chkT = document.getElementById("chkTimely");
+    if (chkT) {
+      chkT.checked = state.timelyVoice === true;
+      var row = chkT.parentNode;
+      if (row && row.classList) {
+        if (state.timelyVoice === true) row.classList.add("on");
+        else row.classList.remove("on");
+      }
+    }
+    var tHint = document.getElementById("timelyHint");
+    if (tHint)
+      tHint.style.display = (state.timelyVoice === true && state.activation === "DORMANT")
+        ? "block" : "none";
+
+    // 需求 1 语音提示：按 key 渲染（语言切换后自动跟随当前语言）
+    var vh = document.getElementById("voiceHint");
+    if (vh) {
+      var htxt = state.voiceHintKey ? t(state.voiceHintKey, state.voiceHintArg) : "";
+      vh.style.display = htxt ? "block" : "none";
+      vh.textContent = htxt;
+    }
 
     var m = reader.metrics;
     document.getElementById("metricsText").textContent =
@@ -140,16 +326,110 @@
   }
 
   // ---------------------------------------------------------------
-  // 语音列表与配置（仅语音偏好 + 语速；无内容数据）
+  // Stage 2.3 §9.1/§9.3：导入反馈行（通道 B）
+  //   - import.js 内部以 zh 规范串记账（与 tests/r2 门禁共用同一份文件）；
+  //     显示时映射到 STRINGS key 再经 t() 渲染 → 中英双语同表管理
+  //   - 成功类提示 2s 后消失；错误保留至下次导入（§9.1 瞬时提示规则）
+  //   - 反馈行只反映"最新触发"的请求（import.js 按 importOrder 隔离，
+  //     迟到请求只记账不改显示——§10.3 请求结果/反馈行分离）
   // ---------------------------------------------------------------
-  function pickPreferredVoice(voices) {
+  var fbLast = "", fbHidden = false, fbTimer = null;
+
+  // import.js 内部规范串 → [STRINGS key, {n} 参数或 null]
+  function feedbackKey(raw) {
+    var m;
+    if (raw === "导入中…") return ["impPending", null];
+    if ((m = /^已导入 (\d+) 字（内容未变）$/.exec(raw))) return ["impSame", m[1]];
+    if ((m = /^已导入 (\d+) 字$/.exec(raw))) return ["impOk", m[1]];
+    if ((m = /^已截断（(\d+) 字）$/.exec(raw))) return ["impTruncated", m[1]];
+    if (raw === "剪贴板为空") return ["impEmpty", null];
+    if (raw === "不是纯文本") return ["impNonText", null];
+    if (raw === "被占用，请重试" || raw === "剪贴板被占用") return ["impBusy", null];
+    if (raw === "导入失败：未连接 Host") return ["impNoConn", null];
+    return null;
+  }
+
+  function renderImportFeedback() {
+    var el = document.getElementById("importFeedback");
+    if (!el) return;
+    var raw = imp ? imp.getFeedback() : "";
+    if (raw !== fbLast) {
+      fbLast = raw;
+      fbHidden = false;
+      if (fbTimer) { clearTimeout(fbTimer); fbTimer = null; }
+      // 成功类（已导入/已截断）= 瞬时提示：2s 后隐藏；错误与"导入中…"保留
+      if (raw && /^(已导入|已截断)/.test(raw)) {
+        fbTimer = setTimeout(function () {
+          fbTimer = null;
+          fbHidden = true;
+          var e2 = document.getElementById("importFeedback");
+          if (e2) { e2.textContent = ""; e2.className = "import-feedback"; }
+        }, 2000);
+      }
+    }
+    if (fbHidden || !raw) {
+      el.textContent = "";
+      el.className = "import-feedback";
+      return;
+    }
+    var k = feedbackKey(raw);
+    var disp = k ? t(k[0]).replace("{n}", k[1] === null ? "" : k[1]) : raw;
+    el.textContent = disp;
+    el.className = "import-feedback " + (!k ? "dim"
+      : (k[0] === "impPending" ? "dim"
+      : (k[0] === "impOk" || k[0] === "impSame" || k[0] === "impTruncated"
+         ? "ok" : "bad")));
+  }
+
+  // ---------------------------------------------------------------
+  // 语音列表与配置（仅语音偏好 + 语速；无内容数据）
+  // Stage 2 需求 1：语言单选（zh/en）→ 语音按 lang 前缀两级筛选
+  // ---------------------------------------------------------------
+  function langOf(v) {
+    return String(v && v.lang ? v.lang : "").toLowerCase();
+  }
+
+  // 筛选（V1/V2）：中文 = zh*，英语 = en*，其余隐藏；不硬编码数量
+  function voicesForLang(lang) {
+    var out = [];
+    for (var i = 0; i < state.voices.length; i++) {
+      var l = langOf(state.voices[i]);
+      if (lang === "zh" ? l.indexOf("zh") === 0 : l.indexOf("en") === 0)
+        out.push(state.voices[i]);
+    }
+    return out;
+  }
+
+  // 默认语音（§4.3）：在当前语言列表内 Online/Natural 优先 → 首个
+  function pickPreferredVoice(list) {
     var i;
-    for (i = 0; i < voices.length; i++)
-      if (/online|natural/i.test(voices[i].name) && !/local/i.test(voices[i].name) &&
-          /zh|Chinese/i.test(voices[i].lang || "")) return voices[i];
-    for (i = 0; i < voices.length; i++)
-      if (/zh|Chinese/i.test(voices[i].lang || "")) return voices[i];
-    return voices[0] || null;
+    for (i = 0; i < list.length; i++)
+      if (/online|natural/i.test(list[i].name) && !/local/i.test(list[i].name))
+        return list[i];
+    return list[0] || null;
+  }
+
+  function findVoiceByURI(uri) {
+    if (!uri) return null;
+    for (var i = 0; i < state.voices.length; i++)
+      if ((state.voices[i].voiceURI || state.voices[i].name) === uri) return state.voices[i];
+    return null;
+  }
+
+  function setLangRadio(lang) {
+    var radios = document.querySelectorAll('input[name="voiceLang"]');
+    for (var i = 0; i < radios.length; i++)
+      radios[i].checked = (radios[i].value === lang);
+  }
+
+  // kind: "config" = 启动解析回退提示（跨 refreshVoices 保留，用户主动操作才清除）
+  //       "list"   = 当前列表为空提示（语音清单恢复后自动清除）
+  // 文案按 key 存储，渲染经 t() 取当前界面语言（zh 原文与 Stage 1 逐字一致）
+  function showVoiceHint(key, kind, arg) {
+    state.voiceHintKey = key || "";
+    state.voiceHintKind = key ? (kind || "config") : "";
+    state.voiceHintArg = arg || "";
+    updateView();
   }
 
   function applyVoice(voice) {
@@ -160,34 +440,146 @@
     if (sel) sel.value = state.voiceURI;
   }
 
+  // 启动解析（§4.4）：语言从持久化 voiceURI 推导，仅一次；
+  // 需 config 与语音清单都就绪，避免与 onvoiceschanged 竞态
+  function resolveLangFromConfig() {
+    if (state.langResolved || !state.configLoaded || !state.voices.length) return;
+    state.langResolved = true;
+
+    var configured = findVoiceByURI(state.voiceURI);
+    if (configured) {
+      var l = langOf(configured);
+      if (l.indexOf("zh") === 0) state.lang = "zh";
+      else if (l.indexOf("en") === 0) state.lang = "en";
+      else {
+        // E2：Stage 1 旧配置存了 zh/en 之外的语音
+        state.lang = "zh";
+        showVoiceHint("hintLangUnsupported", "config");
+      }
+    } else if (state.voiceURI) {
+      // E3/V5：voiceURI 已不在当前清单
+      state.lang = "zh";
+      showVoiceHint("hintVoiceMissing", "config");
+    } else {
+      state.lang = "zh";   // 首次运行：默认中文
+    }
+    setLangRadio(state.lang);
+  }
+
   function refreshVoices() {
     if (!window.speechSynthesis) return;
     var voices = speechSynthesis.getVoices();
     if (!voices || !voices.length) return;
     state.voices = voices;
 
+    resolveLangFromConfig();
+
     var sel = document.getElementById("selVoice");
     if (!sel) return;
+
+    var list = voicesForLang(state.lang);
     sel.innerHTML = "";
-    for (var i = 0; i < voices.length; i++) {
+    sel.disabled = list.length === 0;
+    for (var i = 0; i < list.length; i++) {
       var opt = document.createElement("option");
-      opt.value = voices[i].voiceURI || voices[i].name;
-      opt.textContent = voices[i].name + " (" + (voices[i].lang || "?") + ")";
+      opt.value = list[i].voiceURI || list[i].name;
+      opt.textContent = list[i].name + " (" + (list[i].lang || "?") + ")";
       sel.appendChild(opt);
     }
 
-    var chosen = null;
-    if (state.voiceURI) {
-      for (var j = 0; j < voices.length; j++) {
-        if ((voices[j].voiceURI || voices[j].name) === state.voiceURI) { chosen = voices[j]; break; }
-      }
+    if (list.length === 0) {
+      // E1/D3：该语言无语音包——下拉置空禁用 + 可见提示，保留当前语音
+      showVoiceHint(state.lang === "zh" ? "hintNoZhVoices" : "hintNoEnVoices", "list");
+      return;
     }
-    applyVoice(chosen || pickPreferredVoice(voices));
+
+    // 列表恢复非空：清除 E1 空列表提示（config 回退提示保留，见 §4.4）
+    if (state.voiceHintKind === "list") showVoiceHint("");
+
+    // 当前 voiceURI 仍在过滤表内则保持；否则取该语言默认语音（V3/V6）
+    var chosen = findVoiceByURI(state.voiceURI);
+    if (!chosen || langOf(chosen).indexOf(state.lang) !== 0)
+      chosen = pickPreferredVoice(list);
+    applyVoice(chosen);
+
+    // R5：清单就绪且音色已按当前语言锁定后，兑现挂起的起播请求
+    //（绝不使用浏览器默认语音；清单持续为空则提示保留、请求继续挂起）
+    if (state.pendingStart && state.text) {
+      var kind = state.pendingStart;
+      state.pendingStart = null;
+      startRead(kind);
+    }
   }
 
   function saveConfig() {
     if (!window.ClipRPC) return;
     ClipRPC.call("config.set", { voiceURI: state.voiceURI, rate: state.rate }).catch(function () {});
+  }
+
+  // ---------------------------------------------------------------
+  // Stage 2 需求 2.2：及时语音（自动朗读）
+  // ---------------------------------------------------------------
+  function wake() {
+    if (state.activation !== "AWAKE") state.activation = "AWAKE";
+    updateView();
+  }
+
+  // 开关持久化（独立 config.set，合并式写入：不带 voiceURI/rate 即不改语音偏好，
+  // 也避免 config.get 返回前的竞态覆盖已存值）
+  function saveTimely() {
+    if (!window.ClipRPC) return;
+    ClipRPC.call("config.set", { timelyVoice: state.timelyVoice === true }).catch(function () {});
+  }
+
+  // R5 就绪门（自动与手动两条路径唯一入口）：
+  // 语音清单为空 → 挂起本次起播并给可见提示；onvoiceschanged 到达后
+  // 经 refreshVoices 按当前语言+锁定音色解析再起播（绝不用浏览器默认语音）
+  function startRead(kind) {
+    if (!state.text) return;
+    if (window.speechSynthesis && !state.voices.length) {
+      state.pendingStart = kind;
+      showVoiceHint("hintVoicesPending", "list");
+      return;
+    }
+    state.autoTask = (kind === "auto");
+    reader.play();
+  }
+
+  // §4.2 补读条件（全部满足才补读；读取当前 state.text，revision 相等即该版本文本）
+  function resumePendingRead() {
+    if (state.timelyVoice !== true) return;
+    if (!state.pendingRead) return;
+    if (state.pendingRead.revision !== state.textRevision) return;
+    if (!state.text) return;
+    state.pendingRead = null;
+    startRead("auto");
+  }
+
+  // ---------------------------------------------------------------
+  // Stage 2.3 §4.1：显式导入触发（按钮与 Ctrl+Shift+V 完全同路）
+  //   clip.read{requestId} → 响应只含状态；文本只经定向 clipboard.changed
+  //   事件进入页面（单一路径不变，§4.2）；3s 超时 → 通道 B"未连接"（§10.3）
+  // ---------------------------------------------------------------
+  function triggerImport() {
+    if (!imp) return;
+    var req = imp.trigger();          // 反馈行 → "导入中…"（不提前报成功）
+    updateView();
+    if (!window.ClipRPC) {
+      imp.onResponse(req.requestId, { ok: false, reason: "no-connection" });
+      updateView();
+      return;
+    }
+    ClipRPC.call("clip.read", { requestId: req.requestId }, 3000).then(
+      function (res) {
+        if (!imp) return;
+        imp.onResponse(req.requestId, res);   // ok:true → 等待交付；ok:false → 失败文案
+        updateView();
+      },
+      function () {
+        if (!imp) return;
+        imp.onRpcTimeout(req.requestId);      // 超时/连接中断 → "导入失败：未连接 Host"
+        updateView();
+      });
   }
 
   if (window.speechSynthesis) {
@@ -201,31 +593,112 @@
   function onAction(action) {
     if (action === "play") {
       if (!state.text) return;
-      reader.play();
+      state.pendingRead = null;   // 手动朗读覆盖补读语义（§4.1-4）：文本已被读，旧 pending 作废
+      startRead("manual");
     } else if (action === "pause") {
       reader.pause();
     } else if (action === "resume") {
       reader.resume();
     } else if (action === "stop") {
       reader.stop();
+    } else if (action === "import") {
+      triggerImport();
+    } else if (action === "uilang") {
+      toggleUiLang();
     }
   }
 
+  // 界面语言切换（标题旁按钮）：重建骨架 + 持久化到 config（合并式写入）
+  function toggleUiLang() {
+    state.uiLang = (state.uiLang === "en") ? "zh" : "en";
+    if (window.ClipRPC)
+      ClipRPC.call("config.set", { uiLang: state.uiLang }).catch(function () {});
+    applyUiLang();
+  }
+
+  // 按当前语言重建界面并同步全部动态控件状态（切换是显式用户操作，允许重建）
+  function applyUiLang() {
+    buildSkeleton();
+    var inp = document.getElementById("inpRate");
+    if (inp) inp.value = String(state.rate);
+    var rv = document.getElementById("rateVal");
+    if (rv) rv.textContent = state.rate.toFixed(1) + "x";
+    setLangRadio(state.lang);
+    refreshVoices();     // 重建语音下拉（含提示按新语言重渲染）
+    updateView();
+  }
+
+  // §4.1 手势优先级：单一委托处理器按事件目标显式分支，
+  // 不依赖多个监听器的偶然执行顺序——
+  //   1) Stop > 2) 关闭开关(change) > 3) 唤醒+补读 > 4) 手动朗读独立分支
   document.addEventListener("click", function (e) {
     var el = e.target;
+    var act = null;
+    var inTimely = false;
     while (el && el !== document.body) {
-      if (el.getAttribute && el.getAttribute("data-action")) {
-        var act = el.getAttribute("data-action");
-        if (act === "pause" || act === "play" || act === "stop" || act === "resume") {
-          onAction(act);
-        }
-        return;
+      if (el.getAttribute) {
+        var a = el.getAttribute("data-action");
+        if (a) { act = a; break; }
+        if (el.getAttribute("data-timely")) { inTimely = true; break; }
       }
       el = el.parentNode;
     }
+
+    // 1. Stop：停止朗读 + 清 pendingRead + 不补读（点击本身仍是手势 → 唤醒）
+    if (act === "stop") {
+      state.pendingRead = null;
+      if (state.pendingStart === "auto") state.pendingStart = null;
+      onAction("stop");
+      wake();
+      return;
+    }
+
+    // 2. 及时语音开关行：切换语义交给 change 事件（单次、以 checked 为准）；
+    //    点击本身是手势，但此处不补读（避免"关"之前抢跑朗读）
+    if (inTimely) {
+      wake();
+      return;
+    }
+
+    // 4. 手动朗读：独立分支，直接朗读当前文本（覆盖补读语义；OFF 下同样可用）
+    if (act === "play") {
+      wake();
+      onAction("play");
+      return;
+    }
+
+    // 3. 其他有效页面手势（空白区、暂停、音色/语言/语速控件等）：唤醒 + 按 §4.2 补读
+    if (act) onAction(act);
+    wake();
+    resumePendingRead();
+  });
+
+  // Stage 2.3 §4.1/§17：热键 Ctrl+Shift+V（第一版固定，不进 config/D5）。
+  // 作用域 = 仅本窗口聚焦时生效（keydown 只在页面聚焦时到达，他处按键无感，T8-①）；
+  // preventDefault 阻止 Chromium 把它解释成"粘贴为纯文本"等原生行为（§5.2/E18）——
+  // 这不是模拟 Ctrl+V，不违 B1（零合成按键）。触发与按钮完全同路。
+  window.addEventListener("keydown", function (e) {
+    if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return;
+    if (e.key !== "v" && e.key !== "V" && e.code !== "KeyV") return;
+    e.preventDefault();
+    triggerImport();
+    // keydown 是可信手势 → 尝试激活（§7：异步往返后 speak 是否放行属实测，
+    // not-allowed → DORMANT + pendingRead 降级保底不变）
+    wake();
+    resumePendingRead();
   });
 
   document.addEventListener("input", function (e) {
+    // Stage 2.3 §5.1：手动编辑 → state.text / textRevision++（绝不动
+    // readerTaskRevision——编辑不中断在飞朗读；编辑不触发自动朗读）
+    if (e.target && e.target.id === "requestText") {
+      if (state.text !== e.target.value) {
+        state.text = e.target.value;
+        state.textRevision++;
+        updateView();   // 空文本 → btnPlay 禁用；value 相等 → 光标不跳
+      }
+      return;
+    }
     if (e.target && e.target.id === "inpRate") {
       var r = parseFloat(e.target.value);
       if (r >= 0.5 && r <= 2.0) {
@@ -238,12 +711,42 @@
   });
 
   document.addEventListener("change", function (e) {
-    if (e.target && e.target.id === "selVoice") {
-      var v = null;
-      for (var i = 0; i < state.voices.length; i++) {
-        if ((state.voices[i].voiceURI || state.voices[i].name) === e.target.value) { v = state.voices[i]; break; }
+    var t = e.target;
+    if (!t) return;
+
+    // 及时语音开关（§4.1 同级分支：OFF→ON 从头朗读；ON→OFF 停自动路径+清 pending）
+    if (t.id === "chkTimely") {
+      var on = (t.checked === true);
+      state.timelyVoice = on;
+      saveTimely();
+      if (on) {
+        // 点击即手势（click 分支已 wake）：从头朗读当前非空文本（D4）
+        state.pendingRead = null;
+        if (state.text) startRead("auto");
+      } else {
+        // 立即停朗读（cancel+清队列）→ OFF，清 pendingRead 与挂起的自动起播
+        state.pendingRead = null;
+        if (state.pendingStart === "auto") state.pendingStart = null;
+        state.autoTask = false;
+        reader.stop();
       }
-      if (v) { applyVoice(v); saveConfig(); }
+      updateView();
+      return;
+    }
+
+    // 语言单选（§4.2）：重建列表 + 自动选该语言默认语音 + 立即持久化（D2）
+    if (t.name === "voiceLang") {
+      if (!t.checked) return;
+      state.lang = (t.value === "en") ? "en" : "zh";
+      showVoiceHint("");          // 用户主动操作：清除 E2/E3 回退提示
+      refreshVoices();
+      saveConfig();
+      return;
+    }
+
+    if (t.id === "selVoice") {
+      var v = findVoiceByURI(t.value);
+      if (v) { applyVoice(v); showVoiceHint(""); saveConfig(); }
     }
   });
 
@@ -256,7 +759,7 @@
 
     if (!window.ClipRPC) {
       document.getElementById("errorBar").style.display = "block";
-      document.getElementById("errorBar").textContent = "ClipRPC 加载失败";
+      document.getElementById("errorBar").textContent = t("rpcFail");
       return;
     }
 
@@ -264,6 +767,12 @@
       state.connected = (s === ClipRPC.State.CONNECTED);
       updateView();
       if (state.connected) {
+        // Stage 2.3 §4.2 裁定 3/§11.4：身份与确认位 sync——pageId 随首次连接
+        // 绑定（F6，此后不得切换）；lastEventSeq 让 Host 确认已交付、补发未确认
+        // 的 pendingDelivery（补发走 clipboard.changed 事件通道，sync 载荷仍不带文本）。
+        // rpc.js 的裸 sync 仍先/并行发出（快照），本调用只补扩展字段。
+        ClipRPC.call("sync", { pageId: state.pageId, lastEventSeq: state.lastEventSeq })
+          .catch(function () {});
         ClipRPC.call("config.get").then(function (cfg) {
           if (cfg && typeof cfg.rate === "number" && cfg.rate >= 0.5 && cfg.rate <= 2.0) {
             state.rate = cfg.rate;
@@ -272,23 +781,60 @@
             if (inp) inp.value = String(cfg.rate);
             document.getElementById("rateVal").textContent = cfg.rate.toFixed(1) + "x";
           }
-          if (cfg && cfg.voiceURI) {
-            state.voiceURI = cfg.voiceURI;
-            refreshVoices();
-          }
-        }).catch(function () {});
+          if (cfg && cfg.voiceURI) state.voiceURI = cfg.voiceURI;
+          // §3/E7：timelyVoice 严格恢复——仅字面 true 才开；
+          // 新安装/无字段/config.get 失败一律默认 false（opt-in，手动朗读不受影响）
+          state.timelyVoice = !!(cfg && cfg.timelyVoice === true);
+          // 界面语言：仅合法值（"zh"/"en"）恢复，其余保持默认中文
+          if (cfg && (cfg.uiLang === "en" || cfg.uiLang === "zh")) state.uiLang = cfg.uiLang;
+        }).catch(function () {}).then(function () {
+          // 无论成败都标记配置已加载，解锁语言推导（E7：失败则按默认中文）
+          state.configLoaded = true;
+          if (state.uiLang !== state.uiLangBuilt) applyUiLang();   // 恢复为英文时重建骨架
+          refreshVoices();
+          updateView();   // 同步开关视觉（含 ON·待唤醒提示）
+        });
         refreshVoices();
       }
     });
 
-    // 剪贴板输入更新：新文本立即替换（停止旧朗读），空文本不动作
-    ClipRPC.on("clipboard.changed", function (data) {
+    // Stage 2.3 §4.2：clipboard.changed = clip.read 成功后的定向交付（含 sync
+    // 对账补发）。Host 不做内容抑制（裁定 2）；顺序与内容权威全在页面：
+    //   - importOrder 隔离：只有"最新触发"的交付可改文本/反馈行，迟到的只记账（裁定 4）
+    //   - 内容比较：相同 → 不增 textRevision、不重复朗读（裁定 2/D7）
+    // 兼容：tests/clip 等夹具只暂存 rpc/reader/app.js、不加载 import.js——
+    // 此时 imp 为 null，降级为 Stage 1 直接应用（内容比较仍在页面侧）；
+    // 产品页经 index.html 加载链必有 import.js，产品路径不走该分支。
+    ClipRPC.on("clipboard.changed", function (data, seq) {
+      if (typeof seq === "number" && seq > state.lastEventSeq) state.lastEventSeq = seq;
       if (!data || typeof data.text !== "string" || data.text === "") return;
-      state.text = data.text;
-      reader.setText(data.text);           // 内部 stop()：立即停旧朗读
-      state.sentenceCount = reader.sentences.length;
-      state.sentenceIndex = 0;
-      updateView();
+      var apply = true;
+      if (imp) {
+        var d = imp.onDelivery(data, state.text);
+        if (!d || !d.accept) return;      // 防御：非本页 requestId / 重复交付
+        apply = !!d.apply;                // 内容相同 → 不增版本、不重复朗读
+      } else if (data.text === state.text) {
+        apply = false;
+      }
+      if (apply) {
+        state.text = data.text;
+        state.textRevision++;             // §5.1：内容变化才递增
+        reader.setText(data.text);        // 内部 stop()：立即替换旧朗读任务（taskRev++）
+        state.sentenceCount = reader.sentences.length;
+        state.sentenceIndex = 0;
+        // §4：ON → 按 [AR] 自动朗读；OFF → 只更新文本框（默认关）
+        if (state.timelyVoice === true) {
+          state.pendingRead = null;       // 新 revision 取代旧 pending（只补读最新）
+          startRead("auto");
+        }
+      }
+      updateView();                       // 反馈行/文本/句数一并刷新（含记账-only 交付）
+    });
+
+    // lease.changed：本步只记录共享事件序号（lease.changed 与 clipboard.changed
+    // 共用 Host 单调计数 → lastEventSeq 对账才正确）；Lease 语义接入属第 5 步
+    ClipRPC.on("lease.changed", function (data, seq) {
+      if (typeof seq === "number" && seq > state.lastEventSeq) state.lastEventSeq = seq;
     });
 
     // 重连 sync：仅信息上报（状态所有权规则）——绝不覆盖页面阅读文本

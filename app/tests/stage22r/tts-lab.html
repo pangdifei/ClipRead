@@ -1,0 +1,207 @@
+<!doctype html>
+<!-- ============================================================================
+  Stage 2.2-R — Edge 语音资源共享架构验证 · 实验页（非产品代码）
+  用途：以“普通网站 Tab”或“ClipRead Tab”两种角色打开本页，由 drive.mjs 经
+  CDP 驱动 speak/pause/resume/cancel，并完整采集语音事件证据。
+  本页不含任何自动朗读逻辑（按 Stage 2.2-R 限制）。
+  角色：?role=normal|clipread   标签：?label=<自定义>
+============================================================================ -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>ClipRead Stage2.2-R TTS Lab</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:#101216;color:#dfe3e8}
+  header{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:#1a1e26;border-bottom:1px solid #2b3240}
+  .tag{padding:2px 9px;border-radius:4px;font-size:12px;font-weight:600;background:#2f5f9e;color:#fff}
+  .tag.normal{background:#8a6417}
+  .muted{color:#8b94a3;font-size:12px}
+  main{display:grid;grid-template-columns:minmax(320px,1fr) minmax(320px,1.2fr);gap:10px;padding:10px}
+  section{background:#171b22;border:1px solid #2b3240;border-radius:6px;padding:10px 12px}
+  h3{margin:4px 0 8px;font-size:13px;color:#9fb4d0;text-transform:uppercase;letter-spacing:.5px}
+  button{margin:3px;padding:7px 12px;background:#2f5f9e;border:0;border-radius:4px;color:#fff;cursor:pointer;font-size:13px}
+  button.alt{background:#3a4150}
+  input[type=text],select{background:#0e1117;color:#e6eaf0;border:1px solid #333b4a;padding:6px 8px;border-radius:4px;font-size:13px}
+  input[type=text]{width:100%}
+  pre#log{height:300px;overflow:auto;background:#0b0e13;border:1px solid #232a35;padding:8px;margin:6px 0 0;font-size:11px;line-height:1.5;border-radius:4px}
+  table{font-size:12px;border-collapse:collapse;width:100%}
+  td,th{border-bottom:1px solid #232a35;padding:3px 6px;text-align:left}
+  .ok{color:#7ddb8a}.bad{color:#ff8080}.warn{color:#ffd166}
+  #st{font-size:12px;color:#aeb9c9}
+</style>
+</head>
+<body>
+<header>
+  <b>TTS Lab</b>
+  <span class="tag" id="roleTag">?</span>
+  <span class="muted" id="labelTag"></span>
+  <span class="muted" id="voiceInfo">voices: …</span>
+  <span id="st">…</span>
+</header>
+<main>
+  <section>
+    <h3>Controls</h3>
+    <div>
+      <select id="voiceSel"></select>
+      <button id="bSpeak" class="">Speak</button>
+      <button id="bPause" class="alt">Pause</button>
+      <button id="bResume" class="alt">Resume</button>
+      <button id="bCancel" class="alt">Cancel</button>
+      <button id="bReset" class="alt">Reset log</button>
+    </div>
+    <div style="margin-top:6px"><input type="text" id="txt" value="语音连接测试，一二三。"/></div>
+    <h3 style="margin-top:12px">Voices</h3>
+    <div style="max-height:150px;overflow:auto">
+      <table id="vtab"><thead><tr><th>name</th><th>uri</th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+  <section>
+    <h3>Events</h3>
+    <pre id="log"></pre>
+  </section>
+</main>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var role = q.get('role') || 'clipread';
+  var label = q.get('label') || role;
+  var EV = [];          // {t, perf, type, detail}
+  var VOICES = [];
+  var seq = 0;
+
+  document.getElementById('roleTag').textContent = role;
+  document.getElementById('roleTag').className = 'tag' + (role === 'normal' ? ' normal' : '');
+  document.getElementById('labelTag').textContent = '[' + label + '] ' + location.host;
+
+  function render() {
+    var log = document.getElementById('log');
+    log.textContent = EV.slice(-120).map(function (e) {
+      var d = e.detail ? ' ' + JSON.stringify(e.detail) : '';
+      return new Date(e.t).toISOString().substr(11, 12) + ' ' + e.type + d;
+    }).join('\n');
+    log.scrollTop = log.scrollHeight;
+    var st = window.lab ? window.lab.state() : null;
+    if (st) {
+      document.getElementById('st').textContent =
+        'vis=' + st.vis + ' focus=' + st.focus +
+        ' speaking=' + st.speaking + ' paused=' + st.paused + ' pending=' + st.pending;
+    }
+    document.getElementById('voiceInfo').textContent = 'voices: ' + VOICES.length;
+  }
+
+  function rec(type, detail) {
+    EV.push({ t: Date.now(), perf: Math.round(performance.now()), type: type,
+              detail: detail === undefined ? null : detail });
+    if (EV.length > 800) EV.shift();
+    render();
+  }
+
+  // ---- 语音列表（记录 URI 证据） ----
+  function loadVoices() {
+    var v = speechSynthesis.getVoices();
+    if (v.length && v.length !== VOICES.length) {
+      VOICES = Array.prototype.map.call(v, function (x) {
+        return { name: x.name, lang: x.lang, uri: x.voiceURI, local: !!x.localService, def: !!x.default };
+      });
+      rec('voices', { count: VOICES.length, uris: VOICES.map(function (x) { return x.uri; }) });
+      var tb = document.querySelector('#vtab tbody');
+      tb.innerHTML = VOICES.map(function (x) {
+        return '<tr><td>' + x.name + '</td><td>' + x.uri + '</td></tr>';
+      }).join('');
+    }
+  }
+  speechSynthesis.onvoiceschanged = function () {
+    rec('voiceschanged', { n: speechSynthesis.getVoices().length });
+    loadVoices();
+  };
+  loadVoices();
+
+  function pickVoice(uri) {
+    var v = speechSynthesis.getVoices();
+    if (uri) {
+      for (var i = 0; i < v.length; i++) if (v[i].voiceURI === uri) return v[i];
+    }
+    // 关键：不能盲取第一个 Online/Natural（324 个语音按字母排序，会取到
+    // Afrikaans 等与文本语言不符的语音 → Edge 直接 not-allowed）
+    function find(pred) { for (var i = 0; i < v.length; i++) if (pred(v[i])) return v[i]; return null; }
+    function zh(x) { return /^zh/i.test(x.lang) || /Chinese/.test(x.name); }
+    return find(function (x) { return /Online/.test(x.name) && zh(x); })
+        || find(function (x) { return /Natural|Online/.test(x.name) && zh(x); })
+        || find(function (x) { return zh(x); })
+        || find(function (x) { return /Online|Natural/.test(x.name); })
+        || v[0] || null;
+  }
+
+  function speak(opts) {
+    opts = opts || {};
+    speechSynthesis.cancel();
+    var text = opts.text || '你好，这是语音实验室的测试句子。';
+    var u = new SpeechSynthesisUtterance(text);
+    var v = pickVoice(opts.voiceURI);
+    if (v) u.voice = v;
+    u.rate = opts.rate || 1;
+    var id = ++seq;
+    var meta = { id: id, len: text.length, rate: u.rate,
+                 voice: v ? v.name : null, uri: v ? v.voiceURI : null,
+                 speakingBefore: speechSynthesis.speaking, t0: Date.now() };
+    u.onstart     = function () { rec('onstart',     { id: id, at: Date.now(), voice: meta.voice }); };
+    u.onend       = function () { rec('onend',       { id: id, at: Date.now() }); };
+    u.onerror     = function (e) { rec('onerror',    { id: id, at: Date.now(), error: String(e.error) }); };
+    u.onpause     = function () { rec('onpause',     { id: id, at: Date.now() }); };
+    u.onresume    = function () { rec('onresume',    { id: id, at: Date.now() }); };
+    var b = 0;
+    u.onboundary  = function (e) { if (++b <= 3) rec('onboundary', { id: id, at: Date.now(), name: e.name, index: e.charIndex }); };
+    rec('speak-submit', meta);
+    speechSynthesis.speak(u);
+    return id;
+  }
+
+  window.lab = {
+    role: role, label: label,
+    speak: speak,
+    pause:  function () { rec('api-pause',  {}); speechSynthesis.pause(); },
+    resume: function () { rec('api-resume', {}); speechSynthesis.resume(); },
+    cancel: function () { rec('api-cancel', {}); speechSynthesis.cancel(); },
+    voices: function () { return VOICES.slice(); },
+    events: function () { return EV.slice(); },
+    reset:  function () { EV.length = 0; rec('reset', {}); },
+    state: function () {
+      return { role: role, label: label, url: location.href, ts: Date.now(),
+               vis: document.visibilityState, focus: document.hasFocus(),
+               speaking: speechSynthesis.speaking, paused: speechSynthesis.paused,
+               pending: speechSynthesis.pending, voices: VOICES.length,
+               uaActive: navigator.userActivation ? navigator.userActivation.isActive : null,
+               uaBeen: navigator.userActivation ? navigator.userActivation.hasBeenActive : null };
+    }
+  };
+
+  // ---- 手动按钮（人工复核用；驱动走 window.lab） ----
+  document.getElementById('bSpeak').onclick = function () {
+    speak({ text: document.getElementById('txt').value,
+            voiceURI: document.getElementById('voiceSel').value });
+  };
+  document.getElementById('bPause').onclick  = function () { window.lab.pause(); };
+  document.getElementById('bResume').onclick = function () { window.lab.resume(); };
+  document.getElementById('bCancel').onclick = function () { window.lab.cancel(); };
+  document.getElementById('bReset').onclick  = function () { window.lab.reset(); };
+  setInterval(function () {
+    var sel = document.getElementById('voiceSel');
+    if (sel.options.length !== VOICES.length) {
+      sel.innerHTML = VOICES.map(function (x) {
+        return '<option value="' + x.uri + '">' + x.name + '</option>';
+      }).join('');
+    }
+    render();
+  }, 500);
+
+  document.addEventListener('visibilitychange', function () {
+    rec('visibilitychange', { vis: document.visibilityState });
+  });
+  window.addEventListener('focus', function () { rec('window-focus', {}); });
+  window.addEventListener('blur',  function () { rec('window-blur',  {}); });
+  rec('page-ready', { role: role, label: label });
+})();
+</script>
+</body>
+</html>

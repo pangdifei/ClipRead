@@ -183,6 +183,8 @@ function Get-Ev($scenario) {
 }
 # Chinese needle via char codes (ASCII-only script): "network unavailable"
 $needleNet = [string][char]0x7F51 + [char]0x7EDC + [char]0x4E0D + [char]0x53EF + [char]0x7528
+# UI language may be en (config.uiLang) — accept the English wording too
+$needleNetEn = "Network unavailable"
 
 $checks = New-Object System.Collections.ArrayList
 function Check($name, $ok, $detail) {
@@ -230,7 +232,7 @@ Check "S7 online voice selected before blackhole" ($ev -and $ev.hadOnline -eq $t
 
 $ev = Get-Ev "blackhole-error"
 Check "S7 blackhole -> onerror state" ($ev -and $ev.err -eq $true -and [int]$ev.onerrorDelta -ge 1) ($ev | ConvertTo-Json -Compress)
-Check "S7 UI shows network unavailable" ($ev -and ([string]$ev.uiText).Contains($needleNet)) ($ev | ConvertTo-Json -Compress)
+Check "S7 UI shows network unavailable" ($ev -and (([string]$ev.uiText).Contains($needleNet) -or ([string]$ev.uiText).Contains($needleNetEn))) ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "blackhole-recovered"
 Check "S7 network restored -> click -> onstart" ($ev -and $ev.onstart -eq $true) ($ev | ConvertTo-Json -Compress)

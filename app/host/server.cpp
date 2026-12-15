@@ -299,6 +299,12 @@ static void wsUnregister(SOCKET s) {
     // 必须在 clientsMu **之外**调用——lease 内部会广播（clientsMu→sendMu 单向锁序），
     // 先移出连接表再撤销，死连接也不会进入本次广播名单。
     leaseOnDisconnect(static_cast<long long>(s));
+    // Stage 2.3 F6：断连即解除 pageId 绑定——connId 取 SOCKET 值，Windows 会复用
+    // 句柄；不清除则新连接可能继承旧 pageId（clip.read 误判"已绑定"，T31 断言）
+    {
+        std::lock_guard<std::mutex> li(g_app.importMu);
+        g_app.connPageId.erase(static_cast<long long>(s));
+    }
 }
 
 void serverBroadcast(const std::string& event, long long seq, const mj::Value& data) {

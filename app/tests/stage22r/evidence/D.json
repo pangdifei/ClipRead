@@ -1,0 +1,637 @@
+{
+  "letter": "D",
+  "title": "普通网站暂停 → 切回普通 Tab → 再切 ClipRead",
+  "at": "2026-12-14T12:55:48.395Z",
+  "steps": [
+    {
+      "name": "normal pause",
+      "ok": true,
+      "v": {
+        "role": "normal",
+        "label": "B",
+        "url": "http://127.0.0.1:8931/tts-lab.html?role=normal&label=B",
+        "ts": 1797252949000,
+        "vis": "hidden",
+        "focus": false,
+        "speaking": false,
+        "paused": false,
+        "pending": false,
+        "voices": 324,
+        "uaActive": false,
+        "uaBeen": true
+      }
+    },
+    {
+      "name": "front normal tab",
+      "ok": true,
+      "v": {
+        "role": "normal",
+        "label": "B",
+        "url": "http://127.0.0.1:8931/tts-lab.html?role=normal&label=B",
+        "ts": 1797252950230,
+        "vis": "visible",
+        "focus": true,
+        "speaking": false,
+        "paused": false,
+        "pending": false,
+        "voices": 324,
+        "uaActive": false,
+        "uaBeen": true
+      }
+    },
+    {
+      "name": "front clipread tab",
+      "ok": true,
+      "v": {
+        "focus": true,
+        "raised": null
+      }
+    },
+    {
+      "name": "clipread speak SHORT",
+      "ok": true,
+      "v": {
+        "id": 5,
+        "submittedAt": "2026-12-14T12:55:51.824Z",
+        "preState": {
+          "role": "clipread",
+          "label": "B",
+          "url": "http://127.0.0.1:8931/tts-lab.html?role=clipread&label=B",
+          "ts": 1797252951824,
+          "vis": "visible",
+          "focus": true,
+          "speaking": true,
+          "paused": false,
+          "pending": false,
+          "voices": 324,
+          "uaActive": false,
+          "uaBeen": true
+        },
+        "events": [
+          {
+            "t": 1797252951821,
+            "perf": 42169,
+            "type": "speak-submit",
+            "detail": {
+              "id": 5,
+              "len": 11,
+              "rate": 1,
+              "voice": "Microsoft 晓晓 Online (Natural) - Chinese (Mandarin, Simplified)",
+              "uri": "Microsoft 晓晓 Online (Natural) - Chinese (Mandarin, Simplified)",
+              "speakingBefore": false,
+              "t0": 1797252951821
+            }
+          },
+          {
+            "t": 1797252951997,
+            "perf": 42345,
+            "type": "onstart",
+            "detail": {
+              "id": 5,
+              "at": 1797252951997,
+              "voice": "Microsoft 晓晓 Online (Natural) - Chinese (Mandarin, Simplified)"
+            }
+          },
+          {
+            "t": 1797252952135,
+            "perf": 42484,
+            "type": "onboundary",
+            "detail": {
+              "id": 5,
+              "at": 1797252952135,
+              "name": "word",
+              "index": 0
+            }
+          },
+          {
+            "t": 1797252952497,
+            "perf": 42845,
+            "type": "onboundary",
+            "detail": {
+              "id": 5,
+              "at": 1797252952497,
+              "name": "word",
+              "index": 2
+            }
+          },
+          {
+            "t": 1797252952855,
+            "perf": 43203,
+            "type": "onboundary",
+            "detail": {
+              "id": 5,
+              "at": 1797252952855,
+              "name": "word",
+              "index": 4
+            }
+          },
+          {
+            "t": 1797252954799,
+            "perf": 45147,
+            "type": "onend",
+            "detail": {
+              "id": 5,
+              "at": 1797252954799
+            }
+          }
+        ],
+        "postState": {
+          "role": "clipread",
+          "label": "B",
+          "url": "http://127.0.0.1:8931/tts-lab.html?role=clipread&label=B",
+          "ts": 1797252960829,
+          "vis": "hidden",
+          "focus": false,
+          "speaking": false,
+          "paused": false,
+          "pending": false,
+          "voices": 324,
+          "uaActive": false,
+          "uaBeen": true
+        },
+        "verdict": "0-completed",
+        "normalStateAtSpeak": {
+          "role": "normal",
+          "label": "B",
+          "url": "http://127.0.0.1:8931/tts-lab.html?role=normal&label=B",
+          "ts": 1797252960830,
+          "vis": "hidden",
+          "focus": false,
+          "speaking": false,
+          "paused": false,
+          "pending": false,
+          "voices": 324,
+          "uaActive": false,
+          "uaBeen": true
+        }
+      }
+    },
+    {
+      "name": "process-evidence",
+      "ok": true,
+      "v": null
+    }
+  ],
+  "results": {
+    "clipSpeak": {
+      "id": 5,
+      "submittedAt": "2026-12-14T12:55:51.824Z",
+      "preState": {
+        "role": "clipread",
+        "label": "B",
+        "url": "http://127.0.0.1:8931/tts-lab.html?role=clipread&label=B",
+        "ts": 1797252951824,
+        "vis": "visible",
+        "focus": true,
+        "speaking": true,
+        "paused": false,
+        "pending": false,
+        "voices": 324,
+        "uaActive": false,
+        "uaBeen": true
+      },
+      "events": [
+        {
+          "t": 1797252951821,
+          "perf": 42169,
+          "type": "speak-submit",
+          "detail": {
+            "id": 5,
+            "len": 11,
+            "rate": 1,
+            "voice": "Microsoft 晓晓 Online (Natural) - Chinese (Mandarin, Simplified)",
+            "uri": "Microsoft 晓晓 Online (Natural) - Chinese (Mandarin, Simplified)",
+            "speakingBefore": false,
+            "t0": 1797252951821
+          }
+        },
+        {
+          "t": 1797252951997,
+          "perf": 42345,
+          "type": "onstart",
+          "detail": {
+            "id": 5,
+            "at": 1797252951997,
+            "voice": "Microsoft 晓晓 Online (Natural) - Chinese (Mandarin, Simplified)"
+          }
+        },
+        {
+          "t": 1797252952135,
+          "perf": 42484,
+          "type": "onboundary",
+          "detail": {
+            "id": 5,
+            "at": 1797252952135,
+            "name": "word",
+            "index": 0
+          }
+        },
+        {
+          "t": 1797252952497,
+          "perf": 42845,
+          "type": "onboundary",
+          "detail": {
+            "id": 5,
+            "at": 1797252952497,
+            "name": "word",
+            "index": 2
+          }
+        },
+        {
+          "t": 1797252952855,
+          "perf": 43203,
+          "type": "onboundary",
+          "detail": {
+            "id": 5,
+            "at": 1797252952855,
+            "name": "word",
+            "index": 4
+          }
+        },
+        {
+          "t": 1797252954799,
+          "perf": 45147,
+          "type": "onend",
+          "detail": {
+            "id": 5,
+            "at": 1797252954799
+          }
+        }
+      ],
+      "postState": {
+        "role": "clipread",
+        "label": "B",
+        "url": "http://127.0.0.1:8931/tts-lab.html?role=clipread&label=B",
+        "ts": 1797252960829,
+        "vis": "hidden",
+        "focus": false,
+        "speaking": false,
+        "paused": false,
+        "pending": false,
+        "voices": 324,
+        "uaActive": false,
+        "uaBeen": true
+      },
+      "verdict": "0-completed",
+      "normalStateAtSpeak": {
+        "role": "normal",
+        "label": "B",
+        "url": "http://127.0.0.1:8931/tts-lab.html?role=normal&label=B",
+        "ts": 1797252960830,
+        "vis": "hidden",
+        "focus": false,
+        "speaking": false,
+        "paused": false,
+        "pending": false,
+        "voices": 324,
+        "uaActive": false,
+        "uaBeen": true
+      }
+    },
+    "key": {
+      "clip": "0-completed"
+    }
+  },
+  "processes": {
+    "at": "2026-12-14T20:56:01.8783464+08:00",
+    "msedge": [
+      {
+        "pid": 4116,
+        "ppid": 10200,
+        "ours": false,
+        "kind": "root",
+        "cl": ""
+      },
+      {
+        "pid": 4128,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 19904,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 2424,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 11408,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 9940,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 20192,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 20140,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 20216,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 20208,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 18744,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 21420,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 21176,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 23296,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 18312,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 19856,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 18948,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 8052,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 21288,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 17152,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 18856,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 22148,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 22112,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 17036,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 4836,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 15628,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 24044,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 19152,
+        "ppid": 4116,
+        "ours": false,
+        "kind": "child",
+        "cl": ""
+      },
+      {
+        "pid": 9252,
+        "ppid": 10784,
+        "ours": true,
+        "kind": "root",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --user-data-dir=C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile --remote-debugging-port=9331 --no-first-run --no-default-browser-check --disable-background-mode --window-size=1280,900 about:blank"
+      },
+      {
+        "pid": 23360,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=crashpad-handler --user-data-dir=C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile /prefetch:4 --monitor-self-annotation=ptype=crashpad-handler --user-stream-region=624,65568 --database=C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\\Crashpad --annotation=IsOfficialBuild=1 --annotation=channel= --annotation=chromium-version=159.0.8154.59 \"--annotation=exe=C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --annotation=plat=Win64 --annotation=prod=Edge --annotation=ver=159.0.4402.55 --initial-client-data=0x294,0x298,0x29c,0x290,0x2a4,0x7ffce04f6a20,0x7ffce04f6a30,0x7ffce04f6a40"
+      },
+      {
+        "pid": 25344,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=gpu-process --gpu-recent-crash-count=0 --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --gpu-preferences=WAAAAAAAAABgAACBAAAAAAAAAAAAAGAAQAAAAAAAAAADAAAAAAAAADgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKAAAAAAAAAAoAAAAAAAAAAgAAAAAAAAAEAAAAAIAAAABAAAAAAAAAAgAAAAAAAAACAAAAAAAAAA= --ssd-skip-read-main-dll --metrics-shmem-handle=2284,i,11103340965243188412,9981908266239649478,262144 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190708988185955192 --mojo-platform-channel-handle=2396 /prefetch:2"
+      },
+      {
+        "pid": 16008,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=utility --utility-sub-type=network.mojom.NetworkService --lang=zh-CN --service-sandbox-type=none --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --ssd-skip-read-main-dll --metrics-shmem-handle=2624,i,5806048141638049462,1874115352541847082,524288 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190708989122997041 --mojo-platform-channel-handle=2640 /prefetch:11"
+      },
+      {
+        "pid": 25216,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=utility --utility-sub-type=storage.mojom.StorageService --lang=zh-CN --service-sandbox-type=service --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --ssd-skip-read-main-dll --metrics-shmem-handle=2492,i,16069529252755996244,4027940816535916483,524288 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190708990060038890 --mojo-platform-channel-handle=3052 /prefetch:13"
+      },
+      {
+        "pid": 19420,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=7 --ssd-skip-read-main-dll --launch-time-ticks=44098479038 --metrics-shmem-handle=4316,i,739157085652680973,10580474574936586089,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190708992871164437 --mojo-platform-channel-handle=4176 /prefetch:1"
+      },
+      {
+        "pid": 5504,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=6 --ssd-skip-read-main-dll --launch-time-ticks=44098484128 --metrics-shmem-handle=4428,i,6857191976987379391,7739310366855139232,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190708991934122588 --mojo-platform-channel-handle=4448 /prefetch:1"
+      },
+      {
+        "pid": 21180,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --extension-process --renderer-sub-type=extension --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=8 --ssd-skip-read-main-dll --launch-time-ticks=44098600461 --metrics-shmem-handle=4912,i,77157782280483946,7639977293659755037,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190708993808206286 --mojo-platform-channel-handle=4312 /prefetch:9"
+      },
+      {
+        "pid": 22096,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --extension-process --renderer-sub-type=extension --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=9 --ssd-skip-read-main-dll --launch-time-ticks=44098860224 --metrics-shmem-handle=5272,i,6894830134754263734,9688568925565010505,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190708994745248135 --mojo-platform-channel-handle=5280 /prefetch:9"
+      },
+      {
+        "pid": 20540,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --extension-process --renderer-sub-type=extension --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=10 --ssd-skip-read-main-dll --launch-time-ticks=44098864632 --metrics-shmem-handle=5352,i,16647026877504353325,16718532886039812620,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190708995682289984 --mojo-platform-channel-handle=5304 /prefetch:9"
+      },
+      {
+        "pid": 23212,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --extension-process --renderer-sub-type=extension --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=12 --ssd-skip-read-main-dll --launch-time-ticks=44098880902 --metrics-shmem-handle=5316,i,13028118912033037375,11814301106057077954,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190708997556373682 --mojo-platform-channel-handle=5464 /prefetch:9"
+      },
+      {
+        "pid": 2332,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --extension-process --renderer-sub-type=extension --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=13 --ssd-skip-read-main-dll --launch-time-ticks=44098887066 --metrics-shmem-handle=5500,i,4168408957691403539,6290138416203175781,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190708998493415531 --mojo-platform-channel-handle=5372 /prefetch:9"
+      },
+      {
+        "pid": 7904,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --extension-process --renderer-sub-type=extension --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=14 --ssd-skip-read-main-dll --launch-time-ticks=44098894511 --metrics-shmem-handle=5572,i,9106992242565701096,7780135072960688989,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190708999430457380 --mojo-platform-channel-handle=5588 /prefetch:9"
+      },
+      {
+        "pid": 20724,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --extension-process --renderer-sub-type=extension --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=15 --ssd-skip-read-main-dll --launch-time-ticks=44098980723 --metrics-shmem-handle=6472,i,4400837582015328843,3514841256078975077,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190709000367499229 --mojo-platform-channel-handle=6588 /prefetch:9"
+      },
+      {
+        "pid": 8832,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=21 --ssd-skip-read-main-dll --launch-time-ticks=44105248322 --metrics-shmem-handle=9984,i,16114188079534817048,16245378979649719020,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190709005989750323 --mojo-platform-channel-handle=9924 /prefetch:1"
+      },
+      {
+        "pid": 22244,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --extension-process --renderer-sub-type=extension --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=22 --ssd-skip-read-main-dll --launch-time-ticks=44105258937 --metrics-shmem-handle=9336,i,27937590247386203,3057749102965542466,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190709006926792172 --mojo-platform-channel-handle=10036 /prefetch:9"
+      },
+      {
+        "pid": 18384,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=utility --utility-sub-type=audio.mojom.AudioService --lang=zh-CN --service-sandbox-type=audio --video-capture-use-gpu-memory-buffer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --ssd-skip-read-main-dll --metrics-shmem-handle=9808,i,3939589472978847509,7586806136083356741,524288 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190709007863834021 --mojo-platform-channel-handle=10300 /prefetch:12"
+      },
+      {
+        "pid": 18332,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=25 --ssd-skip-read-main-dll --launch-time-ticks=44130021575 --metrics-shmem-handle=9636,i,16940320108979207469,6214278688832037730,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190709009737917719 --mojo-platform-channel-handle=10724 /prefetch:1"
+      },
+      {
+        "pid": 16148,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --js-flags=--ms-user-locale=zh_Hans_HK --pdf-upsell-enabled --remote-debugging-port=9331 --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=26 --ssd-skip-read-main-dll --launch-time-ticks=44155862757 --metrics-shmem-handle=6172,i,3975914384261566965,2113925756795029767,1048576 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190709010674959568 --mojo-platform-channel-handle=6184 /prefetch:1"
+      },
+      {
+        "pid": 4604,
+        "ppid": 9252,
+        "ours": true,
+        "kind": "child",
+        "cl": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=utility --utility-sub-type=edge_search_indexer.mojom.SearchIndexerInterfaceBroker --lang=zh-CN --service-sandbox-type=search_indexer --message-loop-type-ui --video-capture-use-gpu-memory-buffer --user-data-dir=\"C:\\Users\\pdf\\AppData\\Local\\ClipRead\\EdgeProfile\" --ssd-skip-read-main-dll --metrics-shmem-handle=7444,i,15342096476685757970,6551871891455647750,524288 --field-trial-handle=2416,i,17995723195714381563,15562937491825466341,262144 --variations-seed-version --pseudonymization-salt-handle=2412,i,9859958045194733544,18309311226158958248,4 --trace-process-track-uuid=3190709011612001417 --mojo-platform-channel-handle=11044 /prefetch:14"
+      }
+    ],
+    "hosts": []
+  }
+}

@@ -7,6 +7,7 @@
 #include "rpc.hpp"
 #include "server.hpp"
 #include "minjson.hpp"
+#include "utf8.hpp"
 
 #include <windows.h>
 #include <thread>
@@ -110,17 +111,17 @@ static void handleClipboardUpdate() {
         }
         g_app.clipText = text;
         g_app.clipHasText = true;
-        seq = ++g_app.clipSeq;
+        // Stage 2.3：事件序号统一进全局单调空间（页面 lastEventSeq 对账依赖单一
+        // 计数器）；clipSeq 仅作 sync 剪贴板预览序号，取值 ⊂ 全局事件序号。
+        seq = nextEventSeq();
+        g_app.clipSeq = seq;
 
-        // 为 WS 广播安全准备数据（WS 单帧上限 64KB）
-        if (text.size() > kMaxBroadcastText) {
-            textToSend = text.substr(0, kMaxBroadcastText);
-            isTruncated = true;
-        } else {
-            textToSend = text;
-            isTruncated = false;
-        }
-        preview = text.substr(0, 80);
+        // 为 WS 广播安全准备数据（WS 单帧上限 64KB）。
+        // 截断必须保持 UTF-8 序列完整：半个汉字会让浏览器以 1007 关闭连接
+        //（preview 同理——80 字节对中文几乎必然落在字符中间）。
+        textToSend = utf8SafeTruncate(text, kMaxBroadcastText);
+        isTruncated = (textToSend.size() != text.size());
+        preview = utf8SafeTruncate(text, 80);
     }
 
     // 推送事件 { event: "clipboard.changed", seq, data }

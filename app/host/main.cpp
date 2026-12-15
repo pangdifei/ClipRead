@@ -1,6 +1,7 @@
-// ClipRead 正式宿主 — 入口（Stage 1）
+// ClipRead 正式宿主 — 入口（Stage 1；Stage 2 单文件桌面模式）
 // 用法：
-//   clipread_host <webRoot> <outDir>              正常运行（启动 Edge App Mode 会话）
+//   clipread_host                             单文件桌面模式（内嵌 web 资源，无参数）
+//   clipread_host <webRoot> <outDir>          正常运行（启动 Edge App Mode 会话）
 //   clipread_host <webRoot> <outDir> --selftest   部分1 安全自检（验收 #1–#4、#13）
 //   clipread_host <webRoot> <outDir> --part2test  部分2 自动化（路径/参数/身份/清理/Job 实验）
 //   clipread_host <webRoot> <outDir> --gestures   部分2 真实手势集成测试（testMode 采集事件）
@@ -355,30 +356,115 @@ static int runIntegration(const std::string& outDir, TestKind kind) {
 // ============================================================================
 // 产品模式
 // ============================================================================
+
+// bug#1：启动最终失败时保持控制台可见（错误信息不能一闪而过）。
+// 控制台输入可用 → 等 Enter；被重定向/无控制台 → 留 15s 阅读时间。
+static void waitConsoleBeforeExit() {
+    std::fflush(stdout);
+    HANDLE hin = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode = 0;
+    if (hin && hin != INVALID_HANDLE_VALUE && GetConsoleMode(hin, &mode)) {
+        char line[16] = "";
+        DWORD r = 0;
+        ReadConsoleA(hin, line, sizeof(line) - 1, &r, nullptr);
+    } else {
+        Sleep(15000);
+    }
+}
+
+// bug#1：带核验的启动 + 最多 3 次重试。
+// 旧实现凭 CreateProcess 成功即认为已启动；profile 被占用时新 root 会 handoff 给
+// 既有实例并在 ~1s 内退出，主循环随即结束 → 控制台闪退。现两阶段核验：
+//   阶段 1（0–3s）  ：根进程持续存活 —— handoff / 秒退在此暴露
+//   阶段 2（3–10s） ：引导页 GET / 真正到达 —— "SERVER listening 但零 GET"变体在此暴露
+// profile 忙检测与备选目录在 edgeLaunch 内完成；每次失败写 host.log（LAUNCH_FAIL+原因）。
+static bool launchVerified(const std::string& url, std::string& why) {
+    const int kAttempts = 3;
+    for (int i = 1; i <= kAttempts; ++i) {
+        const std::string tag = "attempt " + std::to_string(i) + "/" +
+                                std::to_string(kAttempts);
+        std::wstring err;
+        const long fetch0 = serverPageFetchCount();
+        if (!edgeLaunch(url, err)) {
+            why = tag + ": edgeLaunch failed: " + u8(err);
+            serverLog("LAUNCH_FAIL " + why);
+            continue;
+        }
+        const unsigned long pid = edgeRootPid();
+        serverLog("LAUNCH_TRY " + tag + " pid=" + std::to_string(pid) +
+                  " profile=" + edgeProfileDir() +
+                  " args=" + edgeLaunchArgsSanitized());
+
+        // 阶段 1：根进程必须持续存活 3s（handoff/秒退 ~1s 内即可见）
+        bool rootOk = false;
+        for (int k = 0; k < 6; ++k) {
+            Sleep(500);
+            if (!edgeRootAlive()) break;
+            rootOk = (k == 5);
+        }
+        if (!rootOk) {
+            why = tag + ": root exited within 3s (profile handoff or crash)";
+            serverLog("LAUNCH_FAIL " + why);
+            edgeCleanupAll();
+            continue;
+        }
+
+        // 阶段 2：等待引导页取达（页面真正加载 = 端到端可用）
+        bool fetched = false;
+        for (int k = 0; k < 14 && edgeRootAlive(); ++k) {
+            Sleep(500);
+            if (serverPageFetchCount() > fetch0) { fetched = true; break; }
+        }
+        if (fetched && edgeRootAlive()) {
+            serverLog("LAUNCH_OK " + tag + " pid=" + std::to_string(pid) +
+                      " profile=" + edgeProfileDir());
+            return true;
+        }
+        why = tag + ": " + std::string(edgeRootAlive()
+                ? "root alive but bootstrap page not fetched within 10s"
+                : "root exited before page fetch");
+        serverLog("LAUNCH_FAIL " + why);
+        edgeCleanupAll();
+    }
+    return false;
+}
+
 static int runProduct(const std::string& outDir, AppConfig& cfg) {
     (void)outDir;   // 事件/日志路径经 g_app.outDir 传递
     clipboardStart();
     SetConsoleCtrlHandler(consoleCtrl, TRUE);
 
-    std::wstring err;
     std::string url = g_app.origin + "/#token=" + g_app.token;
-    if (!edgeLaunch(url, err)) {
-        std::printf("edge launch failed: %s\n", u8(err).c_str());
+    std::string why;
+    if (!launchVerified(url, why)) {
+        serverLog("LAUNCH_FATAL " + why);
+        serverLog("diagnostics " + edgeDiagnosticsJson());
+        std::printf("ClipRead could not start Microsoft Edge (messages above).\n"
+                    "Log: %s\\host.log\n"
+                    "Press Enter to close this window.\n",
+                    g_app.outDir.c_str());
+        waitConsoleBeforeExit();
+        clipboardStop();
+        configSave(cfg);
         serverStop();
         WSACleanup();
         return 2;
     }
-    std::printf("EDGE_LAUNCH pid=%lu args=%s\n",
-                edgeRootPid(), edgeLaunchArgsSanitized().c_str());
     std::printf("ClipRead ready on %s (close the window or Ctrl+C to exit)\n",
                 g_app.origin.c_str());
     std::fflush(stdout);
 
+    const ULONGLONG t0 = GetTickCount64();
     while (serverRunning() && edgeRootAlive()) Sleep(500);
+    const ULONGLONG livedSec = (GetTickCount64() - t0) / 1000;
+    // 退出原因入日志（<10s 标记 early：便于回溯"启动后立刻退出"类问题）
+    serverLog(std::string("EXIT reason=") +
+              (serverRunning() ? "edge-window-closed" : "server-stopped") +
+              " afterSec=" + std::to_string(livedSec) +
+              (livedSec < 10 ? " early=true" : ""));
 
     std::string clean = edgeCleanupAll();
-    std::printf("session ended; cleanup: %s\n", clean.c_str());
-    std::fflush(stdout);
+    serverLog("CLEANUP " + clean);
 
     clipboardStop();
     configSave(cfg);
@@ -388,17 +474,39 @@ static int runProduct(const std::string& outDir, AppConfig& cfg) {
 }
 
 // ============================================================================
+// 单文件桌面模式的默认输出目录：%LOCALAPPDATA%\ClipRead\run（日志/事件，非内容数据）
+static std::string defaultOutDir() {
+    wchar_t local[MAX_PATH] = L"";
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+    std::wstring base = (n > 0 && n < MAX_PATH) ? std::wstring(local) : std::wstring(L".");
+    CreateDirectoryW((base + L"\\ClipRead").c_str(), nullptr);
+    std::wstring dir = base + L"\\ClipRead\\run";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    return u8(dir);
+}
+
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
+    SetConsoleTitleW(L"ClipRead - close this window or Ctrl+C to exit");
 
-    if (argc < 3) {
-        std::printf("usage: clipread_host <webRoot> <outDir>\n"
-                    "                    [--selftest | --part2test | --gestures | --readertest | --cliptest]\n");
+    std::string webRoot;
+    std::string mode;
+    if (argc == 1) {
+        // 单文件桌面版：web 资源编译期内嵌（webRoot 为空 → 服务器只读内嵌资源）
+        webRoot = "";
+        g_outDir = defaultOutDir();
+        std::printf("ClipRead (single-file) starting...\n");   // 立即刷缓冲：双击即见输出
+        std::fflush(stdout);
+    } else if (argc >= 3) {
+        webRoot = argv[1];
+        g_outDir = argv[2];
+        if (argc > 3) mode = argv[3];
+    } else {
+        std::printf("usage: clipread_host                             (single-file mode)\n"
+                    "       clipread_host <webRoot> <outDir>\n"
+                    "                       [--selftest | --part2test | --gestures | --readertest | --cliptest]\n");
         return 1;
     }
-    std::string webRoot = argv[1];
-    g_outDir = argv[2];
-    std::string mode = (argc > 3) ? argv[3] : "";
 
     CreateDirectoryA(g_outDir.c_str(), nullptr);
     g_app.webRoot = webRoot;

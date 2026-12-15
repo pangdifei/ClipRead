@@ -48,6 +48,13 @@ bool configLoad(AppConfig& out) {
         out.voiceURI = voice->getString("uri");
         out.rate = voice->getNumber("rate", 1.0);
     }
+    // 需求 2.2：严格恢复——仅字面 true 才开；字段缺失/类型不符一律默认 false
+    out.timelyVoice = v.getBool("timelyVoice", false);
+    // 界面语言：仅接受 "en"，其余（缺失/未知值）一律默认中文
+    {
+        std::string lang = v.getString("uiLang", "zh");
+        out.uiLang = (lang == "en") ? "en" : "zh";
+    }
     const mj::Value* win = v.find("window");
     if (win && win->type == mj::Value::Obj) {
         out.hasWindow = true;
@@ -65,6 +72,8 @@ bool configSave(const AppConfig& in) {
     voice.set("uri",  mj::Value::makeString(in.voiceURI));
     voice.set("rate", mj::Value::makeNumber(in.rate));
     root.set("voice", voice);
+    root.set("timelyVoice", mj::Value::makeBool(in.timelyVoice));
+    root.set("uiLang", mj::Value::makeString(in.uiLang == "en" ? "en" : "zh"));
     mj::Value win = mj::Value::makeObject();
     win.set("left",   mj::Value::makeNumber(in.winLeft));
     win.set("top",    mj::Value::makeNumber(in.winTop));
