@@ -64,3 +64,29 @@ target_link_libraries(clipread_host PRIVATE
     shell32
     advapi32
 )
+
+# ---- 部署拷贝：主程序"部署"到 bin/（仅位置变化，零代码改动）----
+# 构建产物仍留在 app/build/Release 供 5 个测试脚本使用（它们硬编码该路径）。
+add_custom_command(TARGET clipread_host POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_SOURCE_DIR}/../bin
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:clipread_host>
+            ${CMAKE_CURRENT_SOURCE_DIR}/../bin/clipread_host.exe
+    COMMENT "Deploy: bin/clipread_host.exe"
+    VERBATIM
+)
+
+# ---- GUI Launcher（仓库根 ClipRead.exe，WINDOWS 子系统，无控制台）----
+# 职责：CreateProcessW(CREATE_NO_WINDOW) 启动 bin/clipread_host.exe 并反馈
+# 启动结果；不接管宿主的正常退出与清理（关 Edge 窗口 → 宿主自退）。
+# 路径审计结论：宿主零 GetModuleFileNameW/CWD 依赖，配置/日志/Profile 全部
+# 走 %APPDATA%/%LOCALAPPDATA% 环境变量，移动到 bin/ 无任何影响。
+add_executable(ClipRead WIN32 launcher/launcher.cpp)
+set_target_properties(ClipRead PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY          ${CMAKE_CURRENT_SOURCE_DIR}/..
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE  ${CMAKE_CURRENT_SOURCE_DIR}/..
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG    ${CMAKE_CURRENT_SOURCE_DIR}/..
+)
+if(MSVC)
+    target_compile_options(ClipRead PRIVATE /utf-8 /W4 /WX-)
+    target_compile_definitions(ClipRead PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()

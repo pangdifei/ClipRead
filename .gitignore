@@ -14,6 +14,10 @@ CMakeSettings.json
 # 运行时临时目录
 stage01/out/profile*/
 
+# 部署产物（由 CMake 构建生成：根目录 GUI 启动器 + bin/ 主程序拷贝）
+/ClipRead.exe
+/bin/
+
 # 运行期会话令牌文件（每次运行重新生成，含明文 token）
 stage01/out/conn-info.json
 
