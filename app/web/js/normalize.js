@@ -1,28 +1,30 @@
 "use strict";
 // ============================================================================
-// ClipRead Stage 2+ 文本净化纯函数层（第一批：仅净化器本身，不接入任何入口）
-// 设计稿：docs/STAGE-2-PLUS-TEXT-NORMALIZATION-DESIGN.md（R1.1）
+// ClipRead Stage 2+ 文本净化纯函数层（第二批第一步：D31 / D32 / D33 修正）
+// 设计基准：docs/STAGE-2-PLUS-TEXT-NORMALIZATION-DESIGN.md R1.2（提交 f00f8cc）
 //   D3–D5   基础字符白名单净化（固定开启）
 //   D6–D10  Markdown 必做子集（stripMarkdown 开关，默认关闭）
 //   D7      解析优先级：围栏 → 块级 → 行内
 //   D9      保守性三铁则：无法确认结构 → 原文保留，不猜测、不删除
 //   D11     同步、纯函数、确定性（无异步 → 无竞态）
 //   D12     异常向上抛出，绝不返回半净化文本（由调用方拒绝输入、保留旧文本）
-// 零第三方依赖；不引用、不修改任何产品入口（接入属第二批）。
+//   D31     强调：仅 ASCII 字母/数字紧邻阻止；汉字/全角标点相邻不阻止；
+//           行级守卫只统计活动 run（代码段外、run 首字符未转义）
+//   D32     分隔线先于列表标记；零单元格数据行不构成表格数据行
+//   D33     表格：表头/分隔行/全部数据行列数一致，否则整表原文保留
+// 零第三方依赖；不引用、不修改任何产品入口（四入口接入属第二批第二步）。
 // ============================================================================
 (function (root) {
 
-  // 定界符紧邻判定 = Unicode 字母或数字（含 CJK）：
-  //   a*b*c               → 两侧紧邻字母 → 不构成强调，原样保留（§9.1 C3）
-  //   **粗体**内嵌*斜体*   → 闭/开定界符紧邻汉字 → 整段保留（§9.1 C12）
-  // 按 D9-2/D9-3 取保守方向：紧邻汉字的强调本期不转换（宁可原文保留）。
-  var ALNUM = /[\p{L}\p{N}]/u;
-
-  function isAlnum(ch) {
-    return ALNUM.test(ch);
+  // 定界符紧邻判定（D31）：仅 ASCII 字母/数字阻止识别——
+  //   a*b*c / foo**bar**baz / 2026**年**计划 → 原文保留；
+  //   紧邻汉字、全角标点不阻止（这是**重点**文字 → 这是重点文字）。
+  function isAsciiAlnum(ch) {
+    var c = ch.charCodeAt(0);
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
   }
 
-  // index 处字符是否被反斜杠转义（奇数个前导反斜杠）
+  // index 处字符是否被反斜杠转义（奇数个前导反斜杠；偶数个不转义，D31）
   function isEscaped(text, index) {
     var n = 0;
     for (var i = index - 1; i >= 0 && text.charAt(i) === "\\"; i--) n++;
@@ -117,20 +119,44 @@
     return out;
   }
 
-  // 从 from 起找闭定界符（同字符、run 长 ≥ n）。
-  // 闭定界符右侧紧邻字母/数字 → 本开定界符整体放弃（不向后继续找，防错配）。
+  // 活动定界符 run 扫描（D31）：只对「真正进入强调解析的文本」调用
+  // （已排除代码段、已做链接替换）。run = 同字符（* 或 _）极大连续串；
+  // run 首字符被反斜杠转义（奇数前导 \）→ 整个 run 非活动、字面保留；
+  // 活动 run：长度 ≥3 记 unsafe；长度 2 计 two；长度 1 计 one。
+  function scanActiveRuns(text, counts) {
+    var i = 0;
+    while (i < text.length) {
+      var c = text.charAt(i);
+      if (c === "*" || c === "_") {
+        var len = 1;
+        while (text.charAt(i + len) === c) len++;
+        if (!isEscaped(text, i)) {
+          if (len >= 3) counts.unsafe = true;
+          else if (len === 2) counts.two++;
+          else counts.one++;
+        }
+        i += len;
+      } else i++;
+    }
+  }
+
+  // 从 from 起找闭定界符：同字符、活动 run、长度恰为 n（D31/D32：不同长度不配对）。
+  // 闭定界符右侧紧邻 ASCII 字母/数字 → 本开定界符整体放弃（不向后继续找，防错配）。
   function findEmClose(text, from, ch, n) {
     var j = from;
     while (j < text.length) {
-      if (text.charAt(j) === ch && !isEscaped(text, j)) {
+      if (text.charAt(j) === ch) {
         var runLen = 1;
         while (text.charAt(j + runLen) === ch) runLen++;
-        if (runLen >= n) {
-          var after = j + runLen;
-          if (after >= text.length || !isAlnum(text.charAt(after))) {
-            return { start: j, len: runLen };
+        if (!isEscaped(text, j)) { // 转义开头的 run 非活动 → 跳过
+          if (runLen >= n) {
+            if (runLen !== n) return null; // 长度不一致 → 放弃本开定界符（保守）
+            var after = j + runLen;
+            if (after >= text.length || !isAsciiAlnum(text.charAt(after))) {
+              return { start: j, len: runLen };
+            }
+            return null;
           }
-          return null;
         }
         j += runLen;
       } else j++;
@@ -138,16 +164,22 @@
     return null;
   }
 
-  // 单轮定界符扫描（run 长恰为 n）：
-  //   开定界符左侧紧邻字母/数字 → 不识别（a*b*c 原样，C3）
+  // 单轮定界符扫描（活动 run 长恰为 n）：
+  //   转义开头的 run → 整个 run 非活动、字面保留（不拆出未转义字符，D31）
+  //   开定界符左侧紧邻 ASCII 字母/数字 → 不识别（a*b*c 原样，C3）
   //   识别不到完整结构 → 原文保留（D9-2/3）
   function emRunPass(text, ch, n) {
     var out = "", i = 0;
     while (i < text.length) {
-      if (text.charAt(i) === ch && !isEscaped(text, i)) {
+      if (text.charAt(i) === ch) {
         var runLen = 1;
         while (text.charAt(i + runLen) === ch) runLen++;
-        if (runLen === n && (i === 0 || !isAlnum(text.charAt(i - 1)))) {
+        if (isEscaped(text, i)) { // 非活动 run（转义开头）→ 原样保留
+          out += text.slice(i, i + runLen);
+          i += runLen;
+          continue;
+        }
+        if (runLen === n && (i === 0 || !isAsciiAlnum(text.charAt(i - 1)))) {
           var close = findEmClose(text, i + runLen, ch, n);
           if (close) {
             out += text.slice(i + runLen, close.start);
@@ -165,21 +197,36 @@
     return out;
   }
 
-  function emphasisPass(text) {
-    text = emRunPass(text, "*", 2); // 粗体 **
-    text = emRunPass(text, "_", 2); // 粗体 __
-    text = emRunPass(text, "*", 1); // 斜体 *
-    text = emRunPass(text, "_", 1); // 斜体 _
+  // 守卫通过后按活动 run 长度执行对应轮次（守卫保证一行内只有一种活动 run 长度）
+  function emphasisPass(text, counts) {
+    if (counts.two > 0) {
+      text = emRunPass(text, "*", 2); // 粗体 **
+      text = emRunPass(text, "_", 2); // 粗体 __
+    } else if (counts.one > 0) {
+      text = emRunPass(text, "*", 1); // 斜体 *
+      text = emRunPass(text, "_", 1); // 斜体 _
+    }
     return text;
   }
 
-  // 行内处理：代码段 → 链接 → 强调（代码内容不参与后续识别，D7）
+  // 行内处理：代码段 → 链接 → 行级守卫 → 强调（代码内容不参与后续识别，D7）
   function inlinePass(line) {
     if (/^(?: {4,}|\t)/.test(line)) return line; // 缩进代码块整行字面保留（D7）
-    var parts = splitCodeSpans(line), out = "";
-    for (var i = 0; i < parts.length; i++) {
+    var parts = splitCodeSpans(line);
+    var segs = [], i;
+    for (i = 0; i < parts.length; i++) {
+      if (!parts[i].code) segs.push(linkPass(parts[i].t)); // 真正进入强调解析的文本
+    }
+    // D31 行级守卫：只统计活动 run（代码段外；run 首字符未转义）
+    var counts = { one: 0, two: 0, unsafe: false };
+    for (i = 0; i < segs.length; i++) scanActiveRuns(segs[i], counts);
+    var allowEmphasis = !counts.unsafe && !(counts.one > 0 && counts.two > 0);
+    var out = "", si = 0;
+    for (i = 0; i < parts.length; i++) {
       var p = parts[i];
-      out += p.code ? p.t : emphasisPass(linkPass(p.t));
+      if (p.code) { out += p.t; continue; }
+      var linked = segs[si++];
+      out += allowEmphasis ? emphasisPass(linked, counts) : linked;
     }
     return out;
   }
@@ -238,15 +285,27 @@
     return true;
   }
 
-  // 表格识别：表头行 + 分隔行 + ≥1 数据行，三者缺一或列数不齐 → 普通文本（D10）
-  function isTableStart(lines, i) {
-    if (i + 2 >= lines.length) return false;
-    var header = lines[i], delim = lines[i + 1], first = lines[i + 2];
-    if (header.indexOf("|") === -1 || delim.indexOf("|") === -1) return false;
-    if (!isDelimiterRow(delim)) return false;
-    if (splitRow(header).length !== splitRow(delim).length) return false;
-    if (first.trim() === "" || first.indexOf("|") === -1) return false;
-    return true;
+  // 表格候选解析（D10 + D33）：表头行 + 分隔行 + ≥1 数据行，且表头、分隔行、
+  // 所有候选数据行列数必须一致；先完整扫描全部候选数据行，再决定是否转换。
+  // 任一条件不满足（含零单元格数据行，D32）→ 返回 null：不视为表格，
+  // 按普通文本逐行处理，禁止部分转换与 Math.min 式截断。
+  function parseTable(lines, i) {
+    if (i + 2 >= lines.length) return null;
+    var headerLine = lines[i], delimLine = lines[i + 1];
+    if (headerLine.indexOf("|") === -1 || delimLine.indexOf("|") === -1) return null;
+    if (!isDelimiterRow(delimLine)) return null;
+    var header = splitRow(headerLine);
+    if (header.length !== splitRow(delimLine).length) return null;
+    var rows = [], j = i + 2;
+    while (j < lines.length && lines[j].trim() !== "" && lines[j].indexOf("|") !== -1) {
+      rows.push(splitRow(lines[j]));
+      j++;
+    }
+    if (rows.length === 0) return null;
+    for (var r = 0; r < rows.length; r++) {
+      if (rows[r].length !== header.length) return null; // D33：列数不一致 → 整表原文保留
+    }
+    return { header: header, rows: rows, end: j };
   }
 
   function cleanCell(cell) {
@@ -267,6 +326,12 @@
     var m = /^( {0,3})(?:[-*+]|\d{1,9}[.)])([ \t]+)(.*)$/.exec(line);
     if (!m) return null;
     return m[1] + m[3];
+  }
+
+  // 主题分隔线（D32）：`- - -` / `* * *` / `___` 等（≤3 空格缩进）→ 整行原文保留，
+  // 识别优先于列表标记（否则 `- - -` 会被剥成 `- -`）
+  function isThematicBreak(line) {
+    return /^ {0,3}(?:([-*_])(?:[ \t]*\1){2,})[ \t]*$/.test(line);
   }
 
   // 非保护空行移除：块级元素之间以单 \n 连接（§9.1 输出约定）
@@ -298,23 +363,28 @@
         continue;
       }
 
-      // 2. 表格 → 逐行朗读文本（D10；超出 GFM 子集不进入本分支）
-      if (isTableStart(lines, i)) {
-        var header = splitRow(lines[i]);
-        i += 2;
-        while (i < lines.length && lines[i].trim() !== "" && lines[i].indexOf("|") !== -1) {
-          var row = splitRow(lines[i]);
+      // 2. 表格 → 逐行朗读文本（D10 + D33：先完整扫描候选数据行并验证列数一致）
+      var table = parseTable(lines, i);
+      if (table) {
+        for (var r = 0; r < table.rows.length; r++) {
           var parts = [];
-          for (var c = 0; c < header.length && c < row.length; c++) {
-            parts.push(cleanCell(header[c]) + "：" + cleanCell(row[c]));
+          for (var c = 0; c < table.header.length; c++) { // 列数已严格一致，无截断
+            parts.push(cleanCell(table.header[c]) + "：" + cleanCell(table.rows[r][c]));
           }
           blocks.push({ t: parts.join("，") + "。", p: false });
-          i++;
         }
+        i = table.end;
         continue;
       }
 
-      // 3. 块级标记（ATX 标题 / 列表）→ 4. 行内元素
+      // 3. 主题分隔线先于列表标记（D32）：整行原文保留
+      if (isThematicBreak(line)) {
+        blocks.push({ t: line, p: false });
+        i++;
+        continue;
+      }
+
+      // 4. 块级标记（ATX 标题 / 列表）→ 5. 行内元素
       var stripped = stripAtx(line);
       if (stripped === null) stripped = stripList(line);
       if (stripped === null) stripped = line;
