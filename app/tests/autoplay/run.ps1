@@ -57,6 +57,7 @@ public class ApFocus {
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 }
 "@
 $SW_MINIMIZE = 6
@@ -70,6 +71,35 @@ function Find-EdgeHwnd {
     if ($gp -and $gp.MainWindowHandle -ne [IntPtr]::Zero) { return $gp.MainWindowHandle }
   }
   return [IntPtr]::Zero
+}
+
+# Unattended unlock: send a genuine Space key to the ClipRead Edge window so the
+# focused unlock button receives a trusted user gesture (retries until the page
+# reports the corresponding unlock marker).
+function Send-UnlockKey([string]$marker) {
+  for ($k = 0; $k -lt 8; $k++) {
+    $edge = Find-EdgeHwnd
+    if ($edge -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 400; continue }
+    $fg = [ApFocus]::GetForegroundWindow()
+    $pidFg = 0
+    $tidFg = [ApFocus]::GetWindowThreadProcessId($fg, [ref]$pidFg)
+    $tidCur = [ApFocus]::GetCurrentThreadId()
+    [void][ApFocus]::AttachThreadInput($tidCur, $tidFg, $true)
+    [void][ApFocus]::SetForegroundWindow($edge)
+    [void][ApFocus]::AttachThreadInput($tidCur, $tidFg, $false)
+    Start-Sleep -Milliseconds 150
+    [ApFocus]::keybd_event(0x20, 0x39, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [ApFocus]::keybd_event(0x20, 0x39, 2, [UIntPtr]::Zero)
+    for ($w = 0; $w -lt 10; $w++) {
+      Start-Sleep -Milliseconds 100
+      if (Test-Path $eventsPath) {
+        $hit = [bool](Select-String -Path $eventsPath -Pattern ('"scenario":"' + $marker + '"') -Quiet -ErrorAction SilentlyContinue)
+        if ($hit) { return $true }
+      }
+    }
+  }
+  return $false
 }
 
 # ---------- 1. stage product rpc.js for the test page ----------
@@ -112,6 +142,11 @@ try {
   $psi.RedirectStandardOutput = $true
   $psi.RedirectStandardError = $true
   $proc = [System.Diagnostics.Process]::Start($psi)
+  # Drain stdout/stderr IMMEDIATELY and asynchronously (see r2/run.ps1): logLine()
+  # printf()s into the redirected pipe; if nobody reads it the ~4KB pipe buffer
+  # fills and the host wedges inside printf/fflush (process never exits).
+  $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+  $stderrTask = $proc.StandardError.ReadToEndAsync()
 
   function Push-Clipboard($text) {
     for ($i = 0; $i -lt 20; $i++) {
@@ -129,6 +164,14 @@ try {
   $script:out = @()
 
   $actions = @{
+    "unlock1-ready" = {
+      $r = Send-UnlockKey "unlock1"
+      Write-Output ("action: unlock1-ready key accepted=" + $r)
+    }
+    "unlock2-ready" = {
+      $r = Send-UnlockKey "unlock2"
+      Write-Output ("action: unlock2-ready key accepted=" + $r)
+    }
     "boot" = {
       Write-Output "action: boot -> push A (no gesture baseline)"
       Push-Clipboard $tA
@@ -247,8 +290,8 @@ try {
     $proc.WaitForExit(10000) | Out-Null
   }
   $exitCode = $proc.ExitCode
-  Set-Content -Path $stdout -Value $proc.StandardOutput.ReadToEnd() -Encoding UTF8
-  Set-Content -Path $stderr -Value $proc.StandardError.ReadToEnd() -Encoding UTF8
+  Set-Content -Path $stdout -Value $stdoutTask.Result -Encoding UTF8
+  Set-Content -Path $stderr -Value $stderrTask.Result -Encoding UTF8
   Write-Output "host exit code: $exitCode"
 }
 finally {
@@ -325,7 +368,7 @@ Check "C: pushed >=59s after unlock1, single submit" $okC `
 # boot2/D: post-reload baseline. Original expectation (activation resets on reload)
 # was FALSIFIED in run 2: boot2 already showed hasBeenActive=true while the window was
 # UNFOCUSED, and the operator confirmed ZERO clicks after the reload. Activation
-# persists across reload — a genuine finding, not contamination. Integrity only here;
+# persists across reload -- a genuine finding, not contamination. Integrity only here;
 # the H verdict never depends on boot2/D.
 $okBoot2 = $evBoot2 -and $evBoot2.connected -eq $true -and $evBoot2.probes
 Check "boot2: connected after reload, probes recorded (zero-activation expectation falsified)" $okBoot2 `

@@ -65,6 +65,10 @@
     var el = document.getElementById("errorBar");
     return el ? (el.textContent || "") : "";
   }
+  function uiText(id) {
+    var el = document.getElementById(id);
+    return el ? (el.textContent || "") : "";
+  }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function waitFor(fn, timeoutMs, intervalMs) {
     return new Promise(function (resolve) {
@@ -113,7 +117,16 @@
       // ---- S1：冷启动首击（剪贴板输入 → 点击“朗读” → onstart） ----
       report("need-text-1", {});
       var got1 = await waitFor(function () { return String(st().text || "").indexOf("LONGA-") === 0; }, 10000, 100);
-      report("text-arrived-1", { got: got1, length: String(st().text || "").length });
+      // 2026-12 需求：导入后状态栏必须给出字符计数与朗读时长预估
+      var n1 = String(st().text || "").length;
+      var expCount1 = String(n1).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + " / 20,000 字符";
+      report("text-arrived-1", {
+        got: got1, length: n1,
+        inputCount: uiText("inputCount"), inputEta: uiText("inputEta"),
+        inputHint: uiText("inputHint"),
+        countOk: uiText("inputCount") === expCount1,
+        etaOk: /^约 \d+ 分钟$/.test(uiText("inputEta"))
+      });
       if (!got1) { log("bad", "文本 1 未到达"); await abort("text-1-missing"); return; }
       var b1 = snap();
       clickAction("play");
@@ -309,6 +322,27 @@
         report("params-voice", { selected: null });
       }
 
+      // ---- S9：超限输入（2026-12 需求）：23,000 字符剪贴板 → 超限态三行、
+      //      文本不替换、时长行隐藏（Host 广播侧拒绝，绝不截断） ----
+      var before9 = String(st().text || "");
+      report("over-limit-arm", {});
+      var overShown = await waitFor(function () {
+        var el = document.getElementById("inputStatus");
+        return !!(el && el.classList.contains("over"));
+      }, 8000, 100);
+      var etaEl9 = document.getElementById("inputEta");
+      report("over-limit", {
+        shown: overShown,
+        count: uiText("inputCount"),
+        over: uiText("inputOver"),
+        hint: uiText("inputHint"),
+        countOk: uiText("inputCount").indexOf("23,000 / 20,000") === 0,
+        overOk: uiText("inputOver").indexOf("3,000") >= 0,
+        hintOk: uiText("inputHint").indexOf("原有文本仍然保留") >= 0,
+        etaHidden: !etaEl9 || etaEl9.style.display === "none",
+        textUnchanged: String(st().text || "") === before9
+      });
+
       // ---- 完成 ----
       clickAction("stop");
       await sleep(300);
@@ -347,6 +381,22 @@
             btn.disabled = true;
             main();
           };
+          // 无人值守门禁：测试页专用，非产品逻辑。speechSynthesis 需要真实用户
+          // 手势（sticky user activation），脚本自动调用 main() 会得到 not-allowed。
+          // 因此这里聚焦开始按钮并上报 start-ready，由外部驱动向 Edge 窗口发送
+          // 真实按键（Space）激活按钮；手动点击按钮同样可开始。
+          btn.focus();
+          var tReady = Date.now();
+          (function announceReady() {
+            if (btn.disabled) return;   // 已被点击/已开始
+            if (window.ClipRPC && ClipRPC.getState && ClipRPC.State &&
+                ClipRPC.getState() === ClipRPC.State.CONNECTED) {
+              report("start-ready", {});
+              return;
+            }
+            if (Date.now() - tReady > 15000) return;
+            setTimeout(announceReady, 100);
+          })();
         });
       });
     });
@@ -357,7 +407,7 @@
 <body>
 <header>
   <h1>ClipRead Stage 1 部分 4 — 阅读与语音集成测试（真实 Edge App Mode，无 autoplay 特权参数）</h1>
-  <div id="hint">点击下方按钮开始（真实用户手势；其余步骤自动执行；期间系统代理可能被临时切换用于断网测试）</div>
+  <div id="hint">测试将自动开始（外部驱动发送真实按键激活开始按钮，也可手动点击；期间系统代理可能被临时切换用于断网测试）</div>
   <div id="log"></div>
 </header>
 <div id="startBar">

@@ -13,6 +13,7 @@ $ErrorActionPreference = "Stop"
 $appDir   = Split-Path -Parent $PSScriptRoot
 $repo     = Split-Path -Parent $appDir
 $exe      = Join-Path $appDir "build\Release\clipread_host.exe"
+$helper   = Join-Path $repo "tests\clip-locker.ps1"
 $pageRoot = Join-Path $appDir "tests\reader"
 $outDir   = Join-Path $env:TEMP "clipread-part4"
 
@@ -39,6 +40,47 @@ public static class WinINetP4 {
   public static extern bool InternetSetOption(IntPtr h, int opt, IntPtr buf, int len);
 }
 "@
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class P4Keys {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+}
+"@
+
+# Send a genuine Space key press to the ClipRead Edge window so the focused start
+# button receives a real user gesture (speechSynthesis requires user activation).
+function Send-StartSpace {
+  $hwnd = [IntPtr]::Zero
+  $procs = Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue |
+           Where-Object { $_.CommandLine -like '*ClipRead\EdgeProfile*' }
+  foreach ($pr in $procs) {
+    $gp = Get-Process -Id $pr.ProcessId -ErrorAction SilentlyContinue
+    if ($gp -and $gp.MainWindowHandle -ne [IntPtr]::Zero) { $hwnd = $gp.MainWindowHandle; break }
+  }
+  if ($hwnd -eq [IntPtr]::Zero) { Write-Output "start-key: no Edge window found"; return $false }
+  $fg = [P4Keys]::GetForegroundWindow()
+  $pidFg = 0; $tidFg = [P4Keys]::GetWindowThreadProcessId($fg, [ref]$pidFg)
+  $tidCur = [P4Keys]::GetCurrentThreadId()
+  [P4Keys]::AttachThreadInput($tidCur, $tidFg, $true) | Out-Null
+  try {
+    [P4Keys]::SetForegroundWindow($hwnd) | Out-Null
+  } finally {
+    [P4Keys]::AttachThreadInput($tidCur, $tidFg, $false) | Out-Null
+  }
+  Start-Sleep -Milliseconds 150
+  [P4Keys]::keybd_event(0x20, 0x39, 0, [UIntPtr]::Zero)      # VK_SPACE down
+  Start-Sleep -Milliseconds 60
+  [P4Keys]::keybd_event(0x20, 0x39, 2, [UIntPtr]::Zero)      # VK_SPACE up
+  Write-Output "start-key: space sent to hwnd=$hwnd"
+  return $true
+}
+
 $ikey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
 $origEnable = $null
 $origServer = $null
@@ -89,6 +131,8 @@ $textA  = "LONGA- $runId " + (New-Sentences "A" 20)
 $textB  = "LONGB- $runId " + (New-Sentences "B" 15)
 $textE  = "LONGE- $runId " + (New-Sentences "E" 12)
 $textBH = "BH- $runId Black hole test sentence one! Black hole test sentence two!"
+# 2026-12 requirement
+$textOver = "OVER- $runId " + ("C" * 22985)
 
 # ---------- 5. launch host --readertest ----------
 if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
@@ -109,6 +153,11 @@ try {
   $psi.RedirectStandardOutput = $true
   $psi.RedirectStandardError = $true
   $proc = [System.Diagnostics.Process]::Start($psi)
+  # Drain stdout/stderr IMMEDIATELY and asynchronously (see r2/run.ps1): logLine()
+  # printf()s into the redirected pipe; if nobody reads it the ~4KB pipe buffer
+  # fills and the host wedges inside printf/fflush (process never exits).
+  $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+  $stderrTask = $proc.StandardError.ReadToEndAsync()
 
   # ---------- 6. marker-driven clipboard/proxy actions ----------
   # Windows clipboard can be briefly held by another process; retry with backoff
@@ -127,11 +176,32 @@ try {
     return $false
   }
   $actions = @{
+    "start-ready"     = {
+      for ($k = 0; $k -lt 8; $k++) {
+        $sent = Send-StartSpace
+        if (-not $sent) { Start-Sleep -Milliseconds 500; continue }
+        Start-Sleep -Milliseconds 1500
+        $started = $false
+        if (Test-Path $eventsPath) {
+          $started = [bool](Select-String -Path $eventsPath -Pattern '"scenario":"boot-ready"' -Quiet -ErrorAction SilentlyContinue)
+        }
+        if ($started) { break }
+      }
+    }
     "need-text-1"     = { $null = Push-Clipboard $textA }
     "need-text-2"     = { $null = Push-Clipboard $textB }
     "need-text-3"     = { $null = Push-Clipboard $textE }
     "bh-arm"          = { $null = Push-Clipboard $textBH; Start-Sleep -Milliseconds 500; Set-DeadProxy }
     "bh-restore-arm"  = { Restore-Proxy }
+    "over-limit-arm"  = {
+      # Use the external clipboard helper (outside app/): Set-Clipboard on a 23k
+      # text can keep the clipboard locked/busy while the host reads, making the
+      # update race-dependent. The helper writes the text and posts an update
+      # while holding the clipboard briefly; the host's retry bridge then reads
+      # the completed text deterministically (same mechanism as clip gate C2).
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textOver -HoldMs 30 2>&1
+      Write-Output ("over-limit helper: " + ($out -join " "))
+    }
   }
   $done = @{}
   $deadline = (Get-Date).AddSeconds(420)
@@ -160,8 +230,8 @@ try {
     $proc.WaitForExit(10000) | Out-Null
   }
   $exitCode = $proc.ExitCode
-  Set-Content -Path $stdout -Value $proc.StandardOutput.ReadToEnd() -Encoding UTF8
-  Set-Content -Path $stderr -Value $proc.StandardError.ReadToEnd() -Encoding UTF8
+  Set-Content -Path $stdout -Value $stdoutTask.Result -Encoding UTF8
+  Set-Content -Path $stderr -Value $stderrTask.Result -Encoding UTF8
   Write-Output "host exit code: $exitCode"
 }
 finally {
@@ -183,7 +253,7 @@ function Get-Ev($scenario) {
 }
 # Chinese needle via char codes (ASCII-only script): "network unavailable"
 $needleNet = [string][char]0x7F51 + [char]0x7EDC + [char]0x4E0D + [char]0x53EF + [char]0x7528
-# UI language may be en (config.uiLang) — accept the English wording too
+# UI language may be en (config.uiLang) - accept the English wording too
 $needleNetEn = "Network unavailable"
 
 $checks = New-Object System.Collections.ArrayList
@@ -201,6 +271,8 @@ Check "no autoplay: zero speak before first click" ($ev -and [int]$ev.speakCalls
 
 $ev = Get-Ev "text-arrived-1"
 Check "clipboard input: text delivered to page" ($ev -and $ev.got -eq $true) ($ev | ConvertTo-Json -Compress)
+Check "S1 status bar: char count matches text length + ETA format" `
+  ($ev -and $ev.countOk -eq $true -and $ev.etaOk -eq $true) ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "cold-start-first-click"
 Check "S1 cold-start first click -> onstart" ($ev -and $ev.onstart -eq $true -and [int]$ev.speakDelta -eq 1 -and $ev.state -eq "playing") ($ev | ConvertTo-Json -Compress)
@@ -244,6 +316,12 @@ $ev = Get-Ev "params-voice"
 $voiceOk = $false
 if ($ev -and $ev.selected) { $voiceOk = ([string]$ev.savedURI -eq [string]$ev.selected) }
 Check "S8 voice applied + persisted" ($ev -and $voiceOk) ($ev | ConvertTo-Json -Compress)
+
+$evOl = Get-Ev "over-limit"
+Check "S9 over-limit: 23000-char clipboard rejected -> status 23,000/20,000 + over 3,000, text unchanged" `
+  ($evOl -and $evOl.shown -eq $true -and $evOl.countOk -eq $true -and $evOl.overOk -eq $true -and `
+   $evOl.hintOk -eq $true -and $evOl.etaHidden -eq $true -and $evOl.textUnchanged -eq $true) `
+  ($evOl | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "done"
 Check "session completed (test.done)" ($ev -ne $null) ""

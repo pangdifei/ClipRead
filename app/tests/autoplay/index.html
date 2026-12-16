@@ -201,6 +201,11 @@
       btn.style.display = "none";
       onDone();
     };
+    // Unattended gate: focus the button and announce readiness; the driver sends
+    // a genuine Space key to the Edge window (trusted user activation). A manual
+    // click still works identically.
+    btn.focus();
+    report("unlock" + phase + "-ready", { label: label, probes: probes() });
   }
 
   function fatal(reason) {

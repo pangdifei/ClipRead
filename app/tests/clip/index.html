@@ -84,6 +84,8 @@
         seq: Number(seq) || 0,
         len: data && typeof data.text === "string" ? data.text.length : -1,
         fullLength: data && typeof data.length === "number" ? data.length : -1,
+        chars: data && typeof data.chars === "number" ? data.chars : -1,
+        tooLong: !!(data && data.tooLong),
         truncated: !!(data && data.truncated),
         prefix: prefix(data && data.text)
       });
@@ -174,28 +176,48 @@
       var gotR = await waitFor(function () { return text().indexOf("RECOVER") === 0; }, 12000, 50);
       report("recover", { got: gotR, prefix: prefix(text()) });
 
-      // ---- C9 输入边界：60KB 文本 → 单帧 48KB 截断 ----
+      // ---- C9 输入边界：60KB 文本 → 超限拒绝（不截断、不替换）----
+      var m9 = mark();
       report("big60k-request", {});
-      var got60 = await waitFor(function () { return text().indexOf("BIG60") === 0; }, 25000, 50);
+      var rej60 = await waitFor(function () {
+        return seen.length > m9.ev && lastEvent().tooLong;   // 请求后的新超限事件
+      }, 25000, 50);
       var e60 = lastEvent();
       report("big60k", {
-        got: got60,
+        got: text().indexOf("BIG60") === 0,
+        rejected: rej60,
+        unchanged: !changedSince(m9),
         pageLen: text().length,
         eventLen: e60 ? e60.len : -1,
         fullLength: e60 ? e60.fullLength : -1,
-        truncated: e60 ? e60.truncated : null
+        chars: e60 ? e60.chars : -1,
+        tooLong: e60 ? e60.tooLong : null,
+        truncated: e60 ? e60.truncated : null,
+        after: seen.slice(m9.ev).map(function (x) {
+          return { t: x.t, seq: x.seq, chars: x.chars, tooLong: x.tooLong, len: x.len };
+        })
       });
 
-      // ---- C10 输入边界：2MB 文本 → 读取上限 1MB ----
+      // ---- C10 输入边界：2MB 文本 → 读取上限 1MB 后仍超限 → 拒绝 ----
+      var m10 = mark();
       report("big2m-request", {});
-      var got2m = await waitFor(function () { return text().indexOf("BIG2M") === 0; }, 45000, 50);
+      var rej2m = await waitFor(function () {
+        return seen.length > m10.ev && lastEvent().tooLong;  // 请求后的新超限事件
+      }, 45000, 50);
       var e2m = lastEvent();
       report("big2m", {
-        got: got2m,
+        got: text().indexOf("BIG2M") === 0,
+        rejected: rej2m,
+        unchanged: !changedSince(m10),
         pageLen: text().length,
         eventLen: e2m ? e2m.len : -1,
         fullLength: e2m ? e2m.fullLength : -1,
-        truncated: e2m ? e2m.truncated : null
+        chars: e2m ? e2m.chars : -1,
+        tooLong: e2m ? e2m.tooLong : null,
+        truncated: e2m ? e2m.truncated : null,
+        after: seen.slice(m10.ev).map(function (x) {
+          return { t: x.t, seq: x.seq, chars: x.chars, tooLong: x.tooLong, len: x.len };
+        })
       });
 
       // ---- C11 同文本去重：连续两次相同内容只产生一次推送 ----
@@ -308,6 +330,11 @@
           } else {
             btn.disabled = false;
             btn.onclick = function () { btn.disabled = true; phase1(); };
+            // 无人值守门禁：脚本链加载完成（hook 已挂）后自动开始。
+            // 测试页专用行为，非产品逻辑；300ms 内被手动点击则跳过。
+            setTimeout(function () {
+              if (!btn.disabled) { btn.disabled = true; phase1(); }
+            }, 300);
           }
         });
       });
@@ -319,7 +346,7 @@
 <body>
 <header>
   <h1>ClipRead Stage 1 部分 3 — 剪贴板输入层集成测试（真实 Edge App Mode）</h1>
-  <div id="hint">点击下方按钮开始。剪贴板由外部驱动写入；本页只观察“阅读文本是否被正确替换/保持不变”。</div>
+  <div id="hint">测试将自动开始（也可手动点击下方按钮）。剪贴板由外部驱动写入；本页只观察“阅读文本是否被正确替换/保持不变”。</div>
   <div id="log"></div>
 </header>
 <div id="startBar"><button id="btnStart" disabled>开始自动测试</button></div>

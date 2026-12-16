@@ -85,7 +85,9 @@ static mj::Value rpcError(const mj::Value* id, int code, const std::string& msg)
 // 不改动 clipboard.cpp 的既有实现）。reason 对应设计 §4.2 失败枚举：
 //   "empty" | "non-text" | "busy" | "disconnected-clipboard"
 // ---------------------------------------------------------------------------
-static constexpr size_t kMaxImportText = 48 * 1024;   // 事件帧 < 64KB（同 Stage 1）
+static constexpr size_t kMaxImportText = 128 * 1024;  // 传输帧防御（正常不可达：
+                                                       // 输入先经 kMaxInputChars 拒绝，
+                                                       // 接受文本 ≤ 80KB + 转义余量）
 
 static bool clipReadForImport(std::string& text, std::string& reason) {
     // 1) 打开探测 + 格式分类（区分空剪贴板与非文本格式）
@@ -363,6 +365,21 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
             r.set("ok", mj::Value::makeBool(false));
             r.set("requestId", mj::Value::makeNumber(static_cast<double>(requestId)));
             r.set("reason", mj::Value::makeString(reason));
+            resp.set("result", r);
+            return resp;
+        }
+
+        // 单次输入上限（2026-12 需求）：超限 → 拒绝并上报实际字符数（码点），
+        // 不组帧、不发交付事件、绝不截断——原文本保留在页面侧不被替换。
+        size_t chars = utf8Length(text);
+        if (chars > kMaxInputChars) {
+            serverLog("CLIP_READ rid=" + std::to_string(requestId) +
+                      " -> too-long chars=" + std::to_string(chars));
+            mj::Value r = mj::Value::makeObject();
+            r.set("ok", mj::Value::makeBool(false));
+            r.set("requestId", mj::Value::makeNumber(static_cast<double>(requestId)));
+            r.set("reason", mj::Value::makeString("too-long"));
+            r.set("chars", mj::Value::makeNumber(static_cast<double>(chars)));
             resp.set("result", r);
             return resp;
         }

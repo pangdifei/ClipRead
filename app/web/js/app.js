@@ -43,6 +43,8 @@
     pageId: newPageId(),     // 每次页面加载随机生成；随 sync 首次绑定该 WS 连接（F6）
     lastEventSeq: 0,         // 已见最大事件序号（lease.changed 与 clipboard.changed
                              // 共用 Host 单调计数）——sync 对账确认位（§4.2 裁定 3）
+    // ---- 输入规模（2026-12 需求：字符计数 / 朗读时长预估 / 超限提示）----
+    overLimitChars: 0,       // 最近被拒内容的字符数（0 = 无超限；状态栏超限态权威）
     // ---- Stage 2.3 §6：TTS Owner Lease（Host 权威，页面仅缓存）----
     // ---- Stage 2.3 §9.1 通道 A：连接三态（rpc.js 是状态所有者）----
     connState: "disconnected",  // ClipRPC.State 原值：disconnected/connecting/connected
@@ -88,6 +90,13 @@
       impBusy: "剪贴板被占用，请重试",
       impTruncated: "文本过长，已截断导入（{n} 字）",
       impNoConn: "导入失败：未连接 Host",
+      // 2026-12 需求：输入规模状态栏（字符计数 / 朗读时长预估 / 超限提示）
+      impTooLong: "文本过长，未导入",
+      countFmt: "{0} / {1} 字符",
+      eta: "约 {0} 分钟",
+      etaHint: "预计朗读时间仅供参考，实际取决于语音和语速。",
+      overDiff: "超出 {0} 字符",
+      overMsg: "文本过长，本次内容未导入，原有文本仍然保留。",
       // Stage 2.3 §9.3 朗读通道（通道 C）文案——Lease 与语音服务错误
       errLeaseLost: "朗读权已移交另一页面",
       errLeaseBusy: "另一页面正在朗读",
@@ -125,6 +134,13 @@
       impBusy: "Clipboard busy — try again",
       impTruncated: "Text too long — imported truncated ({n} chars)",
       impNoConn: "Import failed: not connected to Host",
+      // 2026-12 input-scale status bar (char count / ETA / over-limit)
+      impTooLong: "Text too long — not imported",
+      countFmt: "{0} / {1} chars",
+      eta: "about {0} min",
+      etaHint: "Estimated reading time is for reference only; actual time depends on voice and speed.",
+      overDiff: "{0} characters over the limit",
+      overMsg: "Text too long — not imported. Your existing text is kept.",
       // Stage 2.3 §9.3 reading channel (C) — Lease & speech-service errors
       errLeaseLost: "Reading rights passed to another page",
       errLeaseBusy: "Another page is reading",
@@ -142,6 +158,28 @@
     if (arg !== undefined && arg !== null && arg !== "")
       s = s.replace("{err}", String(arg));
     return s;
+  }
+
+  // ---------------------------------------------------------------
+  // 输入规模（2026-12 需求）：字符计数 / 朗读时长预估 / 超限判定
+  // ---------------------------------------------------------------
+  // 与 host utf8.hpp 的 kMaxInputChars 同值，改动必须两处同步
+  var MAX_INPUT_CHARS = 20000;
+
+  // 字符数 = Unicode 码点（与 Host utf8Length 口径一致：中文 1 字 = 1，
+  // emoji 等增补平面字符也按 1 计）
+  function charCount(s) { return s ? Array.from(s).length : 0; }
+
+  // 千分位显示（1,286 / 20,000）
+  function grp(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+
+  // 朗读时长预估（分钟）：汉字 ÷275（250–300 字/分中值）、英文词 ÷165
+  //（150–180 词/分中值）；混合文本分别统计后求和。数字、标点、停顿的
+  // 额外误差按需求 4 明确不建模，只显示"约 N 分钟"。
+  function estimateMinutes(s) {
+    var han = (s.match(/[\u3400-\u4dbf\u4e00-\u9fff]/g) || []).length;
+    var words = (s.match(/[A-Za-z]+(?:['\u2019][A-Za-z]+)*/g) || []).length;
+    return han / 275 + words / 165;
   }
 
   // ---------------------------------------------------------------
@@ -266,6 +304,13 @@
       // §5.1：<pre> → <textarea>（可编辑、可滚动；textarea 是 state.text 的视图+编辑入口）
       '    <textarea id="requestText" class="text-input" spellcheck="false"' +
       '      placeholder="' + esc(t("empty")) + '"></textarea>' +
+      // 2026-12 需求：输入规模状态栏（正常 = 计数+时长+免责；超限 = 计数+超出+拒绝说明）
+      '    <div id="inputStatus" class="input-status">' +
+      '      <div id="inputCount" class="input-count"></div>' +
+      '      <div id="inputEta" class="input-eta"></div>' +
+      '      <div id="inputOver" class="input-over"></div>' +
+      '      <div id="inputHint" class="input-hint"></div>' +
+      '    </div>' +
       '    <div id="sentenceInfo" class="meta">' + t("sentenceInfo").replace("{0}", "0").replace("{1}", "0") + '</div>' +
       '  </div>' +
       '  <div class="controls">' +
@@ -332,6 +377,7 @@
     }
 
     renderImportFeedback();
+    updateInputStatus();
 
     document.getElementById("sentenceInfo").textContent =
       t("sentenceInfo").replace("{0}", String(state.sentenceCount))
@@ -373,6 +419,49 @@
   }
 
   // ---------------------------------------------------------------
+  // 输入规模状态栏（2026-12 需求）：编辑框下方一行区内呈现，不弹窗。
+  //   正常态：字符计数（千分位）· 约 N 分钟 · 免责声明
+  //   超限态：实际/上限 · 超出 N 字符 · 拒绝说明（时长行隐藏）
+  // overLimitChars 是超限态唯一权威（置位见 paste/input/clip.read/广播四处）
+  // ---------------------------------------------------------------
+  function updateInputStatus() {
+    var box = document.getElementById("inputStatus");
+    if (!box) return;
+    var countEl = document.getElementById("inputCount");
+    var etaEl = document.getElementById("inputEta");
+    var overEl = document.getElementById("inputOver");
+    var hintEl = document.getElementById("inputHint");
+
+    if (state.overLimitChars > 0) {
+      box.classList.add("over");
+      countEl.textContent = t("countFmt")
+        .replace("{0}", grp(state.overLimitChars))
+        .replace("{1}", grp(MAX_INPUT_CHARS));
+      overEl.textContent = t("overDiff")
+        .replace("{0}", grp(state.overLimitChars - MAX_INPUT_CHARS));
+      overEl.style.display = "";
+      etaEl.style.display = "none";
+      hintEl.textContent = t("overMsg");
+      return;
+    }
+
+    box.classList.remove("over");
+    var n = charCount(state.text);
+    countEl.textContent = t("countFmt")
+      .replace("{0}", grp(n)).replace("{1}", grp(MAX_INPUT_CHARS));
+    overEl.style.display = "none";
+    if (n > 0) {
+      // 粗粒度预估：至少显示"约 1 分钟"，不精确到秒
+      etaEl.style.display = "";
+      etaEl.textContent = t("eta")
+        .replace("{0}", String(Math.max(1, Math.round(estimateMinutes(state.text)))));
+    } else {
+      etaEl.style.display = "none";
+    }
+    hintEl.textContent = t("etaHint");
+  }
+
+  // ---------------------------------------------------------------
   // Stage 2.3 §9.1/§9.3：导入反馈行（通道 B）
   //   - import.js 内部以 zh 规范串记账（与 tests/r2 门禁共用同一份文件）；
   //     显示时映射到 STRINGS key 再经 t() 渲染 → 中英双语同表管理
@@ -393,6 +482,7 @@
     if (raw === "不是纯文本") return ["impNonText", null];
     if (raw === "被占用，请重试" || raw === "剪贴板被占用") return ["impBusy", null];
     if (raw === "导入失败：未连接 Host") return ["impNoConn", null];
+    if (raw === "文本过长，未导入") return ["impTooLong", null];
     return null;
   }
 
@@ -724,6 +814,12 @@
     ClipRPC.call("clip.read", { requestId: req.requestId }, 3000).then(
       function (res) {
         if (!imp) return;
+        // 超限拒绝（2026-12 需求）：Host 上报实际字符数 → 状态栏超限态；
+        // 文本不经交付事件，state.text 原样保留
+        if (res && res.ok === false && res.reason === "too-long" &&
+            typeof res.chars === "number") {
+          state.overLimitChars = res.chars;
+        }
         imp.onResponse(req.requestId, res);   // ok:true → 等待交付；ok:false → 失败文案
         updateView();
       },
@@ -854,10 +950,23 @@
     // Stage 2.3 §5.1：手动编辑 → state.text / textRevision++（绝不动
     // readerTaskRevision——编辑不中断在飞朗读；编辑不触发自动朗读）
     if (e.target && e.target.id === "requestText") {
+      // 超限输入（拖放等绕过 paste 的路径）→ 拒绝本次输入、回滚原 state.text，
+      // 绝不截断、绝不保留半截内容；状态栏转超限态（显示被拒内容的实际长度）
+      var n = charCount(e.target.value);
+      if (n > MAX_INPUT_CHARS) {
+        e.target.value = state.text || "";
+        state.overLimitChars = n;
+        updateView();
+        return;
+      }
+      var wasOver = state.overLimitChars > 0;
+      state.overLimitChars = 0;   // 正常编辑 → 解除历史超限提示
       if (state.text !== e.target.value) {
         state.text = e.target.value;
         state.textRevision++;
         updateView();   // 空文本 → btnPlay 禁用；value 相等 → 光标不跳
+      } else if (wasOver) {
+        updateView();   // 值未变但超限态在 → 仅刷新状态栏
       }
       return;
     }
@@ -869,6 +978,23 @@
         document.getElementById("rateVal").textContent = r.toFixed(1) + "x";
         saveConfig();
       }
+    }
+  });
+
+  // 超限粘贴（2026-12 需求）：整段拒绝、不写入、不截断，原 state.text 保留。
+  // 只读取事件内 clipboardData（不触碰系统剪贴板——铁律：绝不写系统剪贴板）。
+  document.addEventListener("paste", function (e) {
+    var ta = e.target;
+    if (!ta || ta.id !== "requestText") return;
+    var pasted = (e.clipboardData && e.clipboardData.getData("text/plain")) || "";
+    var wouldBe = charCount(ta.value) + charCount(pasted);
+    if (wouldBe > MAX_INPUT_CHARS) {
+      e.preventDefault();
+      state.overLimitChars = wouldBe;   // 显示"将要粘贴的总量"与超出量
+      updateView();
+    } else if (state.overLimitChars > 0) {
+      state.overLimitChars = 0;         // 合法粘贴 → 解除历史超限提示
+      updateView();
     }
   });
 
@@ -995,6 +1121,13 @@
     // 产品页经 index.html 加载链必有 import.js，产品路径不走该分支。
     ClipRPC.on("clipboard.changed", function (data, seq) {
       if (typeof seq === "number" && seq > state.lastEventSeq) state.lastEventSeq = seq;
+      // 超限拒绝（自动导入路径，2026-12 需求）：只记被拒规模，不碰文本——
+      // 状态栏转超限态，原 state.text 保留（Host 侧已按 kMaxInputChars 拒绝正文）
+      if (data && data.tooLong) {
+        if (typeof data.chars === "number") state.overLimitChars = data.chars;
+        updateView();
+        return;
+      }
       if (!data || typeof data.text !== "string" || data.text === "") return;
       var apply = true;
       if (imp) {
@@ -1004,6 +1137,7 @@
       } else if (data.text === state.text) {
         apply = false;
       }
+      state.overLimitChars = 0;           // 正文交付到达 → 解除超限提示
       if (apply) {
         state.text = data.text;
         state.textRevision++;             // §5.1：内容变化才递增

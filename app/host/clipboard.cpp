@@ -16,7 +16,9 @@
 #include <condition_variable>
 
 static const wchar_t* kClipWndClass = L"ClipReadClipListenerWnd";
-static const size_t   kMaxBroadcastText = 48 * 1024;   // 单帧推送上限，确保 WS 帧 < 64KB
+static const size_t   kMaxBroadcastText = 128 * 1024;  // 传输帧防御（正常不可达：
+                                                        // 超 kMaxInputChars 的内容
+                                                        // 先被拒绝，不组正文帧）
 
 static std::thread              g_clipThread;
 static std::atomic<bool>        g_clipRunning{false};
@@ -102,6 +104,8 @@ static void handleClipboardUpdate() {
     bool isTruncated = false;
     size_t fullLen = text.size();
     std::string preview;
+    bool tooLong = false;
+    size_t chars = utf8Length(text);   // 码点数（超限判定与事件上报共用）
 
     {
         std::lock_guard<std::mutex> lk(g_app.clipMu);
@@ -116,20 +120,34 @@ static void handleClipboardUpdate() {
         seq = nextEventSeq();
         g_app.clipSeq = seq;
 
-        // 为 WS 广播安全准备数据（WS 单帧上限 64KB）。
-        // 截断必须保持 UTF-8 序列完整：半个汉字会让浏览器以 1007 关闭连接
-        //（preview 同理——80 字节对中文几乎必然落在字符中间）。
-        textToSend = utf8SafeTruncate(text, kMaxBroadcastText);
-        isTruncated = (textToSend.size() != text.size());
-        preview = utf8SafeTruncate(text, 80);
+        // 单次输入上限（2026-12 需求，自动导入路径）：超限 → 只上报规模、
+        // 不带正文；页面据此显示超限提示且不替换文本（绝不截断）。
+        if (chars > kMaxInputChars) {
+            tooLong = true;
+            serverLog("CLIP_UPDATE too-long chars=" + std::to_string(chars) +
+                      " seq=" + std::to_string(seq));
+        } else {
+            // 为 WS 广播安全准备数据（传输帧防御，见 kMaxBroadcastText）。
+            // 截断必须保持 UTF-8 序列完整：半个汉字会让浏览器以 1007 关闭连接
+            //（preview 同理——80 字节对中文几乎必然落在字符中间）。
+            textToSend = utf8SafeTruncate(text, kMaxBroadcastText);
+            isTruncated = (textToSend.size() != text.size());
+            preview = utf8SafeTruncate(text, 80);
+        }
     }
 
     // 推送事件 { event: "clipboard.changed", seq, data }
     mj::Value data = mj::Value::makeObject();
-    data.set("text", mj::Value::makeString(textToSend));
-    data.set("length", mj::Value::makeNumber(static_cast<double>(fullLen)));
-    data.set("preview", mj::Value::makeString(preview));
-    data.set("truncated", mj::Value::makeBool(isTruncated));
+    if (tooLong) {
+        data.set("tooLong", mj::Value::makeBool(true));
+        data.set("chars", mj::Value::makeNumber(static_cast<double>(chars)));
+        data.set("length", mj::Value::makeNumber(static_cast<double>(fullLen)));
+    } else {
+        data.set("text", mj::Value::makeString(textToSend));
+        data.set("length", mj::Value::makeNumber(static_cast<double>(fullLen)));
+        data.set("preview", mj::Value::makeString(preview));
+        data.set("truncated", mj::Value::makeBool(isTruncated));
+    }
 
     serverBroadcast("clipboard.changed", seq, data);
 }

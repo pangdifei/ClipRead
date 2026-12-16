@@ -18,6 +18,7 @@
             case "non-text":                return "不是纯文本";
             case "busy":                    return "被占用，请重试";
             case "disconnected-clipboard":  return "剪贴板被占用";
+            case "too-long":                return "文本过长，未导入";
             case "timeout":                 return "导入失败：未连接 Host";
             default:                        return "导入失败：未连接 Host";
         }

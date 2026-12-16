@@ -61,6 +61,11 @@ try {
   $psi.RedirectStandardOutput = $true
   $psi.RedirectStandardError = $true
   $proc = [System.Diagnostics.Process]::Start($psi)
+  # Drain stdout/stderr IMMEDIATELY and asynchronously (see r2/run.ps1): logLine()
+  # printf()s into the redirected pipe; if nobody reads it the ~4KB pipe buffer
+  # fills and the host wedges inside printf/fflush (process never exits).
+  $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+  $stderrTask = $proc.StandardError.ReadToEndAsync()
 
   # ---------- 4. clipboard actions driven by page markers ----------
   function Push-Clipboard($text) {
@@ -139,8 +144,8 @@ try {
     $proc.WaitForExit(10000) | Out-Null
   }
   $exitCode = $proc.ExitCode
-  Set-Content -Path $stdout -Value $proc.StandardOutput.ReadToEnd() -Encoding UTF8
-  Set-Content -Path $stderr -Value $proc.StandardError.ReadToEnd() -Encoding UTF8
+  Set-Content -Path $stdout -Value $stdoutTask.Result -Encoding UTF8
+  Set-Content -Path $stderr -Value $stderrTask.Result -Encoding UTF8
   Write-Output "host exit code: $exitCode"
 }
 finally {
@@ -221,15 +226,15 @@ $ev = Get-Ev "recover"
 Check "C7 recovery: ordinary text arrives after failures" ($ev -and $ev.got -eq $true -and [string]$ev.prefix -like "RECOVER*") ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "big60k"
-Check "C9 60KB input: one frame truncated to 48KB, full length reported" `
-  ($ev -and $ev.got -eq $true -and [int]$ev.pageLen -eq 49152 -and [int]$ev.eventLen -eq 49152 -and `
-   [int]$ev.fullLength -eq $big60.Length -and $ev.truncated -eq $true) `
-  ("expectedFull=" + $big60.Length + " " + ($ev | ConvertTo-Json -Compress))
+Check "C9 60KB input: over-limit rejected (no truncate, text unchanged, chars reported)" `
+  ($ev -and $ev.rejected -eq $true -and $ev.got -eq $false -and $ev.unchanged -eq $true -and `
+   $ev.tooLong -eq $true -and [int]$ev.chars -eq $big60.Length -and [int]$ev.fullLength -eq $big60.Length) `
+  ("expectedChars=" + $big60.Length + " " + ($ev | ConvertTo-Json -Compress))
 
 $ev = Get-Ev "big2m"
-Check "C10 2MB input: read capped at 1MB, frame still 48KB" `
-  ($ev -and $ev.got -eq $true -and [int]$ev.pageLen -eq 49152 -and [int]$ev.eventLen -eq 49152 -and `
-   [int]$ev.fullLength -eq 1048576 -and $ev.truncated -eq $true) `
+Check "C10 2MB input: read capped at 1MB, still over-limit -> rejected, text unchanged" `
+  ($ev -and $ev.rejected -eq $true -and $ev.got -eq $false -and $ev.unchanged -eq $true -and `
+   $ev.tooLong -eq $true -and [int]$ev.chars -eq 1048576 -and [int]$ev.fullLength -eq 1048576) `
   ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "dedupe"

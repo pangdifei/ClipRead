@@ -321,12 +321,12 @@ static int runIntegration(const std::string& outDir, TestKind kind) {
         std::printf("  D1 = click while network OFF      (expect onerror)\n");
         std::printf("  D2 = click after network restored (expect onstart)\n");
     } else if (kind == TestKind::Clipboard) {
-        std::printf("Clipboard input window is open. Click '开始自动测试' in the Edge window:\n");
+        std::printf("Clipboard input window is open; the test auto-starts (button also clickable):\n");
         std::printf("  C1 A/B/C storm / C2 transient lock / C3 persistent read failure\n");
         std::printf("  C4 empty / C5 external clear / C6 non-text / C7 recovery\n");
         std::printf("  C8 refresh: sync must not restore reading text\n");
     } else {
-        std::printf("Reader integration window is open. Click '开始自动测试' in the Edge window:\n");
+        std::printf("Reader integration window is open; the test auto-starts (button also clickable):\n");
         std::printf("  S1 cold-start first click / S2 clipboard replace / S3 pause-resume)\n");
         std::printf("  S4 play-50ms-stop / S5 play x5 / S6 long text / S7 blackhole + recover\n");
         std::printf("  S8 rate+voice params\n");

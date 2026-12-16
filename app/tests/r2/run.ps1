@@ -52,7 +52,7 @@ if ($residual.Count -gt 0) {
 # ---------- 2. launch host --gestures (page is self-driven) ----------
 if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
 New-Item -ItemType Directory $outDir -Force | Out-Null
-# stage webroot: test page + product import.js (same bytes app.js loads, §15 step 3)
+# stage webroot: test page + product import.js (same bytes app.js loads, section 15 step 3)
 $webRoot = Join-Path $outDir "web"
 New-Item -ItemType Directory (Join-Path $webRoot "js") -Force | Out-Null
 Copy-Item (Join-Path $pageRoot "index.html") (Join-Path $webRoot "index.html") -Force
@@ -134,8 +134,14 @@ $evT31  = Get-Ev "T31"
 $evT33  = Get-Ev "T33"
 $evT37  = Get-Ev "T37"
 $evMono = Get-Ev "MONO"
+$evOl   = Get-Ev "OVERLIMIT"
 $evDone = Get-Ev "done"
 $evFatal = Get-Ev "fatal"
+
+Check "OVERLIMIT: clip.read over 20000 chars rejected with too-long+chars, no event; at-limit accepted" `
+  ($evOl -and $evOl.ok -eq $true -and [int]$evOl.rejectedChars -eq 20001 -and `
+   $evOl.atLimitAccepted -eq $true -and $evOl.noEvent -eq $true) `
+  ($(if ($evOl) { $evOl | ConvertTo-Json -Compress } else { "missing" }))
 
 Check "boot: test page connected and reported" ($evBoot -and $evBoot.ws -eq "ok") `
   ($evBoot | ConvertTo-Json -Compress)
@@ -237,7 +243,7 @@ $report = [pscustomobject]@{
   total    = $total
   checks   = $checks
   records  = @($evBoot, $evT13, $evT32, $evT36, $evT34, $evT38, $evT39, $evDR, $evDP,
-               $evT31, $evT33, $evT37, $evMono, $evDone | Where-Object { $_ })
+               $evT31, $evOl, $evT33, $evT37, $evMono, $evDone | Where-Object { $_ })
 }
 $report | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outDir "r2-lease-report.json") -Encoding UTF8
 

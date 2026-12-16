@@ -23,3 +23,19 @@ inline std::string utf8SafeTruncate(const std::string& s, size_t maxBytes) {
     }
     return s.substr(0, n);
 }
+
+// 数出 s 中的 Unicode 码点个数（UTF-8 非续字节数）。输入必须是合法 UTF-8
+// （WideCharToMultiByte 产物或 JSON 解析结果）；与页面侧 Array.from(s).length
+// 口径一致——Host 与页面对同一段文本的"字符数"判断必须相等。
+inline size_t utf8Length(const std::string& s) {
+    size_t n = 0;
+    for (unsigned char c : s)
+        if ((c & 0xC0) != 0x80) ++n;
+    return n;
+}
+
+// 产品级"单次文本输入上限"（字符 = 码点）：超限 → 拒绝并上报实际长度，
+// 绝不截断（2026-12 需求）。页面侧 app.js 的 MAX_INPUT_CHARS 是同一值，
+// 改动必须两处同步。仅约束输入入口；kMaxImportText/kMaxBroadcastText 是
+// 更上层的传输帧防御，二者互不替代。
+constexpr size_t kMaxInputChars = 20000;

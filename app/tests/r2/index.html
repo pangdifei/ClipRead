@@ -473,6 +473,42 @@
   }
 
   // ==================================================================
+  // 2026-12 需求门禁：单次文本输入上限（host utf8.hpp kMaxInputChars）
+  //   超限 clip.read → reason=too-long + 实际字符数，不组交付事件（不截断）
+  //   恰好上限（20000）→ 正常受理（边界不误杀）
+  // ==================================================================
+  async function scenarioOverLimit() {
+    var c = null;
+    try {
+      c = await openConn("OVERc");
+      var s = await c.call("sync", { pageId: "P-OL", lastEventSeq: 0 });
+      require(s && s.ok !== false, "over-limit sync failed: " + JSON.stringify(s));
+
+      var big = new Array(20002).join("A");   // 20001 字符（ASCII → 码点数 = 字节数）
+      var m0 = c.mark();
+      var r = await c.call("clip.read", { requestId: 5001, mockText: big });
+      require(r.ok === false && r.reason === "too-long" && r.chars === 20001,
+              "over-limit clip.read not rejected: " + JSON.stringify(r));
+
+      // 超限内容绝不组帧：请求之后不得出现任何事件
+      var gotEv = await c.waitEvent(m0, function () { return true; }, 700).then(
+        function () { return true; }, function () { return false; });
+      require(!gotEv, "over-limit clip.read still emitted an event");
+
+      // 边界内（恰好 20000 字符）→ 正常受理（hold：不注入事件，响应即证据）
+      var edge = new Array(20001).join("B");   // 20000 字符
+      var r2 = await c.call("clip.read", { requestId: 5002, mockText: edge, hold: true });
+      require(r2.ok === true && r2.truncated === false,
+              "at-limit clip.read not accepted: " + JSON.stringify(r2));
+
+      await report("OVERLIMIT", { ok: true, rejectedChars: r.chars,
+                                  atLimitAccepted: true, noEvent: true });
+    } finally {
+      if (c) { try { c.close(); } catch (e) {} }
+    }
+  }
+
+  // ==================================================================
   // Stage 2.3 第 3 步门禁：T31 / T33 / T37（显式导入协议，设计 §14）
   // ==================================================================
 
@@ -678,6 +714,7 @@
     await scenarioDiscPreempt();
     setState("运行导入协议场景（T31/T33/T37）…");
     await scenarioT31();
+    await scenarioOverLimit();
     await scenarioT33();
     await scenarioT37();
     await scenarioMono();
