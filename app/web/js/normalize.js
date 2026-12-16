@@ -298,6 +298,7 @@
     if (header.length !== splitRow(delimLine).length) return null;
     var rows = [], j = i + 2;
     while (j < lines.length && lines[j].trim() !== "" && lines[j].indexOf("|") !== -1) {
+      if (lines[j].trim() === "|") return null; // D32：零单元格数据行显式排除，整表原文保留
       rows.push(splitRow(lines[j]));
       j++;
     }
