@@ -1,15 +1,15 @@
-{"scenario":"boot","t":1797385498708,"page":"r2-lease","ws":"ok"}
-{"scenario":"T13","t":1797385499095,"ok":true,"acq1":1,"rel1":2,"acq2":3}
-{"scenario":"T32","t":1797385499359,"ok":true,"preemptEpoch":6,"grantedEpoch":7,"epochPlusOne":true,"orderOk":true,"ackOk":true}
-{"scenario":"T36","t":1797385499364,"ok":true,"autoRejectedWhileHeld":true,"autoRejectedDuringPreempt":true}
-{"scenario":"T34","t":1797385499849,"ok":true,"preemptEpoch":10,"grantedEpoch":11,"forceMs":320,"lateAckOk":true,"noRollback":true}
-{"scenario":"T38","t":1797385499923,"ok":true,"preemptEpoch":14,"grantedEpoch":15,"invalidConnAckOk":true,"invalidEpochAckOk":true,"noAdvanceBeforeValid":true,"validAckCompleted":true}
-{"scenario":"T39","t":1797385499964,"ok":true,"forgedOk":true,"holderUnaffected":true,"epochUnchanged":true,"realReleaseEpoch":18}
-{"scenario":"DISC-REVOKE","t":1797385500013,"ok":true,"acqEpoch":19,"disconnectedEpoch":20,"reacquired":true}
-{"scenario":"DISC-PREEMPT","t":1797385500063,"ok":true,"preemptEpoch":24,"grantedEpoch":25,"ms":7,"viaDisconnect":true}
-{"scenario":"T31","t":1797385501492,"ok":true,"seq":27,"replayApplied":true,"confirmed":true,"refreshNoReplay":true,"badPageid":true,"unboundRejected":true,"unifiedSeq":true}
-{"scenario":"OVERLIMIT","t":1797385502494,"ok":true,"rejectedChars":20001,"atLimitAccepted":true,"noEvent":true}
-{"scenario":"T33","t":1797385502930,"ok":true,"finalText":"CONTENT-B","lateAccountedOnly":true,"feedback":"已导入 9 字","injectionOk":true}
-{"scenario":"T37","t":1797385507457,"ok":true,"r1TimedOut":true,"r1Accounted":true,"feedbackStable":true,"finalText":"NEW-CONTENT"}
-{"scenario":"MONO","t":1797385507468,"ok":true,"count":26,"epochMono":true,"seqMono":true}
-{"scenario":"done","t":1797385507473,"allOk":true}
+{"scenario":"boot","t":1797391113603,"page":"r2-lease","ws":"ok"}
+{"scenario":"T13","t":1797391113777,"ok":true,"acq1":1,"rel1":2,"acq2":3}
+{"scenario":"T32","t":1797391113975,"ok":true,"preemptEpoch":6,"grantedEpoch":7,"epochPlusOne":true,"orderOk":true,"ackOk":true}
+{"scenario":"T36","t":1797391113978,"ok":true,"autoRejectedWhileHeld":true,"autoRejectedDuringPreempt":true}
+{"scenario":"T34","t":1797391114423,"ok":true,"preemptEpoch":10,"grantedEpoch":11,"forceMs":318,"lateAckOk":true,"noRollback":true}
+{"scenario":"T38","t":1797391114480,"ok":true,"preemptEpoch":14,"grantedEpoch":15,"invalidConnAckOk":true,"invalidEpochAckOk":true,"noAdvanceBeforeValid":true,"validAckCompleted":true}
+{"scenario":"T39","t":1797391114523,"ok":true,"forgedOk":true,"holderUnaffected":true,"epochUnchanged":true,"realReleaseEpoch":18}
+{"scenario":"DISC-REVOKE","t":1797391114572,"ok":true,"acqEpoch":19,"disconnectedEpoch":20,"reacquired":true}
+{"scenario":"DISC-PREEMPT","t":1797391114610,"ok":true,"preemptEpoch":24,"grantedEpoch":25,"ms":6,"viaDisconnect":true}
+{"scenario":"T31","t":1797391115490,"ok":true,"seq":27,"replayApplied":true,"confirmed":true,"refreshNoReplay":true,"badPageid":true,"unboundRejected":true,"unifiedSeq":true}
+{"scenario":"OVERLIMIT","t":1797391116489,"ok":true,"rejectedChars":20001,"atLimitAccepted":true,"noEvent":true}
+{"scenario":"T33","t":1797391116909,"ok":true,"finalText":"CONTENT-B","lateAccountedOnly":true,"feedback":"已导入 9 字","injectionOk":true}
+{"scenario":"T37","t":1797391121430,"ok":true,"r1TimedOut":true,"r1Accounted":true,"feedbackStable":true,"finalText":"NEW-CONTENT"}
+{"scenario":"MONO","t":1797391121433,"ok":true,"count":26,"epochMono":true,"seqMono":true}
+{"scenario":"done","t":1797391121435,"allOk":true}

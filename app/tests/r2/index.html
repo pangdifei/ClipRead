@@ -481,6 +481,12 @@
     var c = null;
     try {
       c = await openConn("OVERc");
+      // 2026-12 UI 整理：上限改为 config.json 可配置（1,000-50,000）。
+      // 本门禁断言的是"默认边界"行为（20001 拒 / 20000 收）→ 先经产品
+      // 自己的 config.set 通道把上限归位到默认 20000（host 每次 clip.read
+      // 现读配置，写后即生效）。
+      var cg = await c.call("config.set", { maxInputChars: 20000 });
+      require(cg && cg.ok !== false, "config.set default limit failed: " + JSON.stringify(cg));
       var s = await c.call("sync", { pageId: "P-OL", lastEventSeq: 0 });
       require(s && s.ok !== false, "over-limit sync failed: " + JSON.stringify(s));
 

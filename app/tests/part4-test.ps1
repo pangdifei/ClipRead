@@ -133,6 +133,12 @@ $textE  = "LONGE- $runId " + (New-Sentences "E" 12)
 $textBH = "BH- $runId Black hole test sentence one! Black hole test sentence two!"
 # 2026-12 requirement
 $textOver = "OVER- $runId " + ("C" * 22985)
+# 2026-12 UI refresh (S10 settings): exact char counts so limit checks are
+# deterministic against the configured limit (6,000 > 5,000 rejected;
+# 3,000 < 5,000 accepted). runId keeps them unique across runs (dedupe).
+$textOver2 = "OVER2-$runId " + ("D" * 5985)   # exactly 6,000 chars
+$textMid   = "MID-$runId "   + ("E" * 2987)   # exactly 3,000 chars
+$textBig   = "BIG-$runId "   + ("F" * 7987)   # exactly 8,000 chars
 
 # ---------- 5. launch host --readertest ----------
 if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
@@ -201,6 +207,24 @@ try {
       # the completed text deterministically (same mechanism as clip gate C2).
       $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textOver -HoldMs 30 2>&1
       Write-Output ("over-limit helper: " + ($out -join " "))
+    }
+    "settings-over-arm" = {
+      # S10: 6,000-char text must be rejected as a whole under the new
+      # 5,000 limit (host re-reads config.json at each check).
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textOver2 -HoldMs 30 2>&1
+      Write-Output ("settings-over helper: " + ($out -join " "))
+    }
+    "settings-mid-arm"  = {
+      # S10: 3,000-char text is within the 5,000 limit -> delivered, clears
+      # the over state.
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textMid -HoldMs 30 2>&1
+      Write-Output ("settings-mid helper: " + ($out -join " "))
+    }
+    "settings-big-arm"  = {
+      # S10: limit raised back to 20,000 first (page saved it), so this
+      # 8,000-char text must be delivered and become the current text.
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textBig -HoldMs 30 2>&1
+      Write-Output ("settings-big helper: " + ($out -join " "))
     }
   }
   $done = @{}
@@ -322,6 +346,49 @@ Check "S9 over-limit: 23000-char clipboard rejected -> status 23,000/20,000 + ov
   ($evOl -and $evOl.shown -eq $true -and $evOl.countOk -eq $true -and $evOl.overOk -eq $true -and `
    $evOl.hintOk -eq $true -and $evOl.etaHidden -eq $true -and $evOl.textUnchanged -eq $true) `
   ($evOl | ConvertTo-Json -Compress)
+
+# ---- S10: settings dialog (2026-12 UI refresh) ----
+$ev = Get-Ev "settings-dialog"
+Check "S10 dialog: prefill 20,000, invalid inputs blocked, Esc discards, at-limit ETA format + linked" `
+  ($ev -and $ev.opened -eq $true -and $ev.prefill -eq "20000" -and $ev.etaFmt -eq $true -and `
+   $ev.invalidErr -eq $true -and $ev.invalidErr2 -eq $true -and $ev.invalidBlocked -eq $true -and `
+   $ev.escClosed -eq $true -and $ev.escKept -eq $true -and `
+   $ev.reopenPrefill -eq "20000" -and $ev.etaLinked -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "settings-dialog"
+Check "S10 save 5,000: persisted to config + denominator switched + dialog closed" `
+  ($ev -and $ev.closedAfterSave -eq $true -and $ev.denom5k -eq $true -and $ev.saved5k -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "settings-over"
+Check "S10 over-limit at 5,000: 6,000-char input rejected as whole (6,000/5,000 + over 1,000, text kept)" `
+  ($ev -and $ev.shown -eq $true -and $ev.state -eq "over" -and $ev.overOk -eq $true -and `
+   $ev.textUnchanged -eq $true) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "settings-mid"
+Check "S10 valid 3,000-char text under new limit delivered + over state cleared" `
+  ($ev -and $ev.ok -eq $true -and $ev.countOk -eq $true) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "settings-big"
+Check "S10 raise to 20,000 + 8,000-char text delivered (count 8,000/20,000)" `
+  ($ev -and $ev.raiseDenomOk -eq $true -and $ev.bigOk -eq $true -and $ev.countOk -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "settings-lower"
+Check "S10 lower limit to 5,000: 8,000 text kept, reading disabled, over-edit hint" `
+  ($ev -and $ev.state -eq "over" -and $ev.hintOk -eq $true -and $ev.playDisabled -eq $true -and `
+   $ev.countOk -eq $true -and [int]$ev.textLen -eq 8000) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "settings-edit"
+Check "S10 edit back within limit: over cleared, reading re-enabled, text applied" `
+  ($ev -and $ev.state -eq "normal" -and $ev.playEnabled -eq $true -and $ev.countOk -eq $true -and `
+   $ev.textOk -eq $true -and $ev.overCleared -eq $true) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "settings-restore"
+Check "S10 restore 20,000: status normal, reading enabled, persisted" `
+  ($ev -and $ev.state -eq "normal" -and $ev.countOk -eq $true -and $ev.playEnabled -eq $true -and `
+   $ev.saved -eq $true) ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "done"
 Check "session completed (test.done)" ($ev -ne $null) ""

@@ -8,6 +8,7 @@
 #include "server.hpp"
 #include "minjson.hpp"
 #include "utf8.hpp"
+#include "config.hpp"
 
 #include <windows.h>
 #include <thread>
@@ -16,9 +17,11 @@
 #include <condition_variable>
 
 static const wchar_t* kClipWndClass = L"ClipReadClipListenerWnd";
-static const size_t   kMaxBroadcastText = 128 * 1024;  // 传输帧防御（正常不可达：
-                                                        // 超 kMaxInputChars 的内容
-                                                        // 先被拒绝，不组正文帧）
+static const size_t   kMaxBroadcastText = 256 * 1024; // 传输帧防御（正常不可达：
+                                                        // 超配置上限的内容先被
+                                                        // 拒绝，不组正文帧；
+                                                        // 256KB 覆盖 50,000 字符
+                                                        // × 4 字节 UTF-8 = 200KB）
 
 static std::thread              g_clipThread;
 static std::atomic<bool>        g_clipRunning{false};
@@ -106,6 +109,8 @@ static void handleClipboardUpdate() {
     std::string preview;
     bool tooLong = false;
     size_t chars = utf8Length(text);   // 码点数（超限判定与事件上报共用）
+    AppConfig limCfg;
+    configLoad(limCfg);                // 运行时上限（配置现读；在锁外做文件 I/O）
 
     {
         std::lock_guard<std::mutex> lk(g_app.clipMu);
@@ -120,11 +125,12 @@ static void handleClipboardUpdate() {
         seq = nextEventSeq();
         g_app.clipSeq = seq;
 
-        // 单次输入上限（2026-12 需求，自动导入路径）：超限 → 只上报规模、
-        // 不带正文；页面据此显示超限提示且不替换文本（绝不截断）。
-        if (chars > kMaxInputChars) {
+        // 单次输入上限（2026-12 需求，自动导入路径；2026-12 UI 整理后为可配置值）：
+        // 超限 → 只上报规模、不带正文；页面据此显示超限提示且不替换文本（绝不截断）。
+        if (chars > static_cast<size_t>(limCfg.maxInputChars)) {
             tooLong = true;
             serverLog("CLIP_UPDATE too-long chars=" + std::to_string(chars) +
+                      " limit=" + std::to_string(limCfg.maxInputChars) +
                       " seq=" + std::to_string(seq));
         } else {
             // 为 WS 广播安全准备数据（传输帧防御，见 kMaxBroadcastText）。

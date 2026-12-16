@@ -114,18 +114,35 @@
       await sleep(900);
       report("no-autoplay-baseline", { speakCalls: metrics().speakCalls, state: st().readerState });
 
+      // 测试基线（2026-12 UI 整理）：单次输入上限归位到默认 20,000——防止
+      // 上一次中断的运行把 config.json 残留成其他值，影响 S9/S10 的边界断言。
+      // config.set 为合并式写入，只动 maxInputChars，不碰 voice/rate 等。
+      try { await ClipRPC.call("config.set", { maxInputChars: 20000 }); } catch (e) {}
+      st().maxInputChars = 20000;
+
       // ---- S1：冷启动首击（剪贴板输入 → 点击“朗读” → onstart） ----
       report("need-text-1", {});
       var got1 = await waitFor(function () { return String(st().text || "").indexOf("LONGA-") === 0; }, 10000, 100);
       // 2026-12 需求：导入后状态栏必须给出字符计数与朗读时长预估
+      // UI 整理：单行契约——正常态无句数行、无常驻免责声明（data-state 驱动）
+      function grpNum(x) { return String(x).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+      function curLimit() {
+        var m = st().maxInputChars;
+        return (typeof m === "number" && m >= 1000 && m <= 50000) ? m : 20000;
+      }
       var n1 = String(st().text || "").length;
-      var expCount1 = String(n1).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + " / 20,000 字符";
+      var expCount1 = grpNum(n1) + " / " + grpNum(curLimit()) + " 字符";
+      var box1 = document.getElementById("inputStatus");
+      var oneLine1 = !!box1 && box1.getAttribute("data-state") === "normal" &&
+        getComputedStyle(document.getElementById("sentenceInfo")).display === "none" &&
+        getComputedStyle(document.getElementById("inputHint")).display === "none";
       report("text-arrived-1", {
         got: got1, length: n1,
         inputCount: uiText("inputCount"), inputEta: uiText("inputEta"),
         inputHint: uiText("inputHint"),
         countOk: uiText("inputCount") === expCount1,
-        etaOk: /^约 \d+ 分钟$/.test(uiText("inputEta"))
+        etaOk: /^约 \d+ 分钟$/.test(uiText("inputEta")),
+        oneLine: oneLine1
       });
       if (!got1) { log("bad", "文本 1 未到达"); await abort("text-1-missing"); return; }
       var b1 = snap();
@@ -322,25 +339,198 @@
         report("params-voice", { selected: null });
       }
 
-      // ---- S9：超限输入（2026-12 需求）：23,000 字符剪贴板 → 超限态三行、
-      //      文本不替换、时长行隐藏（Host 广播侧拒绝，绝不截断） ----
+      // ---- S9：超限输入（2026-12 需求）：23,000 字符剪贴板 → 超限态、
+      //      文本不替换、时长隐藏（Host 广播侧拒绝，绝不截断）。
+      //      UI 整理：超限态由 data-state="over" 驱动，ETA 隐藏走 CSS ----
       var before9 = String(st().text || "");
       report("over-limit-arm", {});
       var overShown = await waitFor(function () {
         var el = document.getElementById("inputStatus");
-        return !!(el && el.classList.contains("over"));
+        return !!(el && el.getAttribute("data-state") === "over");
       }, 8000, 100);
       var etaEl9 = document.getElementById("inputEta");
+      var lim9 = curLimit();
       report("over-limit", {
         shown: overShown,
         count: uiText("inputCount"),
         over: uiText("inputOver"),
         hint: uiText("inputHint"),
-        countOk: uiText("inputCount").indexOf("23,000 / 20,000") === 0,
+        countOk: uiText("inputCount").indexOf("23,000 / " + grpNum(lim9)) === 0,
         overOk: uiText("inputOver").indexOf("3,000") >= 0,
         hintOk: uiText("inputHint").indexOf("原有文本仍然保留") >= 0,
-        etaHidden: !etaEl9 || etaEl9.style.display === "none",
+        etaHidden: !etaEl9 || getComputedStyle(etaEl9).display === "none",
         textUnchanged: String(st().text || "") === before9
+      });
+
+      // ---- S10：设置对话框（2026-12 UI 整理）：预填 / 非法输入拦截 /
+      //      Esc 丢弃 / 保存落盘 / 新上限整体拒绝 / 限内文本交付清除超限 /
+      //      降限保留文本禁朗读 / 编辑回限内恢复 / 恢复 20,000 ----
+      var rep10 = {};
+      var before10 = String(st().text || "");
+      // ① 打开 → 预填当前上限 + 上限时长 ETA（随语言/语速换算，整数分钟）
+      clickAction("settings");
+      await sleep(200);
+      var ov10 = document.getElementById("settingsOverlay");
+      var inp10 = document.getElementById("inpMaxChars");
+      rep10.opened = !!(ov10 && ov10.classList.contains("open"));
+      rep10.prefill = inp10 ? inp10.value : null;
+      var eta20k = uiText("settingsEta");
+      rep10.eta20k = eta20k;
+      rep10.etaFmt = /^(约 \d+ 分钟|about \d+ min)$/.test(eta20k);
+      // ② 非法值逐个拦截（999 低于下限 / 999999 超出上限 / abc→number 输入框
+      //    置空）：输入即提示；点「保存」被拦——不落盘、不关闭
+      if (inp10) {
+        inp10.value = "999";
+        inp10.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      rep10.invalidErr = uiText("settingsErr").length > 0;
+      if (inp10) {
+        inp10.value = "999999";
+        inp10.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      rep10.invalidErr2 = uiText("settingsErr").length > 0;
+      if (inp10) {
+        inp10.value = "abc";   // type=number → 置空，按非法值在保存时拦截
+        inp10.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      clickAction("settings-save");
+      await sleep(150);
+      rep10.invalidBlocked = !!(ov10 && ov10.classList.contains("open")) &&
+                             st().maxInputChars === 20000 &&
+                             uiText("settingsErr").length > 0;
+      // ③ 改为合法值 30,000 → 按 Esc → 关闭且改动丢弃（不落盘）
+      if (inp10) {
+        inp10.value = "30000";
+        inp10.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await sleep(150);
+      rep10.escClosed = !!(ov10 && !ov10.classList.contains("open"));
+      rep10.escKept = st().maxInputChars === 20000;
+      // ④ 重开 → 预填回到 20,000；改 5,000 → ETA 立即联动 → 保存落盘
+      clickAction("settings");
+      await sleep(150);
+      rep10.reopenPrefill = inp10 ? inp10.value : null;
+      if (inp10) {
+        inp10.value = "5000";
+        inp10.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      var eta5k = uiText("settingsEta");
+      rep10.eta5k = eta5k;
+      rep10.etaLinked = (eta5k !== eta20k) && /^(约 \d+ 分钟|about \d+ min)$/.test(eta5k);
+      clickAction("settings-save");
+      await sleep(500);
+      rep10.closedAfterSave = !!(ov10 && !ov10.classList.contains("open"));
+      rep10.denom5k = uiText("inputCount").indexOf(" / 5,000") >= 0;
+      var cfg10 = null;
+      try { cfg10 = await ClipRPC.call("config.get"); } catch (e) { cfg10 = null; }
+      rep10.saved5k = !!(cfg10 && cfg10.maxInputChars === 5000);
+      report("settings-dialog", rep10);
+
+      // ⑤ 6,000 字符剪贴板 → 按新上限 5,000 整体拒绝（Host 现读配置；
+      //    若仍按 20,000 判断则文本会被交付 → 断言失败）
+      report("settings-over-arm", {});
+      var ovShown10 = await waitFor(function () {
+        return uiText("inputCount").indexOf("6,000 / 5,000") === 0;
+      }, 8000, 100);
+      var box10 = document.getElementById("inputStatus");
+      report("settings-over", {
+        shown: ovShown10,
+        state: box10 ? box10.getAttribute("data-state") : null,
+        overOk: uiText("inputOver").indexOf("1,000") >= 0,
+        textUnchanged: String(st().text || "") === before10
+      });
+
+      // ⑥ 3,000 字符有效文本（< 5,000，新限内）→ 交付、清除超限态
+      report("settings-mid-arm", {});
+      var midOk10 = await waitFor(function () {
+        var b = document.getElementById("inputStatus");
+        return String(st().text || "").length === 3000 &&
+               st().overLimitChars === 0 && !!b &&
+               b.getAttribute("data-state") !== "over";
+      }, 8000, 100);
+      report("settings-mid", {
+        ok: midOk10,
+        countOk: uiText("inputCount").indexOf("3,000 / 5,000") === 0
+      });
+
+      // ⑦ 调回 20,000（为导入 8,000 大文本让路）→ ⑧ 8,000 字符正常交付
+      clickAction("settings");
+      await sleep(150);
+      if (inp10) {
+        inp10.value = "20000";
+        inp10.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      clickAction("settings-save");
+      await sleep(400);
+      var raiseDenomOk = uiText("inputCount").indexOf("3,000 / 20,000") === 0;
+      report("settings-big-arm", {});
+      var bigOk10 = await waitFor(function () {
+        var b = document.getElementById("inputStatus");
+        return String(st().text || "").length === 8000 &&
+               st().overLimitChars === 0 && !!b &&
+               b.getAttribute("data-state") !== "over";
+      }, 8000, 100);
+      report("settings-big", {
+        raiseDenomOk: raiseDenomOk,
+        bigOk: bigOk10,
+        countOk: uiText("inputCount").indexOf("8,000 / 20,000") === 0
+      });
+
+      // ⑨ 降限到 5,000（低于当前 8,000 文本）→ 文本保留、超限态、
+      //    朗读禁用、降限提示（验收 #6 前半）
+      clickAction("settings");
+      await sleep(150);
+      if (inp10) {
+        inp10.value = "5000";
+        inp10.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      clickAction("settings-save");
+      await sleep(500);
+      var btnPlay10 = document.getElementById("btnPlay");
+      var hint10 = uiText("inputHint");
+      report("settings-lower", {
+        state: box10 ? box10.getAttribute("data-state") : null,
+        hintOk: hint10.indexOf("已保留文本但暂时无法朗读") >= 0 ||
+                hint10.indexOf("kept, but reading is disabled") >= 0,
+        playDisabled: !!(btnPlay10 && btnPlay10.disabled),
+        countOk: uiText("inputCount").indexOf("8,000 / 5,000") === 0,
+        textLen: String(st().text || "").length
+      });
+
+      // ⑩ 编辑回 5,000 限内 → 超限态解除、朗读恢复可用（验收 #6 后半）
+      var ta10 = document.getElementById("requestText");
+      if (ta10) {
+        ta10.value = "EDITED-OK";
+        ta10.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      await sleep(200);
+      var btnPlay10e = document.getElementById("btnPlay");
+      report("settings-edit", {
+        state: box10 ? box10.getAttribute("data-state") : null,
+        playEnabled: !!(btnPlay10e && !btnPlay10e.disabled),
+        countOk: uiText("inputCount").indexOf("9 / 5,000") === 0,
+        textOk: String(st().text || "") === "EDITED-OK",
+        overCleared: st().overLimitChars === 0
+      });
+
+      // ⑪ 恢复 20,000 → 状态回 normal、配置落盘（测试收尾归位默认值）
+      clickAction("settings");
+      await sleep(150);
+      if (inp10) {
+        inp10.value = "20000";
+        inp10.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      clickAction("settings-save");
+      await sleep(500);
+      var cfg10b = null;
+      try { cfg10b = await ClipRPC.call("config.get"); } catch (e) { cfg10b = null; }
+      var btnPlay10b = document.getElementById("btnPlay");
+      report("settings-restore", {
+        state: box10 ? box10.getAttribute("data-state") : null,
+        countOk: uiText("inputCount").indexOf("9 / 20,000") === 0,
+        playEnabled: !!(btnPlay10b && !btnPlay10b.disabled),
+        saved: !!(cfg10b && cfg10b.maxInputChars === 20000)
       });
 
       // ---- 完成 ----

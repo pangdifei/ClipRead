@@ -45,6 +45,9 @@
                              // 共用 Host 单调计数）——sync 对账确认位（§4.2 裁定 3）
     // ---- 输入规模（2026-12 需求：字符计数 / 朗读时长预估 / 超限提示）----
     overLimitChars: 0,       // 最近被拒内容的字符数（0 = 无超限；状态栏超限态权威）
+    // 2026-12 UI 整理：单次输入上限（config.json maxInputChars，1,000–50,000）。
+    // 运行时权威值由 config.get 覆盖；兜底默认必须与 host kDefaultInputChars 一致。
+    maxInputChars: 20000,
     // ---- Stage 2.3 §6：TTS Owner Lease（Host 权威，页面仅缓存）----
     // ---- Stage 2.3 §9.1 通道 A：连接三态（rpc.js 是状态所有者）----
     connState: "disconnected",  // ClipRPC.State 原值：disconnected/connecting/connected
@@ -64,7 +67,7 @@
       idle: "待机", playing: "朗读中", paused: "已暂停", error: "错误",
       h3: "当前阅读文本（页面内存，唯一权威）",
       empty: "（暂无文本：复制一段文字后会自动载入）",
-      sentenceInfo: "共 {0} 句 · 当前第 {1} 句",
+      sentProgress: "第 {0} / {1} 句",
       play: "朗读", pause: "暂停", resume: "继续", stop: "停止",
       lang: "语言", langZh: "中文", langEn: "English", voice: "语音", rate: "语速",
       timely: "及时语音",
@@ -97,6 +100,19 @@
       etaHint: "预计朗读时间仅供参考，实际取决于语音和语速。",
       overDiff: "超出 {0} 字符",
       overMsg: "文本过长，本次内容未导入，原有文本仍然保留。",
+      overEditMsg: "文本超过当前上限，已保留文本但暂时无法朗读。",
+      // 2026-12 UI 整理：设置对话框（字符上限 + 上限时长联动）
+      settings: "设置",
+      settingsTitle: "设置",
+      maxCharsLabel: "单次文本最大字符数",
+      maxCharsRange: "允许范围：1,000–50,000",
+      maxCharsHint: "超过限制时提示，不截断文本。设置保存后下次启动仍然生效。",
+      presetLabel: "快捷值",
+      limitEtaLabel: "达到字符上限时的预计朗读时间",
+      limitEtaNote: "根据当前语言和语速估算。实际时间会受文本内容、标点和停顿影响。",
+      save: "保存",
+      cancel: "取消",
+      invalidNumber: "请输入 1,000–50,000 之间的整数",
       // Stage 2.3 §9.3 朗读通道（通道 C）文案——Lease 与语音服务错误
       errLeaseLost: "朗读权已移交另一页面",
       errLeaseBusy: "另一页面正在朗读",
@@ -110,7 +126,7 @@
       idle: "Idle", playing: "Reading", paused: "Paused", error: "Error",
       h3: "Current text (page memory — single source of truth)",
       empty: "(No text yet — copy something and it will load automatically)",
-      sentenceInfo: "{0} sentences · at {1}",
+      sentProgress: "{0} / {1}",
       play: "Read", pause: "Pause", resume: "Resume", stop: "Stop",
       lang: "Language", langZh: "Chinese", langEn: "English", voice: "Voice", rate: "Speed",
       timely: "Timely Voice",
@@ -141,6 +157,19 @@
       etaHint: "Estimated reading time is for reference only; actual time depends on voice and speed.",
       overDiff: "{0} characters over the limit",
       overMsg: "Text too long — not imported. Your existing text is kept.",
+      overEditMsg: "Text exceeds the current limit — kept, but reading is disabled.",
+      // 2026-12 UI refresh: settings dialog (char limit + at-limit ETA)
+      settings: "Settings",
+      settingsTitle: "Settings",
+      maxCharsLabel: "Max characters per input",
+      maxCharsRange: "Allowed range: 1,000–50,000",
+      maxCharsHint: "Oversized input is rejected, never truncated. The setting persists across restarts.",
+      presetLabel: "Presets",
+      limitEtaLabel: "Estimated reading time at the character limit",
+      limitEtaNote: "Estimated from the current language and speed. Actual time varies with content, punctuation and pauses.",
+      save: "Save",
+      cancel: "Cancel",
+      invalidNumber: "Enter an integer between 1,000 and 50,000",
       // Stage 2.3 §9.3 reading channel (C) — Lease & speech-service errors
       errLeaseLost: "Reading rights passed to another page",
       errLeaseBusy: "Another page is reading",
@@ -163,8 +192,22 @@
   // ---------------------------------------------------------------
   // 输入规模（2026-12 需求）：字符计数 / 朗读时长预估 / 超限判定
   // ---------------------------------------------------------------
-  // 与 host utf8.hpp 的 kMaxInputChars 同值，改动必须两处同步
+  // 单次输入上限的兜底默认值——必须与 host utf8.hpp 的 kDefaultInputChars 一致。
+  // 运行时权威 = state.maxInputChars（config.get 返回后覆盖，见 limitChars()）。
   var MAX_INPUT_CHARS = 20000;
+
+  // 当前生效上限：config 值非法（旧页面/异常数据）→ 回退兜底默认
+  function limitChars() {
+    var n = state.maxInputChars;
+    return (typeof n === "number" && n >= 1000 && n <= 50000 &&
+            Math.floor(n) === n) ? n : MAX_INPUT_CHARS;
+  }
+
+  // 文本自身超限（上限被调小 / 编辑绕过路径）→ 保留文本但禁止朗读
+  function textOverLimit() { return charCount(state.text) > limitChars(); }
+
+  // 状态栏超限态（被拒导入 overLimitChars 权威；或文本自身超限）
+  function overState() { return state.overLimitChars > 0 || textOverLimit(); }
 
   // 字符数 = Unicode 码点（与 Host utf8Length 口径一致：中文 1 字 = 1，
   // emoji 等增补平面字符也按 1 计）
@@ -180,6 +223,15 @@
     var han = (s.match(/[\u3400-\u4dbf\u4e00-\u9fff]/g) || []).length;
     var words = (s.match(/[A-Za-z]+(?:['\u2019][A-Za-z]+)*/g) || []).length;
     return han / 275 + words / 165;
+  }
+
+  // 设置对话框「达到字符上限时的预计朗读时间」（2026-12 评审新增）：
+  // 与 estimateMinutes 同源模型，输入换成"整段上限文本"的语言化折算，
+  // 并按当前语速 state.rate 缩放（主界面 ETA 是名义速度，语义不变）。
+  //   中文：全部按汉字 limit÷275；英文：按每词约 5.5 字符折词 limit÷5.5÷165
+  function estimateLimitMinutes(limit) {
+    var base = (state.lang === "en") ? (limit / 5.5) / 165 : limit / 275;
+    return base / (state.rate > 0 ? state.rate : 1.0);
   }
 
   // ---------------------------------------------------------------
@@ -285,7 +337,9 @@
     appEl.innerHTML =
       '<div class="clipread-box">' +
       '  <h2>ClipRead <button id="btnUiLang" class="lang-toggle" data-action="uilang"' +
-      '    title="Switch language / 切换语言">' + t("switchTo") + '</button></h2>' +
+      '    title="Switch language / 切换语言">' + t("switchTo") + '</button>' +
+      '    <button id="btnSettings" class="lang-toggle" data-action="settings"' +
+      '    title="' + t("settingsTitle") + '">' + t("settings") + '</button></h2>' +
       '  <div class="status-row">' +
       '    <span>' + t("conn") + '<strong id="connText" class="dim">' + t("connOff") + '</strong></span>' +
       '    <span class="sep">·</span>' +
@@ -304,14 +358,20 @@
       // §5.1：<pre> → <textarea>（可编辑、可滚动；textarea 是 state.text 的视图+编辑入口）
       '    <textarea id="requestText" class="text-input" spellcheck="false"' +
       '      placeholder="' + esc(t("empty")) + '"></textarea>' +
-      // 2026-12 需求：输入规模状态栏（正常 = 计数+时长+免责；超限 = 计数+超出+拒绝说明）
-      '    <div id="inputStatus" class="input-status">' +
-      '      <div id="inputCount" class="input-count"></div>' +
-      '      <div id="inputEta" class="input-eta"></div>' +
+      // 2026-12 需求 + UI 整理：单行状态栏（data-state 驱动显隐）——
+      // empty=只计数 / normal=计数+时长 / reading=计数+句数+进度条 / over=警告
+      '    <div id="inputStatus" class="input-status" data-state="empty">' +
+      '      <div class="sb-row">' +
+      '        <span id="inputCount" class="input-count"></span>' +
+      '        <span class="sb-right">' +
+      '          <span id="inputEta" class="input-eta"></span>' +
+      '          <span id="sentenceInfo" class="sb-sent"></span>' +
+      '        </span>' +
+      '      </div>' +
+      '      <div class="sb-track"><div id="sbFill" class="sb-fill"></div></div>' +
       '      <div id="inputOver" class="input-over"></div>' +
       '      <div id="inputHint" class="input-hint"></div>' +
       '    </div>' +
-      '    <div id="sentenceInfo" class="meta">' + t("sentenceInfo").replace("{0}", "0").replace("{1}", "0") + '</div>' +
       '  </div>' +
       '  <div class="controls">' +
       '    <button id="btnPlay" data-action="play">' + t("play") + '</button>' +
@@ -340,6 +400,41 @@
       '    <p id="voiceHint" class="voice-hint"></p>' +
       '  </div>' +
       '  <div id="metricsText" class="metrics">speak 0 · onstart 0 · onend 0 · onerror 0 · stale 0</div>' +
+      '</div>' +
+      // 2026-12 UI 整理：设置浮层（模态；显隐走 class，CSP 禁内联 style 属性）
+      '<div id="settingsOverlay" class="settings-overlay">' +
+      '  <div class="settings-dialog" role="dialog" aria-modal="true">' +
+      '    <h4 class="settings-title">' + t("settingsTitle") + '</h4>' +
+      '    <div class="settings-section">' +
+      '      <div class="settings-label">' + t("maxCharsLabel") + '</div>' +
+      '      <div class="settings-value-row">' +
+      '        <span class="settings-range">' + t("maxCharsRange") + '</span>' +
+      '        <input id="inpMaxChars" class="settings-number" type="number"' +
+      '          min="1000" max="50000" step="1" value="' + limitChars() + '">' +
+      '      </div>' +
+      '      <input id="rngMaxChars" class="settings-slider" type="range"' +
+      '        min="1000" max="50000" step="500" value="' + limitChars() + '">' +
+      '      <div class="settings-scale"><span>' + grp(1000) + '</span><span>' + grp(50000) + '</span></div>' +
+      '      <div class="settings-presets"><span class="settings-range">' + t("presetLabel") + '</span>' +
+      '        <button type="button" class="preset-chip" data-preset="5000">5,000</button>' +
+      '        <button type="button" class="preset-chip" data-preset="10000">10,000</button>' +
+      '        <button type="button" class="preset-chip" data-preset="20000">20,000</button>' +
+      '        <button type="button" class="preset-chip" data-preset="30000">30,000</button>' +
+      '        <button type="button" class="preset-chip" data-preset="50000">50,000</button>' +
+      '      </div>' +
+      '      <p id="settingsErr" class="settings-err"></p>' +
+      '    </div>' +
+      '    <div class="settings-section">' +
+      '      <div class="settings-label">' + t("limitEtaLabel") + '</div>' +
+      '      <div id="settingsEta" class="settings-eta"></div>' +
+      '      <p class="settings-note">' + t("limitEtaNote") + '</p>' +
+      '      <p class="settings-note">' + t("maxCharsHint") + '</p>' +
+      '    </div>' +
+      '    <div class="settings-actions">' +
+      '      <button type="button" class="settings-btn secondary" data-action="settings-cancel">' + t("cancel") + '</button>' +
+      '      <button type="button" class="settings-btn" data-action="settings-save">' + t("save") + '</button>' +
+      '    </div>' +
+      '  </div>' +
       '</div>';
   }
 
@@ -379,14 +474,24 @@
     renderImportFeedback();
     updateInputStatus();
 
-    document.getElementById("sentenceInfo").textContent =
-      t("sentenceInfo").replace("{0}", String(state.sentenceCount))
-                       .replace("{1}", String(state.sentenceCount ? state.sentenceIndex + 1 : 0));
+    // 句数进度只在朗读态由状态栏右侧显示（显隐走 data-state；此处仅同步文本）
+    var sentEl = document.getElementById("sentenceInfo");
+    if (sentEl)
+      sentEl.textContent = t("sentProgress")
+        .replace("{0}", String(state.sentenceCount ? state.sentenceIndex + 1 : 0))
+        .replace("{1}", String(state.sentenceCount));
 
     var btnPause = document.getElementById("btnPause");
     btnPause.textContent = state.readerState === "paused" ? t("resume") : t("pause");
     btnPause.setAttribute("data-action", state.readerState === "paused" ? "resume" : "pause");
-    document.getElementById("btnPlay").disabled = !state.text;
+    // 朗读可用性：空文本禁用；文本自身超限也禁用（2026-12 UI 整理：降限后
+    // 保留文本但禁止朗读——被拒导入 overLimitChars 不影响既有文本朗读）
+    document.getElementById("btnPlay").disabled = !state.text || textOverLimit();
+
+    // 设置弹窗开着时同步上限 ETA（语言/语速在别处变更的兜底，§2.6 联动 3）
+    if (document.getElementById("settingsOverlay") &&
+        document.getElementById("settingsOverlay").classList.contains("open"))
+      renderSettingsEta();
 
     // 及时语音三态视觉（内部 = 布尔开关 × 激活态；提示仅 ON·待唤醒出现）
     var chkT = document.getElementById("chkTimely");
@@ -419,10 +524,14 @@
   }
 
   // ---------------------------------------------------------------
-  // 输入规模状态栏（2026-12 需求）：编辑框下方一行区内呈现，不弹窗。
-  //   正常态：字符计数（千分位）· 约 N 分钟 · 免责声明
-  //   超限态：实际/上限 · 超出 N 字符 · 拒绝说明（时长行隐藏）
-  // overLimitChars 是超限态唯一权威（置位见 paste/input/clip.read/广播四处）
+  // 输入规模状态栏（2026-12 需求 + UI 整理）：编辑框下方单行区内呈现，不弹窗。
+  //   empty   ：只显示字符计数（无时长、无句数）
+  //   normal  ：计数 + 约 N 分钟（免责声明为 ETA 的 title 悬浮提示）
+  //   reading ：计数 + 第 i / n 句 + 细进度条
+  //   over    ：红色计数 + 超出量 + 说明（时长隐藏）——优先级最高
+  // overLimitChars 是"被拒导入"超限态权威（置位见 paste/input/clip.read/广播
+  // 四处）；文本自身超限（textOverLimit，降限场景）并入 over 态但改用
+  // overEditMsg 文案。显隐一律由 data-state + CSS 控制（CSP 禁内联 style）。
   // ---------------------------------------------------------------
   function updateInputStatus() {
     var box = document.getElementById("inputStatus");
@@ -431,34 +540,118 @@
     var etaEl = document.getElementById("inputEta");
     var overEl = document.getElementById("inputOver");
     var hintEl = document.getElementById("inputHint");
+    var sentEl = document.getElementById("sentenceInfo");
+    var fillEl = document.getElementById("sbFill");
+    var lim = limitChars();
 
-    if (state.overLimitChars > 0) {
-      box.classList.add("over");
+    var overN = 0, hintKey = "";
+    if (state.overLimitChars > 0) { overN = state.overLimitChars; hintKey = "overMsg"; }
+    else if (textOverLimit()) { overN = charCount(state.text); hintKey = "overEditMsg"; }
+
+    if (overN > 0) {
+      box.setAttribute("data-state", "over");
       countEl.textContent = t("countFmt")
-        .replace("{0}", grp(state.overLimitChars))
-        .replace("{1}", grp(MAX_INPUT_CHARS));
-      overEl.textContent = t("overDiff")
-        .replace("{0}", grp(state.overLimitChars - MAX_INPUT_CHARS));
-      overEl.style.display = "";
-      etaEl.style.display = "none";
-      hintEl.textContent = t("overMsg");
+        .replace("{0}", grp(overN)).replace("{1}", grp(lim));
+      overEl.textContent = t("overDiff").replace("{0}", grp(overN - lim));
+      hintEl.textContent = t(hintKey);
       return;
     }
 
-    box.classList.remove("over");
-    var n = charCount(state.text);
+    box.setAttribute("data-state", "empty");   // 暂定，下方按内容改写
     countEl.textContent = t("countFmt")
-      .replace("{0}", grp(n)).replace("{1}", grp(MAX_INPUT_CHARS));
-    overEl.style.display = "none";
-    if (n > 0) {
-      // 粗粒度预估：至少显示"约 1 分钟"，不精确到秒
-      etaEl.style.display = "";
-      etaEl.textContent = t("eta")
-        .replace("{0}", String(Math.max(1, Math.round(estimateMinutes(state.text)))));
-    } else {
-      etaEl.style.display = "none";
+      .replace("{0}", grp(charCount(state.text))).replace("{1}", grp(lim));
+    overEl.textContent = "";
+    hintEl.textContent = "";
+
+    var reading = (state.readerState === "playing" || state.readerState === "paused") &&
+                  state.sentenceCount > 0;
+    if (reading) {
+      box.setAttribute("data-state", "reading");
+      // 句数文本由 updateView 统一同步（此处只管显隐与进度条）
+      if (fillEl) {
+        var pct = Math.round(((state.sentenceIndex + 1) / state.sentenceCount) * 100);
+        fillEl.style.width = Math.max(0, Math.min(100, pct)) + "%";
+      }
+      return;
     }
-    hintEl.textContent = t("etaHint");
+
+    var n = charCount(state.text);
+    if (sentEl) sentEl.textContent = "";
+    if (n === 0) return;                        // 空文本：只有计数行
+
+    box.setAttribute("data-state", "normal");
+    etaEl.textContent = t("eta")
+      .replace("{0}", String(Math.max(1, Math.round(estimateMinutes(state.text)))));
+    etaEl.setAttribute("title", t("etaHint"));  // 免责声明 → 悬浮提示
+  }
+
+  // ---------------------------------------------------------------
+  // 设置对话框（2026-12 UI 整理）：单次输入上限 + 上限时长联动（§2.6）
+  //   - 数字输入 ⇄ 滑杆双向同步（滑杆步长 500，数字可输入任意整数）
+  //   - 估算随上限/语言/语速实时重算；保存只写 maxInputChars（合并式 config.set）
+  // ---------------------------------------------------------------
+  function parseMaxChars(raw) {
+    var s = String(raw === null || raw === undefined ? "" : raw).trim();
+    if (!s) return 0;
+    var v = Number(s);
+    if (!isFinite(v) || Math.floor(v) !== v) return 0;
+    if (v < 1000 || v > 50000) return 0;
+    return v;
+  }
+
+  // 对话框 ETA：用当前输入框里的上限值（非法值不重算，保留上次有效结果）
+  function renderSettingsEta() {
+    var eta = document.getElementById("settingsEta");
+    if (!eta) return;
+    var inp = document.getElementById("inpMaxChars");
+    var v = inp ? parseMaxChars(inp.value) : 0;
+    if (!v) v = limitChars();
+    eta.textContent = t("eta")
+      .replace("{0}", String(Math.max(1, Math.round(estimateLimitMinutes(v)))));
+  }
+
+  function syncSettingsControls(value, src) {
+    var inp = document.getElementById("inpMaxChars");
+    var rng = document.getElementById("rngMaxChars");
+    if (src !== "inp" && inp) inp.value = String(value);
+    if (src !== "rng" && rng) {
+      // 滑杆只认步长网格：钳到最近合法步长（500），保证拖动位置与数值一致
+      var snapped = Math.round(value / 500) * 500;
+      rng.value = String(Math.max(1000, Math.min(50000, snapped)));
+    }
+    renderSettingsEta();
+  }
+
+  function openSettings() {
+    var ov = document.getElementById("settingsOverlay");
+    if (!ov) return;
+    var err = document.getElementById("settingsErr");
+    if (err) err.textContent = "";
+    syncSettingsControls(limitChars());
+    ov.classList.add("open");
+    var inp = document.getElementById("inpMaxChars");
+    if (inp) inp.focus();
+  }
+
+  function closeSettings() {
+    var ov = document.getElementById("settingsOverlay");
+    if (ov) ov.classList.remove("open");
+  }
+
+  function saveSettings() {
+    var inp = document.getElementById("inpMaxChars");
+    var err = document.getElementById("settingsErr");
+    var v = inp ? parseMaxChars(inp.value) : 0;
+    if (!v) {
+      if (err) err.textContent = t("invalidNumber");
+      return;                                   // 非法：提示、不落盘、不关闭
+    }
+    state.maxInputChars = v;
+    if (window.ClipRPC)
+      ClipRPC.call("config.set", { maxInputChars: v }).catch(function () {});
+    closeSettings();
+    // 重估状态栏与朗读可用性（降限 → 文本超限：保留文本、禁朗读，§2.5）
+    updateView();
   }
 
   // ---------------------------------------------------------------
@@ -718,6 +911,7 @@
   // Stage 2.3 §6.3：起播前必须取得 Lease（manual=抢占 / auto=被拒挂 pending）
   function startRead(kind) {
     if (!state.text) return;
+    if (textOverLimit()) return;   // 文本自身超限（降限场景）→ 保留但不起播（§2.5）
     if (window.speechSynthesis && !state.voices.length) {
       state.pendingStart = kind;
       showVoiceHint("hintVoicesPending", "list");
@@ -840,7 +1034,7 @@
   // ---------------------------------------------------------------
   function onAction(action) {
     if (action === "play") {
-      if (!state.text) return;
+      if (!state.text || textOverLimit()) return;   // 空文本 / 文本超限 → 不起播
       state.pendingRead = null;   // 手动朗读覆盖补读语义（§4.1-4）：文本已被读，旧 pending 作废
       state.leasePending = false;
       startRead("manual");
@@ -855,6 +1049,12 @@
       triggerImport();
     } else if (action === "uilang") {
       toggleUiLang();
+    } else if (action === "settings") {
+      openSettings();
+    } else if (action === "settings-save") {
+      saveSettings();
+    } else if (action === "settings-cancel") {
+      closeSettings();
     }
   }
 
@@ -885,13 +1085,34 @@
     var el = e.target;
     var act = null;
     var inTimely = false;
+    var preset = null;
     while (el && el !== document.body) {
       if (el.getAttribute) {
         var a = el.getAttribute("data-action");
         if (a) { act = a; break; }
         if (el.getAttribute("data-timely")) { inTimely = true; break; }
+        var pv = el.getAttribute("data-preset");
+        if (pv) { preset = pv; break; }
       }
       el = el.parentNode;
+    }
+
+    // 设置浮层：点击遮罩（非对话框内容）→ 关闭并丢弃改动
+    if (!act && !preset && !inTimely &&
+        e.target && e.target.id === "settingsOverlay") {
+      closeSettings();
+      return;
+    }
+
+    // 快捷值：回填数字输入 + 滑杆 + 重算 ETA（不直接保存）
+    if (preset) {
+      var pvNum = parseMaxChars(preset);
+      if (pvNum) {
+        var errEl = document.getElementById("settingsErr");
+        if (errEl) errEl.textContent = "";
+        syncSettingsControls(pvNum);
+      }
+      return;
     }
 
     // 1. Stop：停止朗读 + 清 pendingRead + 不补读（点击本身仍是手势 → 唤醒）
@@ -946,14 +1167,25 @@
     resumePendingRead();
   });
 
+  // 设置浮层：Esc 关闭（与取消等价，丢弃改动）
+  window.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" && e.key !== "Esc") return;
+    var ov = document.getElementById("settingsOverlay");
+    if (ov && ov.classList.contains("open")) { e.preventDefault(); closeSettings(); }
+  });
+
   document.addEventListener("input", function (e) {
     // Stage 2.3 §5.1：手动编辑 → state.text / textRevision++（绝不动
     // readerTaskRevision——编辑不中断在飞朗读；编辑不触发自动朗读）
     if (e.target && e.target.id === "requestText") {
       // 超限输入（拖放等绕过 paste 的路径）→ 拒绝本次输入、回滚原 state.text，
-      // 绝不截断、绝不保留半截内容；状态栏转超限态（显示被拒内容的实际长度）
+      // 绝不截断、绝不保留半截内容；状态栏转超限态（显示被拒内容的实际长度）。
+      // 例外：文本此前已超限（上限被调小的降限场景）→ 允许继续编辑，
+      // 否则用户只能删除无法修正（§2.5：编辑回限内即恢复）。
       var n = charCount(e.target.value);
-      if (n > MAX_INPUT_CHARS) {
+      var lim = limitChars();
+      var alreadyOver = charCount(state.text) > lim;
+      if (n > lim && !alreadyOver) {
         e.target.value = state.text || "";
         state.overLimitChars = n;
         updateView();
@@ -978,6 +1210,22 @@
         document.getElementById("rateVal").textContent = r.toFixed(1) + "x";
         saveConfig();
       }
+      return;
+    }
+    // 设置对话框（§2.6 联动 1）：数字输入 ⇄ 滑杆同步 + ETA 立即重算
+    if (e.target && e.target.id === "inpMaxChars") {
+      var errS = document.getElementById("settingsErr");
+      var rawS = String(e.target.value);
+      var vS = parseMaxChars(rawS);
+      if (errS)
+        errS.textContent = (rawS.trim() !== "" && !vS) ? t("invalidNumber") : "";
+      if (vS) syncSettingsControls(vS, "inp");   // 非法值：保留上次 ETA（保存时拦截）
+      return;
+    }
+    if (e.target && e.target.id === "rngMaxChars") {
+      var vR = parseMaxChars(e.target.value);
+      if (vR) syncSettingsControls(vR, "rng");
+      return;
     }
   });
 
@@ -988,7 +1236,10 @@
     if (!ta || ta.id !== "requestText") return;
     var pasted = (e.clipboardData && e.clipboardData.getData("text/plain")) || "";
     var wouldBe = charCount(ta.value) + charCount(pasted);
-    if (wouldBe > MAX_INPUT_CHARS) {
+    var limP = limitChars();
+    // 文本此前已超限（降限场景）→ 放行编辑（修正路径），否则整段拒绝
+    var alreadyOverP = charCount(state.text) > limP;
+    if (wouldBe > limP && !alreadyOverP) {
       e.preventDefault();
       state.overLimitChars = wouldBe;   // 显示"将要粘贴的总量"与超出量
       updateView();
@@ -1101,6 +1352,12 @@
           state.timelyVoice = !!(cfg && cfg.timelyVoice === true);
           // 界面语言：仅合法值（"zh"/"en"）恢复，其余保持默认中文
           if (cfg && (cfg.uiLang === "en" || cfg.uiLang === "zh")) state.uiLang = cfg.uiLang;
+          // 单次输入上限：整数且在 [1000,50000] 才采纳（与 host 严格恢复同口径），
+          // 否则保持兜底默认 20000——页面分母恒等于 config.get 返回值（验收 #3）
+          if (cfg && typeof cfg.maxInputChars === "number" &&
+              Math.floor(cfg.maxInputChars) === cfg.maxInputChars &&
+              cfg.maxInputChars >= 1000 && cfg.maxInputChars <= 50000)
+            state.maxInputChars = cfg.maxInputChars;
         }).catch(function () {}).then(function () {
           // 无论成败都标记配置已加载，解锁语言推导（E7：失败则按默认中文）
           state.configLoaded = true;
@@ -1122,7 +1379,7 @@
     ClipRPC.on("clipboard.changed", function (data, seq) {
       if (typeof seq === "number" && seq > state.lastEventSeq) state.lastEventSeq = seq;
       // 超限拒绝（自动导入路径，2026-12 需求）：只记被拒规模，不碰文本——
-      // 状态栏转超限态，原 state.text 保留（Host 侧已按 kMaxInputChars 拒绝正文）
+      // 状态栏转超限态，原 state.text 保留（Host 侧已按配置上限拒绝正文）
       if (data && data.tooLong) {
         if (typeof data.chars === "number") state.overLimitChars = data.chars;
         updateView();

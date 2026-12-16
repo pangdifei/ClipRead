@@ -85,9 +85,10 @@ static mj::Value rpcError(const mj::Value* id, int code, const std::string& msg)
 // 不改动 clipboard.cpp 的既有实现）。reason 对应设计 §4.2 失败枚举：
 //   "empty" | "non-text" | "busy" | "disconnected-clipboard"
 // ---------------------------------------------------------------------------
-static constexpr size_t kMaxImportText = 128 * 1024;  // 传输帧防御（正常不可达：
-                                                       // 输入先经 kMaxInputChars 拒绝，
-                                                       // 接受文本 ≤ 80KB + 转义余量）
+static constexpr size_t kMaxImportText = 256 * 1024;  // 传输帧防御（正常不可达：
+                                                       // 输入先经配置上限拒绝，
+                                                       // 接受文本 ≤ 200KB + 转义余量；
+                                                       // 256KB 覆盖 50,000 字符 × 4 字节 UTF-8）
 
 static bool clipReadForImport(std::string& text, std::string& reason) {
     // 1) 打开探测 + 格式分类（区分空剪贴板与非文本格式）
@@ -261,6 +262,7 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
         r.set("rate", mj::Value::makeNumber(cfg.rate));
         r.set("timelyVoice", mj::Value::makeBool(cfg.timelyVoice));   // 需求 2.2：默认 false
         r.set("uiLang", mj::Value::makeString(cfg.uiLang));           // 界面语言："zh" | "en"
+        r.set("maxInputChars", mj::Value::makeNumber(cfg.maxInputChars)); // 单次输入上限（默认 20000）
         resp.set("result", r);
         return resp;
     }
@@ -279,6 +281,19 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
         {
             std::string lang = p->getString("uiLang", cfg.uiLang);
             if (lang == "zh" || lang == "en") cfg.uiLang = lang;
+        }
+        // 单次输入上限：合并式写入 + 整数范围钳制（缺字段保持原值）
+        {
+            const mj::Value* mc = p->find("maxInputChars");
+            if (mc && mc->type == mj::Value::Number) {
+                double d = mc->number;
+                long long n = static_cast<long long>(d);
+                if (static_cast<double>(n) == d) {
+                    if (n < 1000) n = 1000;
+                    if (n > 50000) n = 50000;
+                    cfg.maxInputChars = static_cast<int>(n);
+                }
+            }
         }
         bool ok = configSave(cfg);
         mj::Value r = mj::Value::makeObject();
@@ -369,12 +384,16 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
             return resp;
         }
 
-        // 单次输入上限（2026-12 需求）：超限 → 拒绝并上报实际字符数（码点），
-        // 不组帧、不发交付事件、绝不截断——原文本保留在页面侧不被替换。
+        // 单次输入上限（2026-12 需求；2026-12 UI 整理后为可配置值）：超限 →
+        // 拒绝并上报实际字符数（码点），不组帧、不发交付事件、绝不截断——
+        // 原文本保留在页面侧不被替换。
         size_t chars = utf8Length(text);
-        if (chars > kMaxInputChars) {
+        AppConfig limCfg;
+        configLoad(limCfg);
+        if (chars > static_cast<size_t>(limCfg.maxInputChars)) {
             serverLog("CLIP_READ rid=" + std::to_string(requestId) +
-                      " -> too-long chars=" + std::to_string(chars));
+                      " -> too-long chars=" + std::to_string(chars) +
+                      " limit=" + std::to_string(limCfg.maxInputChars));
             mj::Value r = mj::Value::makeObject();
             r.set("ok", mj::Value::makeBool(false));
             r.set("requestId", mj::Value::makeNumber(static_cast<double>(requestId)));

@@ -2,6 +2,7 @@
 // 架构冻结条款：配置文件绝不得保存阅读文本内容。
 #pragma once
 #include <string>
+#include "utf8.hpp"   // kDefaultInputChars（上限默认值的单一来源）
 
 struct AppConfig {
     // 语音偏好（页面经 config.get/set RPC 读写）
@@ -12,6 +13,10 @@ struct AppConfig {
     bool timelyVoice = false;
     // 界面语言偏好（"zh" | "en"，默认中文）——仅 UI 偏好，不涉阅读内容
     std::string uiLang = "zh";
+    // 单次文本输入上限（字符 = 码点，2026-12 UI 整理：可经设置调整）。
+    // 严格恢复：非整数 / 越出 [1000,50000] / 缺失 → 一律回默认 kDefaultInputChars。
+    // 仅约束输入入口（超限拒绝、绝不截断）；不涉阅读内容本身。
+    int maxInputChars = kDefaultInputChars;
     // 窗口位置（宿主启动/关闭时读写）
     bool hasWindow = false;
     int  winLeft   = 100;

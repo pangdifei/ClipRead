@@ -13,13 +13,13 @@ ClipRead 是一个 Windows 桌面小工具：你复制一段文字，它立刻�
 ### 功能
 
 - **剪贴板输入**：复制文本自动载入并可朗读；空文本、图片、非文本内容一律不动作；连续相同文本去重不重复朗读
-- **输入规模状态栏**（2026-12）：编辑框下方直接显示字符计数 `1,286 / 20,000 字符`、预计朗读时间 `约 N 分钟`（中文约 275 字/分、英文约 165 词/分，混合文本两者相加）与免责声明；**单次输入上限 20,000 字符**，粘贴 / 自动导入 / 快捷键导入任一路径超限时整体拒绝，状态栏显示 `23,000 / 20,000 字符`、`超出 3,000 字符` 与保留原文说明——**绝不截断、原有文本保持不变**
+- **输入规模状态栏 + 设置**（2026-12）：编辑框下方**单行**显示字符计数 `1,286 / 20,000 字符` 与预计朗读时间 `约 N 分钟`（中文约 275 字/分、英文约 165 词/分，混合文本两者相加；免责声明降为悬浮提示），朗读中右侧切换为 `第 12 / 48 句` 与细进度条；标题栏「设置」弹窗可调整**单次输入上限（1,000–50,000，默认 20,000，持久化）**——滑杆 + 数值双控件、快捷值档位，并实时联动显示「达到字符上限时的预计朗读时间」（按当前语言与语速换算）。粘贴 / 自动导入 / 快捷键导入任一路径超限时整体拒绝，状态栏显示 `23,000 / 20,000 字符`、`超出 3,000 字符` 与保留原文说明——**绝不截断、原有文本保持不变**
 - **逐句朗读**：中英文标点断句，支持暂停 / 继续 / 停止，语速 0.5x–2.0x
 - **语音选择**：语言单选（中文 / English）→ 按 `zh-*` / `en-*` 前缀两级筛选动态语音列表，保留全部地区变体
 - **及时语音（自动朗读，默认关）**：用户主动开启后，新剪贴板文本自动朗读；冷启动未激活时点一下页面即可启用（详细规则见 `docs/STAGE-2-AUTO-READ-DESIGN.md`）
 - **中英双语界面**：标题旁 `EN / 中文` 按钮一键切换，选择持久化
 - **单文件桌面版**：一个 `.exe` 即可运行，静态资源编译期内嵌，无需附带 `app/web` 目录
-- **语音偏好记忆**：音色、语速、界面语言、及时语音开关经本地 config 文件持久化；**配置文件绝不保存阅读文本**
+- **语音与输入偏好记忆**：音色、语速、界面语言、及时语音开关、单次输入上限（1,000–50,000）经本地 config 文件持久化；**配置文件绝不保存阅读文本**
 
 ### 安全模型
 
@@ -95,13 +95,13 @@ ClipRead is a small Windows desktop tool: copy some text and it is read aloud im
 ### Features
 
 - **Clipboard input**: copied text loads automatically and can be read aloud; empty/image/non-text content is ignored; consecutive duplicates are de-duplicated
-- **Input-scale status bar** (2026-12): right under the textarea — character count `1,286 / 20,000 chars`, estimated reading time `about N min` (275 CJK chars/min, 165 English words/min, summed for mixed text) and a disclaimer. **Single-input limit: 20,000 characters** — paste, auto-import and shortcut import all reject oversized input as a whole, showing `23,000 / 20,000 chars`, `3,000 over` and a keep-your-text notice — **never truncated, existing text preserved**
+- **Input-scale status bar + settings** (2026-12): a **single line** under the textarea shows the character count `1,286 / 20,000 chars` and estimated reading time `about N min` (275 CJK chars/min, 165 English words/min, summed for mixed text; the disclaimer is a hover tooltip), switching to `12 / 48` plus a thin progress bar while reading; the header **Settings** dialog adjusts the **single-input limit (1,000–50,000, default 20,000, persisted)** — slider + number controls, preset chips, and a live "estimated reading time at the limit" scaled by the current language and speed. Paste, auto-import and shortcut import all reject oversized input as a whole, showing `23,000 / 20,000 chars`, `3,000 over` and a keep-your-text notice — **never truncated, existing text preserved**
 - **Sentence-by-sentence reading**: punctuation-aware splitting for Chinese and English, pause / resume / stop, speed 0.5x–2.0x
 - **Voice picker**: language radio (Chinese / English) → two-level filter over `zh-*` / `en-*` prefixes, all regional variants kept
 - **Timely Voice (auto-read, OFF by default)**: opt-in only — once enabled, new clipboard text is read automatically; on a cold start, one click on the page activates it (rules in `docs/STAGE-2-AUTO-READ-DESIGN.md`)
 - **Bilingual UI**: an `EN / 中文` button next to the title switches the interface language; the choice is persisted
 - **Single-file desktop build**: one `.exe` runs standalone — static assets are embedded at compile time, no `app/web` folder needed
-- **Voice preference memory**: voice, speed, UI language and the Timely Voice switch persist via a local config file; **the config never stores reading text**
+- **Voice & input preference memory**: voice, speed, UI language, the Timely Voice switch and the single-input limit (1,000–50,000) persist via a local config file; **the config never stores reading text**
 
 ### Security model
 

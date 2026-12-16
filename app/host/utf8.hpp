@@ -34,8 +34,10 @@ inline size_t utf8Length(const std::string& s) {
     return n;
 }
 
-// 产品级"单次文本输入上限"（字符 = 码点）：超限 → 拒绝并上报实际长度，
-// 绝不截断（2026-12 需求）。页面侧 app.js 的 MAX_INPUT_CHARS 是同一值，
-// 改动必须两处同步。仅约束输入入口；kMaxImportText/kMaxBroadcastText 是
-// 更上层的传输帧防御，二者互不替代。
-constexpr size_t kMaxInputChars = 20000;
+// 单次"文本输入上限"的默认值（字符 = 码点）：超限 → 拒绝并上报实际长度，
+// 绝不截断（2026-12 需求）。运行时上限 = config.json 的 maxInputChars
+// （AppConfig.maxInputChars，默认本值，可经设置调整 1,000–50,000）；
+// 页面侧 app.js 的 MAX_INPUT_CHARS 兜底默认必须与本值一致。
+// 仅约束输入入口；kMaxImportText/kMaxBroadcastText 是更上层的传输帧防御，
+// 二者互不替代（50,000 字符 × 4 字节 = 200KB < 256KB，字节上限不可达）。
+constexpr size_t kDefaultInputChars = 20000;

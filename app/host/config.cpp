@@ -55,6 +55,22 @@ bool configLoad(AppConfig& out) {
         std::string lang = v.getString("uiLang", "zh");
         out.uiLang = (lang == "en") ? "en" : "zh";
     }
+    // 单次输入上限：严格恢复——非整数 / 越界 / 缺失 → 回 kDefaultInputChars
+    // （= AppConfig().maxInputChars，经 config.hpp 的 utf8.hpp 引入）
+    {
+        const mj::Value* mc = v.find("maxInputChars");
+        int dflt = AppConfig().maxInputChars;
+        if (mc && mc->type == mj::Value::Number) {
+            double d = mc->number;
+            long long iv = static_cast<long long>(d);
+            if (static_cast<double>(iv) == d && iv >= 1000 && iv <= 50000)
+                out.maxInputChars = static_cast<int>(iv);
+            else
+                out.maxInputChars = dflt;
+        } else {
+            out.maxInputChars = dflt;
+        }
+    }
     const mj::Value* win = v.find("window");
     if (win && win->type == mj::Value::Obj) {
         out.hasWindow = true;
@@ -74,6 +90,7 @@ bool configSave(const AppConfig& in) {
     root.set("voice", voice);
     root.set("timelyVoice", mj::Value::makeBool(in.timelyVoice));
     root.set("uiLang", mj::Value::makeString(in.uiLang == "en" ? "en" : "zh"));
+    root.set("maxInputChars", mj::Value::makeNumber(in.maxInputChars));
     mj::Value win = mj::Value::makeObject();
     win.set("left",   mj::Value::makeNumber(in.winLeft));
     win.set("top",    mj::Value::makeNumber(in.winTop));
