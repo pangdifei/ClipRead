@@ -24,3 +24,6 @@ stage01/out/conn-info.json
 # æˆªå›¾è¯æ®ï¼ˆä½“ç§¯å¤§ï¼Œå¯ç”± run-tests.ps1 é‡æ–°ç”Ÿæˆï¼‰
 stage01/out/*.bmp
 stage01/out/*.png
+
+# ·¢²¼Ñ¹Ëõ°ü£¨±¾µØÉú³É£©
+/*.zip

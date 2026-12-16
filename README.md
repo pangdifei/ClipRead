@@ -13,6 +13,7 @@ ClipRead 是一个 Windows 桌面小工具：你复制一段文字，它立刻�
 ### 功能
 
 - **剪贴板输入**：复制文本自动载入并可朗读；空文本、图片、非文本内容一律不动作；连续相同文本去重不重复朗读
+- **输入规模状态栏**（2026-12）：编辑框下方直接显示字符计数 `1,286 / 20,000 字符`、预计朗读时间 `约 N 分钟`（中文约 275 字/分、英文约 165 词/分，混合文本两者相加）与免责声明；**单次输入上限 20,000 字符**，粘贴 / 自动导入 / 快捷键导入任一路径超限时整体拒绝，状态栏显示 `23,000 / 20,000 字符`、`超出 3,000 字符` 与保留原文说明——**绝不截断、原有文本保持不变**
 - **逐句朗读**：中英文标点断句，支持暂停 / 继续 / 停止，语速 0.5x–2.0x
 - **语音选择**：语言单选（中文 / English）→ 按 `zh-*` / `en-*` 前缀两级筛选动态语音列表，保留全部地区变体
 - **及时语音（自动朗读，默认关）**：用户主动开启后，新剪贴板文本自动朗读；冷启动未激活时点一下页面即可启用（详细规则见 `docs/STAGE-2-AUTO-READ-DESIGN.md`）
@@ -27,11 +28,12 @@ ClipRead 是一个 Windows 桌面小工具：你复制一段文字，它立刻�
 - RPC 白名单仅 `ping` / `app.info` / `sync` / `config.get` / `config.set`——无剪贴板读写 RPC、无 shell/文件执行类方法、无测试后门
 - 不加载任何远程脚本、不暴露调试端口、无 `--autoplay-policy` 等特权启动参数
 - 页面不使用 `localStorage`；无数据库、无剪贴板历史、无录音导出、无云端
+- 剪贴板只读铁律：产品代码（`app/`）内零 Win32 剪贴板写入调用（冻结验收 #9，测试助手位于 `tests/`）
 
 ### 运行要求
 
 - Windows 10/11 x64，Microsoft Edge（朗读使用 Edge 内置语音）
-- 单文件版：双击 `clipread_host.exe` 即可（构建产物位于 `app/build/Release/`，未纳入版本库）
+- 单文件版：双击 `ClipRead.exe`（或 `bin\clipread_host.exe`）即可；`app/build/Release/` 下的构建产物未纳入版本库
 
 ### 构建（开发者）
 
@@ -52,27 +54,34 @@ app\build\Release\clipread_host.exe
 # 开发模式（磁盘 webRoot，改动即时生效）
 app\build\Release\clipread_host.exe app\web $env:TEMP\clipread-run
 
-# 回归测试
+# 单元测试
 node app\tests\test-reader.js              # 调度器单元测试（8/8）
-powershell -NoProfile -ExecutionPolicy Bypass -File app\tests\part4-test.ps1   # 集成测试
-powershell -NoProfile -ExecutionPolicy Bypass -File app\tests\autoplay\run.ps1 # 自动播放可行性（需人工点击）
+
+# 四道门禁（全部可无人值守；测试页自动开始，驱动程序注入真实按键；
+# 每次运行自动清理 ClipRead 测试 profile 的 Edge 进程）
+powershell -NoProfile -ExecutionPolicy Bypass -File app\tests\clip\run.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File app\tests\part4-test.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File app\tests\r2\run.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File app\tests\autoplay\run.ps1
 ```
 
 ### 项目结构
 
 ```
-app/web/          页面（index.html、app.js、reader.js、rpc.js、app.css）
-app/host/         C++ 宿主（HTTP/WS 服务、剪贴板监听、Edge 启动、config RPC）
-app/tests/        测试装置（unit、voice、clip、autoplay、timely…）
+app/web/          页面（index.html、app.js、reader.js、rpc.js、import.js、app.css）
+app/host/         C++ 宿主（HTTP/WS 服务、剪贴板监听、Edge 启动、Lease、config RPC）
+app/tests/        测试装置（unit、clip、part4、r2、autoplay…）
 docs/             阶段计划、需求与设计文档、可行性报告
 scripts/          构建辅助（内嵌资源生成/校验）
+tests/            跨进程测试助手（如 clip-locker.ps1，位于 app/ 之外）
 stage0/ stage01/  冻结的历史基线
 ```
 
 ### 项目状态
 
 - **Stage 0 / 0.1 / 1** 已冻结：`v0.1-stage1-freeze`（安全基线 + 阅读与语音层 + 两套测试）
-- **Stage 2 需求 1**（语音两级筛选）已交付；**2.1** 可行性实验（sticky activation，H1）已完成；**2.2** 设计文档就绪；**2.3** 自动朗读实现进行中
+- **Stage 2 需求 1**（语音两级筛选）已交付；**2.1** 可行性实验（sticky activation，H1）已完成；**2.2** 设计文档就绪；**2.3** 自动朗读（Lease + 导入协议）已交付
+- **2026-12 输入规模**（字符计数 / 时长预估 / 20,000 字符超限拒绝）已交付：四道门禁全绿（clip 18/18、part4 22/22、r2 25/25、autoplay 14/14）
 - 详细阶段计划见 `docs/STAGE-2-PLAN.md`
 
 ---
@@ -86,6 +95,7 @@ ClipRead is a small Windows desktop tool: copy some text and it is read aloud im
 ### Features
 
 - **Clipboard input**: copied text loads automatically and can be read aloud; empty/image/non-text content is ignored; consecutive duplicates are de-duplicated
+- **Input-scale status bar** (2026-12): right under the textarea — character count `1,286 / 20,000 chars`, estimated reading time `about N min` (275 CJK chars/min, 165 English words/min, summed for mixed text) and a disclaimer. **Single-input limit: 20,000 characters** — paste, auto-import and shortcut import all reject oversized input as a whole, showing `23,000 / 20,000 chars`, `3,000 over` and a keep-your-text notice — **never truncated, existing text preserved**
 - **Sentence-by-sentence reading**: punctuation-aware splitting for Chinese and English, pause / resume / stop, speed 0.5x–2.0x
 - **Voice picker**: language radio (Chinese / English) → two-level filter over `zh-*` / `en-*` prefixes, all regional variants kept
 - **Timely Voice (auto-read, OFF by default)**: opt-in only — once enabled, new clipboard text is read automatically; on a cold start, one click on the page activates it (rules in `docs/STAGE-2-AUTO-READ-DESIGN.md`)
@@ -100,11 +110,12 @@ ClipRead is a small Windows desktop tool: copy some text and it is read aloud im
 - RPC whitelist: `ping` / `app.info` / `sync` / `config.get` / `config.set` only — no clipboard read/write RPC, no shell/file-execution methods, no test backdoors
 - No remote scripts, no debug port, no privileged launch flags such as `--autoplay-policy`
 - No `localStorage`, no database, no clipboard history, no recording export, no cloud
+- Clipboard is read-only by iron law: zero Win32 clipboard-write identifiers inside `app/` (frozen acceptance #9; test helpers live in `tests/`)
 
 ### Requirements
 
 - Windows 10/11 x64 with Microsoft Edge (speech uses Edge's built-in voices)
-- Single-file build: double-click `clipread_host.exe` (build output lives in `app/build/Release/`, not committed)
+- Single-file build: double-click `ClipRead.exe` (or `bin\clipread_host.exe`); build output under `app/build/Release/` is not committed
 
 ### Building (for developers)
 
@@ -125,25 +136,32 @@ app\build\Release\clipread_host.exe
 # dev mode (on-disk webRoot, changes take effect immediately)
 app\build\Release\clipread_host.exe app\web $env:TEMP\clipread-run
 
-# regression
-node app\tests\test-reader.js                                  # scheduler unit tests (8/8)
-powershell -NoProfile -ExecutionPolicy Bypass -File app\tests\part4-test.ps1   # integration
-powershell -NoProfile -ExecutionPolicy Bypass -File app\tests\autoplay\run.ps1 # autoplay feasibility (manual clicks)
+# unit tests
+node app\tests\test-reader.js              # scheduler unit tests (8/8)
+
+# four gates (all unattended: test pages auto-start and the driver injects a
+# real key press; every run cleans up Edge processes on the test profile)
+powershell -NoProfile -ExecutionPolicy Bypass -File app\tests\clip\run.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File app\tests\part4-test.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File app\tests\r2\run.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File app\tests\autoplay\run.ps1
 ```
 
 ### Layout
 
 ```
-app/web/          page (index.html, app.js, reader.js, rpc.js, app.css)
-app/host/         C++ host (HTTP/WS server, clipboard watcher, Edge launcher, config RPC)
-app/tests/        test rigs (unit, voice, clip, autoplay, timely…)
+app/web/          page (index.html, app.js, reader.js, rpc.js, import.js, app.css)
+app/host/         C++ host (HTTP/WS server, clipboard watcher, Edge launcher, Lease, config RPC)
+app/tests/        test rigs (unit, clip, part4, r2, autoplay…)
 docs/             stage plans, requirement & design docs, feasibility reports
 scripts/          build helpers (embed generation/verification)
+tests/            cross-process test helpers (e.g. clip-locker.ps1, outside app/)
 stage0/ stage01/  frozen historical baselines
 ```
 
 ### Status
 
 - **Stage 0 / 0.1 / 1** frozen: `v0.1-stage1-freeze` (security baseline + reading/voice layer + two test suites)
-- **Stage 2 requirement 1** (voice two-level filter) shipped; **2.1** feasibility experiment (sticky activation, H1) done; **2.2** design ready; **2.3** auto-read implementation in progress
+- **Stage 2 requirement 1** (voice two-level filter) shipped; **2.1** feasibility experiment (sticky activation, H1) done; **2.2** design ready; **2.3** auto-read (Lease + import protocol) shipped
+- **2026-12 input scale** (char count / reading-time estimate / 20,000-char over-limit rejection) shipped: all four gates green (clip 18/18, part4 22/22, r2 25/25, autoplay 14/14)
 - See `docs/STAGE-2-PLAN.md` for the full stage plan
