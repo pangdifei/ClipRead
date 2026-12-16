@@ -631,10 +631,11 @@
 
     injectScript("/js/rpc.js?token=" + token, function () {
       injectScript("/js/reader.js?token=" + token, function () {
-        // 产品加载链（index.html bootstrap 同序）：rpc → reader → import → app。
+        // 产品加载链（index.html bootstrap 同序）：rpc → reader → import → normalize → app。
         // 缺 import.js 会让 imp=null，导入按钮降级短路（S11 手动路径依赖）。
         injectScript("/js/import.js?token=" + token, function () {
-          injectScript("/js/app.js?token=" + token, function () {
+          injectScript("/js/normalize.js?token=" + token, function () {
+            injectScript("/js/app.js?token=" + token, function () {
             log("ok", "产品脚本加载完成");
             var btn = document.getElementById("btnStart");
             btn.disabled = false;
@@ -658,6 +659,7 @@
             if (Date.now() - tReady > 15000) return;
             setTimeout(announceReady, 100);
           })();
+            });
           });
         });
       });

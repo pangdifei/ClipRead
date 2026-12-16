@@ -27,6 +27,7 @@ New-Item -ItemType Directory (Join-Path $pageRoot "js")  -Force | Out-Null
 New-Item -ItemType Directory (Join-Path $pageRoot "css") -Force | Out-Null
 Copy-Item (Join-Path $appDir "web\js\rpc.js")    (Join-Path $pageRoot "js")  -Force
 Copy-Item (Join-Path $appDir "web\js\reader.js") (Join-Path $pageRoot "js")  -Force
+Copy-Item (Join-Path $appDir "web\js\normalize.js") (Join-Path $pageRoot "js") -Force
 Copy-Item (Join-Path $appDir "web\js\app.js")    (Join-Path $pageRoot "js")  -Force
 Copy-Item (Join-Path $appDir "web\css\app.css")  (Join-Path $pageRoot "css") -Force
 

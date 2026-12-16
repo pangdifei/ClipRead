@@ -380,6 +380,7 @@ static const char* kStaticFiles[] = {
     "js/reader.js",
     "js/app.js",
     "js/import.js",     // Stage 2.3 §4.2：页面侧导入协议状态机（app.js 与测试页共用）
+    "js/normalize.js",  // Stage 2+ §6.1：净化纯函数层（四入口统一入口依赖）
 };
 
 static bool isStaticFile(const std::string& rel) {

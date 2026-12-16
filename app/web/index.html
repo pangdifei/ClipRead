@@ -32,9 +32,16 @@
         var sImport = document.createElement("script");
         sImport.src = "/js/import.js?token=" + token;
         sImport.onload = function () {
-          var sApp = document.createElement("script");
-          sApp.src = "/js/app.js?token=" + token;
-          document.head.appendChild(sApp);
+          // Stage 2+ §11.1：净化纯函数层先于 app.js（四入口统一入口依赖，
+          // 无状态、不依赖 RPC）——加载链 rpc → reader → import → normalize → app
+          var sNormalize = document.createElement("script");
+          sNormalize.src = "/js/normalize.js?token=" + token;
+          sNormalize.onload = function () {
+            var sApp = document.createElement("script");
+            sApp.src = "/js/app.js?token=" + token;
+            document.head.appendChild(sApp);
+          };
+          document.head.appendChild(sNormalize);
         };
         document.head.appendChild(sImport);
       };

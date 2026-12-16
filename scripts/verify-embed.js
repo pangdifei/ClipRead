@@ -10,6 +10,7 @@ const map = {
   kJsRpc: "app/web/js/rpc.js",
   kJsReader: "app/web/js/reader.js",
   kJsApp: "app/web/js/app.js",
+  kJsNormalize: "app/web/js/normalize.js",
 };
 let allOk = true;
 for (const [name, file] of Object.entries(map)) {

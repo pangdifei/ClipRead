@@ -325,7 +325,9 @@
 
     injectScript("/js/rpc.js?token=" + token, function () {
       injectScript("/js/reader.js?token=" + token, function () {
-        injectScript("/js/app.js?token=" + token, function () {
+        // Stage 2+：净化纯函数层先于 app.js（与产品链同序，clip 夹具不加载 import.js）
+        injectScript("/js/normalize.js?token=" + token, function () {
+          injectScript("/js/app.js?token=" + token, function () {
           hook();
           log("ok", "产品脚本加载完成 (phase " + phase + ")");
           var btn = document.getElementById("btnStart");
@@ -341,6 +343,7 @@
               if (!btn.disabled) { btn.disabled = true; phase1(); }
             }, 300);
           }
+          });
         });
       });
     });

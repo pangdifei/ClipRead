@@ -19,7 +19,8 @@ $files = @(
     @{ rel = "js/rpc.js";    file = "js\rpc.js";    name = "kJsRpc" },
     @{ rel = "js/reader.js"; file = "js\reader.js"; name = "kJsReader" },
     @{ rel = "js/app.js";    file = "js\app.js";    name = "kJsApp" },
-    @{ rel = "js/import.js"; file = "js\import.js"; name = "kJsImport" }   # Stage 2.3 §4.2
+    @{ rel = "js/import.js"; file = "js\import.js"; name = "kJsImport" },   # Stage 2.3 §4.2
+    @{ rel = "js/normalize.js"; file = "js\normalize.js"; name = "kJsNormalize" }   # Stage 2+ §6.1
 )
 
 function ConvertTo-CppLiteral([byte[]]$bytes) {
