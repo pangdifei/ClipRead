@@ -17,6 +17,10 @@ struct AppConfig {
     // 严格恢复：非整数 / 越出 [1000,50000] / 缺失 → 一律回默认 kDefaultInputChars。
     // 仅约束输入入口（超限拒绝、绝不截断）；不涉阅读内容本身。
     int maxInputChars = kDefaultInputChars;
+    // 剪贴板自动导入开关（Stage 2 autoImport，默认开 = 现状行为，D2 零迁移）。
+    // 严格恢复：仅字面 bool 生效，缺失/类型不符 → true；文件级解析失败由
+    // 剪贴板 gate 单点 fail-closed（D7），本字段不改变 configLoad 返回语义。
+    bool autoImport = true;
     // 窗口位置（宿主启动/关闭时读写）
     bool hasWindow = false;
     int  winLeft   = 100;

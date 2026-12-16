@@ -220,6 +220,12 @@
   function phase1() {
     (async function () {
       var ok = await waitConnected(15000);
+      // autoImport normalization (Stage 2 autoImport): residue false from an
+      // interrupted run would silence every clipboard trigger this gate is
+      // built on. Sent before the boot report so the host applies it well
+      // before the driver's first push (driver waits for boot).
+      if (ok && window.ClipRPC)
+        ClipRPC.call("config.set", { autoImport: true }).catch(function () {});
       report("boot", { connected: ok, probes: probes() });
       if (!ok) { fatal("ws-connect-timeout"); return; }
       setStatus("场景 A 进行中：无任何手势，等待剪贴板文本…");

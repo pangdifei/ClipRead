@@ -1,22 +1,45 @@
-﻿[11:18:54.753] SERVER listening on http://127.0.0.1:14149
-EDGE_LAUNCH pid=24824 args="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --app="http://127.0.0.1:14149/#<fragment-stripped>" --user-data-dir="C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile" --no-first-run --no-default-browser-check --disable-background-mode --window-size=1000,760 --window-position=100,100
+﻿[13:47:40.053] SERVER listening on http://127.0.0.1:8482
+EDGE_LAUNCH pid=5420 args="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --app="http://127.0.0.1:8482/#<fragment-stripped>" --user-data-dir="C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile" --no-first-run --no-default-browser-check --disable-background-mode --window-size=1000,760 --window-position=100,100
 Clipboard input window is open; the test auto-starts (button also clickable):
   C1 A/B/C storm / C2 transient lock / C3 persistent read failure
   C4 empty / C5 external clear / C6 non-text / C7 recovery
   C8 refresh: sync must not restore reading text
 Events -> C:\Users\pdf\AppData\Local\Temp\clipread-autoplay\gesture-events.jsonl
 Press Ctrl+C when all scenarios are done.
-[11:18:55.856] HTTP GET /
-[11:18:56.339] HTTP GET /js/rpc.js
-[11:18:56.409] HTTP GET /ws
-[11:18:56.411] WS_CONNECTED
-[11:18:57.338] HTTP GET /favicon.ico
-[11:20:12.921] HTTP GET /
-[11:20:12.937] WS_CLOSED by peer
-[11:20:12.970] HTTP GET /js/rpc.js
-[11:20:12.996] HTTP GET /ws
-[11:20:12.997] WS_CONNECTED
-[11:20:38.751] WS_CLOSED (eof/protocol)
+[13:47:41.679] HTTP GET /
+[13:47:42.348] HTTP GET /js/rpc.js
+[13:47:42.401] HTTP GET /ws
+[13:47:42.404] WS_CONNECTED
+[13:47:43.646] HTTP GET /favicon.ico
+[13:47:43.769] CLIP_READ path=auto n=1
+[13:47:44.916] CLIP_READ path=auto n=2
+[13:47:45.023] CLIP_READ path=auto n=3
+[13:47:45.052] CLIP_READ path=auto n=4
+[13:47:45.054] CLIP_READ path=auto n=5
+[13:48:57.046] CLIP_READ path=auto n=6
+[13:48:57.077] CLIP_READ path=auto n=7
+[13:48:57.079] CLIP_READ path=auto n=8
+[13:49:02.650] CLIP_READ path=auto n=9
+[13:49:02.675] CLIP_READ path=auto n=10
+[13:49:02.676] CLIP_READ path=auto n=11
+[13:49:55.725] CLIP_READ path=auto n=12
+[13:49:55.757] CLIP_READ path=auto n=13
+[13:49:55.758] CLIP_READ path=auto n=14
+[13:50:02.047] HTTP GET /
+[13:50:02.061] WS_CLOSED by peer
+[13:50:02.101] HTTP GET /js/rpc.js
+[13:50:02.132] HTTP GET /ws
+[13:50:02.134] WS_CONNECTED
+[13:50:03.731] CLIP_READ path=auto n=15
+[13:50:03.757] CLIP_READ path=auto n=16
+[13:50:03.758] CLIP_READ path=auto n=17
+[13:50:11.789] CLIP_READ path=auto n=18
+[13:50:11.819] CLIP_READ path=auto n=19
+[13:50:11.820] CLIP_READ path=auto n=20
+[13:50:18.039] CLIP_READ path=auto n=21
+[13:50:18.067] CLIP_READ path=auto n=22
+[13:50:18.070] CLIP_READ path=auto n=23
+[13:50:23.897] WS_CLOSED (eof/protocol)
 INTEGRATION DONE: 15 events collected
-cleanup: {"killed":["pid 18288: already exited","pid 2868: already exited","pid 9512: already exited","pid 16564: already exited","pid 17464: already exited","pid 20144: already exited","pid 21352: already exited","pid 24276: already exited","pid 1720: already exited","pid 13528: already exited","pid 10416: already exited","pid 11092: already exited","pid 24692: already exited","pid 18248: already exited","pid 24824 (root)"],"skipped":[],"rootDead":true,"residual":0}
+cleanup: {"killed":["pid 10492: already exited","pid 18984: already exited","pid 2528: already exited","pid 8068: already exited","pid 21192: already exited","pid 18636: already exited","pid 5680: already exited","pid 26076: already exited","pid 11288: already exited","pid 4624: already exited","pid 10432: already exited","pid 17880: already exited","pid 2332: already exited","pid 12440: already exited","pid 5420 (root)"],"skipped":[],"rootDead":true,"residual":0}
 

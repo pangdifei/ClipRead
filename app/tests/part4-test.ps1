@@ -22,6 +22,7 @@ New-Item -ItemType Directory (Join-Path $pageRoot "js")  -Force | Out-Null
 New-Item -ItemType Directory (Join-Path $pageRoot "css") -Force | Out-Null
 Copy-Item (Join-Path $appDir "web\js\rpc.js")     (Join-Path $pageRoot "js")  -Force
 Copy-Item (Join-Path $appDir "web\js\reader.js")  (Join-Path $pageRoot "js")  -Force
+Copy-Item (Join-Path $appDir "web\js\import.js")  (Join-Path $pageRoot "js")  -Force
 Copy-Item (Join-Path $appDir "web\js\app.js")     (Join-Path $pageRoot "js")  -Force
 Copy-Item (Join-Path $appDir "web\css\app.css")   (Join-Path $pageRoot "css") -Force
 
@@ -139,6 +140,10 @@ $textOver = "OVER- $runId " + ("C" * 22985)
 $textOver2 = "OVER2-$runId " + ("D" * 5985)   # exactly 6,000 chars
 $textMid   = "MID-$runId "   + ("E" * 2987)   # exactly 3,000 chars
 $textBig   = "BIG-$runId "   + ("F" * 7987)   # exactly 8,000 chars
+# 2026-12 autoImport (S11): short unique texts; fixture asserts AIA-/AIC- prefixes
+$textAiA = "AIA-$runId off-window clipboard text A"
+$textAiB = "AIB-$runId off-window clipboard text B"
+$textAiC = "AIC-$runId on-window clipboard text C"
 
 # ---------- 5. launch host --readertest ----------
 if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
@@ -166,6 +171,31 @@ try {
   $stderrTask = $proc.StandardError.ReadToEndAsync()
 
   # ---------- 6. marker-driven clipboard/proxy actions ----------
+  # S11 privacy evidence (design 2.1.1): read cumulative CLIP_READ counters from
+  # host.log (testMode-only lines; content-free: path + n). 0 = no line yet.
+  $hostLog = Join-Path $outDir "host.log"
+  function Get-ClipReadN($kind) {
+    $pat = "CLIP_READ path=$kind n="
+    $last = 0
+    if (Test-Path $hostLog) {
+      foreach ($ln in (Get-Content $hostLog -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        $i = $ln.IndexOf($pat)
+        if ($i -ge 0) {
+          $rest = $ln.Substring($i + $pat.Length)
+          $num = ""
+          foreach ($ch in $rest.ToCharArray()) {
+            if ([char]::IsDigit($ch)) { $num += $ch } else { break }
+          }
+          if ($num) { $last = [int]$num }
+        }
+      }
+    }
+    return $last
+  }
+  $script:snapAuto1 = -1
+  $script:snapAuto2 = -1
+  $script:snapMan1  = -1
+  $script:snapMan2  = -1
   # Windows clipboard can be briefly held by another process; retry with backoff
   # so a transient lock cannot abort the whole run.
   function Push-Clipboard($text) {
@@ -225,6 +255,30 @@ try {
       # 8,000-char text must be delivered and become the current text.
       $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textBig -HoldMs 30 2>&1
       Write-Output ("settings-big helper: " + ($out -join " "))
+    }
+    "autoimport-off"    = {
+      # S11: snapshot CLIP_READ counters before any S11 push, then push A
+      # while autoImport=false (host must not read the clipboard at all).
+      $script:snapAuto1 = Get-ClipReadN "auto"
+      $script:snapMan1  = Get-ClipReadN "manual"
+      Write-Output ("S11 snapshot@off: auto=" + $script:snapAuto1 + " manual=" + $script:snapMan1)
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textAiA -HoldMs 30 2>&1
+      Write-Output ("autoimport A helper: " + ($out -join " "))
+    }
+    "autoimport-manual" = {
+      # S11: fixture has just imported A via the button (manual path); push B
+      # while the gate is still off (second negative evidence window).
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textAiB -HoldMs 30 2>&1
+      Write-Output ("autoimport B helper: " + ($out -join " "))
+    }
+    "autoimport-on"     = {
+      # S11: off-window fully settled (A pushed, manual import, B pushed all
+      # done); snapshot again -- must equal snap1 -- then push C after re-enable.
+      $script:snapAuto2 = Get-ClipReadN "auto"
+      $script:snapMan2  = Get-ClipReadN "manual"
+      Write-Output ("S11 snapshot@on: auto=" + $script:snapAuto2 + " manual=" + $script:snapMan2)
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textAiC -HoldMs 30 2>&1
+      Write-Output ("autoimport C helper: " + ($out -join " "))
     }
   }
   $done = @{}
@@ -389,6 +443,44 @@ $ev = Get-Ev "settings-restore"
 Check "S10 restore 20,000: status normal, reading enabled, persisted" `
   ($ev -and $ev.state -eq "normal" -and $ev.countOk -eq $true -and $ev.playEnabled -eq $true -and `
    $ev.saved -eq $true) ($ev | ConvertTo-Json -Compress)
+
+# ---- S11: auto-import gate (Stage 2 autoImport) ----
+$ev = Get-Ev "autoimport-off"
+Check "S11 off: dialog prefill on, saved off, state off, closed" `
+  ($ev -and $ev.opened -eq $true -and $ev.prefillOn -eq $true -and $ev.closedAfterSave -eq $true -and `
+   $ev.savedOff -eq $true -and $ev.stateOff -eq $true) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "autoimport-manual"
+Check "S11 off: push A not delivered; manual import button delivers A" `
+  ($ev -and $ev.aNotDelivered -eq $true -and $ev.manualDelivered -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "autoimport-still-off"
+Check "S11 off: push B not delivered, text stays A" `
+  ($ev -and $ev.bNotDelivered -eq $true) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "autoimport-on"
+Check "S11 on: reopen shows off, saved on, state on" `
+  ($ev -and $ev.reopenOff -eq $true -and $ev.savedOn -eq $true -and $ev.stateOn -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "autoimport-done"
+Check "S11 on: push C auto-delivered" `
+  ($ev -and $ev.cDelivered -eq $true) ($ev | ConvertTo-Json -Compress)
+
+# Host-side privacy evidence (design 2.1.1): CLIP_READ counters from host.log.
+$finalAuto = Get-ClipReadN "auto"
+$finalMan  = Get-ClipReadN "manual"
+Check "S11 host: zero auto clipboard reads across off window (A+B pushes)" `
+  ($script:snapAuto1 -ge 0 -and $script:snapAuto2 -eq $script:snapAuto1) `
+  ("snap1=" + $script:snapAuto1 + " snap2=" + $script:snapAuto2 + " final=" + $finalAuto)
+Check "S11 host: auto reads resumed after re-enable (C push)" `
+  ($script:snapAuto2 -ge 0 -and $finalAuto -gt $script:snapAuto2) `
+  ("snap2=" + $script:snapAuto2 + " final=" + $finalAuto)
+Check "S11 host: exactly one manual read (import of A), none after" `
+  ($script:snapMan1 -ge 0 -and $script:snapMan2 -eq ($script:snapMan1 + 1) -and `
+   $finalMan -eq $script:snapMan2) `
+  ("man1=" + $script:snapMan1 + " man2=" + $script:snapMan2 + " final=" + $finalMan)
 
 $ev = Get-Ev "done"
 Check "session completed (test.done)" ($ev -ne $null) ""

@@ -113,6 +113,11 @@
       report("boot-ready", { connected: !!st().connected, hasReader: !!rd(), text: text() });
       if (!booted) { await abort("not-ready"); return; }
 
+      // autoImport 归一化（Stage 2 autoImport）：防中断残留 false——本门禁
+      // 依赖剪贴板自动交付（C1 风暴等全部走监听路径）。合并式写入不动其他字段。
+      try { await ClipRPC.call("config.set", { autoImport: true }); } catch (e) {}
+      st().autoImport = true;
+
       // ---- C1 事件风暴：A/B/C 快速复制，最终只保留 C ----
       report("storm-arm", {});
       var gotC = await waitFor(function () { return text().indexOf("STORM-C") === 0; }, 15000, 25);

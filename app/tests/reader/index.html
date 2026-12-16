@@ -117,8 +117,11 @@
       // 测试基线（2026-12 UI 整理）：单次输入上限归位到默认 20,000——防止
       // 上一次中断的运行把 config.json 残留成其他值，影响 S9/S10 的边界断言。
       // config.set 为合并式写入，只动 maxInputChars，不碰 voice/rate 等。
-      try { await ClipRPC.call("config.set", { maxInputChars: 20000 }); } catch (e) {}
+      // autoImport 同样归位 true（Stage 2 autoImport）：中断残留 false 会让
+      // S1 及后续全部自动交付静默失败。
+      try { await ClipRPC.call("config.set", { maxInputChars: 20000, autoImport: true }); } catch (e) {}
       st().maxInputChars = 20000;
+      st().autoImport = true;
 
       // ---- S1：冷启动首击（剪贴板输入 → 点击“朗读” → onstart） ----
       report("need-text-1", {});
@@ -533,6 +536,71 @@
         saved: !!(cfg10b && cfg10b.maxInputChars === 20000)
       });
 
+      // ---- S11：自动导入开关（Stage 2 autoImport）：关闭后零事件零文本变更、
+      //      手动导入（按钮）仍可用、开启后恢复自动交付、开关状态持久化 ----
+      var rep11 = {};
+      var before11 = String(st().text || "");   // S10 收尾文本（EDITED-OK）
+      // ① 打开设置 → 开关预填 true → 关闭 → 保存 → config.get 确认落盘
+      clickAction("settings");
+      await sleep(200);
+      var ov11 = document.getElementById("settingsOverlay");
+      var ai11 = document.getElementById("inpAutoImport");
+      rep11.opened = !!(ov11 && ov11.classList.contains("open"));
+      rep11.prefillOn = !!(ai11 && ai11.checked);
+      if (ai11) ai11.checked = false;
+      clickAction("settings-save");
+      await sleep(400);
+      rep11.closedAfterSave = !!(ov11 && !ov11.classList.contains("open"));
+      var cfg11 = null;
+      try { cfg11 = await ClipRPC.call("config.get"); } catch (e) { cfg11 = null; }
+      rep11.savedOff = !!(cfg11 && cfg11.autoImport === false);
+      rep11.stateOff = st().autoImport === false;
+      report("autoimport-off", rep11);
+
+      // ② driver 见到标记后推送文本 A → 关闭态：1.2s 内零交付
+      //   （无 clipboard.changed 推进、文本不变——宿主侧读取计数由 driver 断言）
+      var seq11a = st().lastEventSeq || 0;
+      await sleep(1200);
+      rep11.aNotDelivered = (String(st().text || "") === before11) &&
+                            ((st().lastEventSeq || 0) === seq11a);
+
+      // ③ 点击「导入剪贴板」→ 手动路径不受开关影响，交付文本 A
+      clickAction("import");
+      var manOk11 = await waitFor(function () {
+        return String(st().text || "").indexOf("AIA-") === 0;
+      }, 8000, 100);
+      rep11.manualDelivered = manOk11;
+      report("autoimport-manual", rep11);
+
+      // ④ driver 见到标记后推送文本 B（仍关闭）→ 再次零交付，文本保持 A
+      var seq11b = st().lastEventSeq || 0;
+      var textAfterA = String(st().text || "");
+      await sleep(1200);
+      rep11.bNotDelivered = (String(st().text || "") === textAfterA) &&
+                            ((st().lastEventSeq || 0) === seq11b);
+      report("autoimport-still-off", rep11);
+
+      // ⑤ 重新打开设置 → 开关应仍为关闭（state 持久）→ 开回 true → 保存
+      clickAction("settings");
+      await sleep(200);
+      var ai11b = document.getElementById("inpAutoImport");
+      rep11.reopenOff = !!(ai11b && !ai11b.checked);
+      if (ai11b) ai11b.checked = true;
+      clickAction("settings-save");
+      await sleep(400);
+      var cfg11b = null;
+      try { cfg11b = await ClipRPC.call("config.get"); } catch (e) { cfg11b = null; }
+      rep11.savedOn = !!(cfg11b && cfg11b.autoImport === true);
+      rep11.stateOn = st().autoImport === true;
+      report("autoimport-on", rep11);
+
+      // ⑥ driver 见到标记后推送文本 C → 开启态：自动交付（恢复现状）
+      var cOk11 = await waitFor(function () {
+        return String(st().text || "").indexOf("AIC-") === 0;
+      }, 8000, 100);
+      rep11.cDelivered = cOk11;
+      report("autoimport-done", rep11);
+
       // ---- 完成 ----
       clickAction("stop");
       await sleep(300);
@@ -563,14 +631,17 @@
 
     injectScript("/js/rpc.js?token=" + token, function () {
       injectScript("/js/reader.js?token=" + token, function () {
-        injectScript("/js/app.js?token=" + token, function () {
-          log("ok", "产品脚本加载完成");
-          var btn = document.getElementById("btnStart");
-          btn.disabled = false;
-          btn.onclick = function () {
-            btn.disabled = true;
-            main();
-          };
+        // 产品加载链（index.html bootstrap 同序）：rpc → reader → import → app。
+        // 缺 import.js 会让 imp=null，导入按钮降级短路（S11 手动路径依赖）。
+        injectScript("/js/import.js?token=" + token, function () {
+          injectScript("/js/app.js?token=" + token, function () {
+            log("ok", "产品脚本加载完成");
+            var btn = document.getElementById("btnStart");
+            btn.disabled = false;
+            btn.onclick = function () {
+              btn.disabled = true;
+              main();
+            };
           // 无人值守门禁：测试页专用，非产品逻辑。speechSynthesis 需要真实用户
           // 手势（sticky user activation），脚本自动调用 main() 会得到 not-allowed。
           // 因此这里聚焦开始按钮并上报 start-ready，由外部驱动向 Edge 窗口发送
@@ -587,6 +658,7 @@
             if (Date.now() - tReady > 15000) return;
             setTimeout(announceReady, 100);
           })();
+          });
         });
       });
     });

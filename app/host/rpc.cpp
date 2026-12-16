@@ -91,6 +91,12 @@ static constexpr size_t kMaxImportText = 256 * 1024;  // 传输帧防御（正�
                                                        // 256KB 覆盖 50,000 字符 × 4 字节 UTF-8）
 
 static bool clipReadForImport(std::string& text, std::string& reason) {
+    // autoImport 观测点（设计 §2.1.1）：手动路径被触发即证明开关不影响 clip.read。
+    // 仅 testMode 写日志；计数在入口（本函数一旦调用就会触碰剪贴板）。
+    if (g_app.testMode) {
+        long long n = g_app.clipManualReads.fetch_add(1) + 1;
+        serverLog("CLIP_READ path=manual n=" + std::to_string(n));
+    }
     // 1) 打开探测 + 格式分类（区分空剪贴板与非文本格式）
     bool opened = false;
     for (int i = 0; i < 5 && !opened; ++i) {
@@ -263,6 +269,7 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
         r.set("timelyVoice", mj::Value::makeBool(cfg.timelyVoice));   // 需求 2.2：默认 false
         r.set("uiLang", mj::Value::makeString(cfg.uiLang));           // 界面语言："zh" | "en"
         r.set("maxInputChars", mj::Value::makeNumber(cfg.maxInputChars)); // 单次输入上限（默认 20000）
+        r.set("autoImport", mj::Value::makeBool(cfg.autoImport));       // 自动导入开关（默认 true）
         resp.set("result", r);
         return resp;
     }
@@ -294,6 +301,11 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
                     cfg.maxInputChars = static_cast<int>(n);
                 }
             }
+        }
+        // 自动导入开关：合并式写入——仅字面 bool 生效，缺字段保持原值（D2）
+        {
+            const mj::Value* ai = p->find("autoImport");
+            if (ai && ai->type == mj::Value::Bool) cfg.autoImport = ai->boolean;
         }
         bool ok = configSave(cfg);
         mj::Value r = mj::Value::makeObject();

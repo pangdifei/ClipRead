@@ -48,6 +48,9 @@
     // 2026-12 UI 整理：单次输入上限（config.json maxInputChars，1,000–50,000）。
     // 运行时权威值由 config.get 覆盖；兜底默认必须与 host kDefaultInputChars 一致。
     maxInputChars: 20000,
+    // Stage 2 autoImport：剪贴板自动导入开关（config.json autoImport，默认开）。
+    // 严格恢复：仅字面 false 关闭；缺字段/类型不符/config.get 失败 → true（D2 零迁移）
+    autoImport: true,
     // ---- Stage 2.3 §6：TTS Owner Lease（Host 权威，页面仅缓存）----
     // ---- Stage 2.3 §9.1 通道 A：连接三态（rpc.js 是状态所有者）----
     connState: "disconnected",  // ClipRPC.State 原值：disconnected/connecting/connected
@@ -110,6 +113,8 @@
       presetLabel: "快捷值",
       limitEtaLabel: "达到字符上限时的预计朗读时间",
       limitEtaNote: "根据当前语言和语速估算。实际时间会受文本内容、标点和停顿影响。",
+      autoImportLabel: "自动导入剪贴板",
+      autoImportNote: "关闭后，复制内容不会自动导入；可通过导入按钮、Ctrl+Shift+V 或直接粘贴到文本框导入。",
       save: "保存",
       cancel: "取消",
       invalidNumber: "请输入 1,000–50,000 之间的整数",
@@ -167,6 +172,8 @@
       presetLabel: "Presets",
       limitEtaLabel: "Estimated reading time at the character limit",
       limitEtaNote: "Estimated from the current language and speed. Actual time varies with content, punctuation and pauses.",
+      autoImportLabel: "Auto-import clipboard",
+      autoImportNote: "When off, copied text won't be imported automatically. Use the Import button, Ctrl+Shift+V, or paste directly into the editor.",
       save: "Save",
       cancel: "Cancel",
       invalidNumber: "Enter an integer between 1,000 and 50,000",
@@ -430,6 +437,14 @@
       '      <p class="settings-note">' + t("limitEtaNote") + '</p>' +
       '      <p class="settings-note">' + t("maxCharsHint") + '</p>' +
       '    </div>' +
+      // Stage 2 autoImport：自动导入开关（与上限区块同命运：随保存/丢弃）
+      '    <div class="settings-section">' +
+      '      <label class="settings-switch-row" for="inpAutoImport">' +
+      '        <input id="inpAutoImport" class="settings-switch" type="checkbox">' +
+      '        <span class="settings-label">' + t("autoImportLabel") + '</span>' +
+      '      </label>' +
+      '      <p class="settings-note">' + t("autoImportNote") + '</p>' +
+      '    </div>' +
       '    <div class="settings-actions">' +
       '      <button type="button" class="settings-btn secondary" data-action="settings-cancel">' + t("cancel") + '</button>' +
       '      <button type="button" class="settings-btn" data-action="settings-save">' + t("save") + '</button>' +
@@ -628,6 +643,9 @@
     var err = document.getElementById("settingsErr");
     if (err) err.textContent = "";
     syncSettingsControls(limitChars());
+    // 自动导入开关：每次打开从 state 重新预填（取消/Esc/遮罩丢弃靠这一步复位）
+    var ai = document.getElementById("inpAutoImport");
+    if (ai) ai.checked = state.autoImport;
     ov.classList.add("open");
     var inp = document.getElementById("inpMaxChars");
     if (inp) inp.focus();
@@ -646,9 +664,12 @@
       if (err) err.textContent = t("invalidNumber");
       return;                                   // 非法：提示、不落盘、不关闭
     }
+    var aiEl = document.getElementById("inpAutoImport");
+    var ai = aiEl ? !!aiEl.checked : state.autoImport;
     state.maxInputChars = v;
+    state.autoImport = ai;
     if (window.ClipRPC)
-      ClipRPC.call("config.set", { maxInputChars: v }).catch(function () {});
+      ClipRPC.call("config.set", { maxInputChars: v, autoImport: ai }).catch(function () {});
     closeSettings();
     // 重估状态栏与朗读可用性（降限 → 文本超限：保留文本、禁朗读，§2.5）
     updateView();
@@ -1358,6 +1379,9 @@
               Math.floor(cfg.maxInputChars) === cfg.maxInputChars &&
               cfg.maxInputChars >= 1000 && cfg.maxInputChars <= 50000)
             state.maxInputChars = cfg.maxInputChars;
+          // 自动导入开关：仅字面 false 关闭；缺失/类型不符/config.get 失败 → 默认开
+          if (cfg && typeof cfg.autoImport === "boolean")
+            state.autoImport = cfg.autoImport;
         }).catch(function () {}).then(function () {
           // 无论成败都标记配置已加载，解锁语言推导（E7：失败则按默认中文）
           state.configLoaded = true;
@@ -1387,11 +1411,16 @@
       }
       if (!data || typeof data.text !== "string" || data.text === "") return;
       var apply = true;
-      if (imp) {
+      if (imp && typeof data.requestId === "number") {
+        // 显式导入交付（定向、带 requestId）→ 导入状态机：请求关联、
+        // importOrder 顺序、幂等记账（Stage 2.3 §4.2 裁定 3/4）
         var d = imp.onDelivery(data, state.text);
         if (!d || !d.accept) return;      // 防御：非本页 requestId / 重复交付
         apply = !!d.apply;                // 内容相同 → 不增版本、不重复朗读
       } else if (data.text === state.text) {
+        // 自动导入广播（无 requestId；Stage 1 路径 + 裁定 D 页面侧内容比较）。
+        // 不得走 imp.onDelivery——它按 requestId 记账，无请求的广播会被
+        // not-issued 拒绝，导致产品页（必加载 import.js）自动导入失效。
         apply = false;
       }
       state.overLimitChars = 0;           // 正文交付到达 → 解除超限提示

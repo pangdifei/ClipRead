@@ -9,6 +9,7 @@
 #include <mutex>
 #include <map>
 #include <vector>
+#include <atomic>
 
 // Stage 2.3 §4.2 裁定 3：内存级交付对账条目（TTL 60s，不落盘，刷新自然清空）
 struct PendingDelivery {
@@ -53,6 +54,12 @@ struct AppContext {
     // 测试模式（--gestures 专用；产品模式恒 false）：
     // 允许白名单外的 test.event 方法，仅用于手势集成测试采集事件
     bool testMode = false;
+
+    // Stage 2 autoImport 测试观测点（设计 §2.1.1）：宿主剪贴板读取计数。
+    // 仅 testMode 下写 CLIP_READ 日志（不含内容）；产品模式仅原子自增、
+    // 零日志。S11 用差值证明「关闭时自动路径根本没碰剪贴板」。
+    std::atomic<long long> clipAutoReads{0};    // 自动监听路径（gate 通过后）
+    std::atomic<long long> clipManualReads{0};  // clip.read 手动导入路径
 };
 extern AppContext g_app;
 

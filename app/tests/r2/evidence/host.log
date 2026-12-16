@@ -1,111 +1,111 @@
-[11:18:31.451] SERVER listening on http://127.0.0.1:9108
-[11:18:32.578] HTTP GET /
-[11:18:32.872] HTTP GET /ws
-[11:18:32.874] WS_CONNECTED
-[11:18:33.674] HTTP GET /favicon.ico
-[11:18:33.674] HTTP GET /js/import.js
-[11:18:33.759] HTTP GET /ws
-[11:18:33.761] WS_CONNECTED
-[11:18:33.764] LEASE_GRANT epoch=1 conn=508 via=manual-free
-[11:18:33.770] LEASE_REVOKE epoch=2 conn=508 reason=voluntary
-[11:18:33.773] LEASE_GRANT epoch=3 conn=508 via=manual-free
-[11:18:33.775] LEASE_REVOKE epoch=4 conn=508 reason=voluntary
-[11:18:33.813] WS_CLOSED by peer
-[11:18:33.818] HTTP GET /ws
-[11:18:33.819] WS_CONNECTED
-[11:18:33.835] HTTP GET /ws
-[11:18:33.836] WS_CONNECTED
-[11:18:33.872] HTTP GET /ws
-[11:18:33.873] WS_CONNECTED
-[11:18:33.891] LEASE_GRANT epoch=5 conn=436 via=manual-free
-[11:18:33.894] LEASE_PREEMPT epoch=6 old=436 new=452
-[11:18:33.905] LEASE_GRANT epoch=7 conn=452 via=ack
-[11:18:33.923] LEASE_REVOKE epoch=8 conn=452 reason=voluntary
-[11:18:33.959] WS_CLOSED by peer
-[11:18:33.974] WS_CLOSED by peer
-[11:18:33.974] WS_CLOSED by peer
-[11:18:34.014] HTTP GET /ws
-[11:18:34.016] WS_CONNECTED
-[11:18:34.049] HTTP GET /ws
-[11:18:34.050] WS_CONNECTED
-[11:18:34.091] HTTP GET /ws
-[11:18:34.093] WS_CONNECTED
-[11:18:34.099] LEASE_GRANT epoch=9 conn=500 via=manual-free
-[11:18:34.102] LEASE_PREEMPT epoch=10 old=500 new=520
-[11:18:34.417] LEASE_FORCE_GRANT epoch=11 conn=520 reason=timeout
-[11:18:34.418] LEASE_GRANT epoch=11 conn=520 via=force-timeout
-[11:18:34.421] LEASE_REVOKE epoch=12 conn=520 reason=voluntary
-[11:18:34.425] WS_CLOSED by peer
-[11:18:34.426] WS_CLOSED by peer
-[11:18:34.426] WS_CLOSED by peer
-[11:18:34.431] HTTP GET /ws
-[11:18:34.432] WS_CONNECTED
-[11:18:34.450] HTTP GET /ws
-[11:18:34.451] WS_CONNECTED
-[11:18:34.465] HTTP GET /ws
-[11:18:34.466] WS_CONNECTED
-[11:18:34.469] LEASE_GRANT epoch=13 conn=476 via=manual-free
-[11:18:34.471] LEASE_PREEMPT epoch=14 old=476 new=528
-[11:18:34.472] LEASE_ACK_INVALID epoch=14 conn=436 expectConn=476 expectEpoch=14
-[11:18:34.474] LEASE_ACK_INVALID epoch=1013 conn=476 expectConn=476 expectEpoch=14
-[11:18:34.477] LEASE_GRANT epoch=15 conn=528 via=ack
-[11:18:34.478] LEASE_REVOKE epoch=16 conn=528 reason=voluntary
-[11:18:34.483] WS_CLOSED by peer
-[11:18:34.483] WS_CLOSED by peer
-[11:18:34.484] WS_CLOSED by peer
-[11:18:34.489] HTTP GET /ws
-[11:18:34.490] WS_CONNECTED
-[11:18:34.512] HTTP GET /ws
-[11:18:34.513] WS_CONNECTED
-[11:18:34.516] LEASE_GRANT epoch=17 conn=512 via=manual-free
-[11:18:34.519] LEASE_RELEASE_NOOP epoch=17 conn=544 holder=512 cur=17
-[11:18:34.521] LEASE_REVOKE epoch=18 conn=512 reason=voluntary
-[11:18:34.525] WS_CLOSED by peer
-[11:18:34.525] WS_CLOSED by peer
-[11:18:34.530] HTTP GET /ws
-[11:18:34.531] WS_CONNECTED
-[11:18:34.559] HTTP GET /ws
-[11:18:34.560] WS_CONNECTED
-[11:18:34.563] LEASE_GRANT epoch=19 conn=552 via=manual-free
-[11:18:34.565] WS_CLOSED by peer
-[11:18:34.566] LEASE_REVOKE epoch=20 conn=552 reason=disconnected
-[11:18:34.568] LEASE_GRANT epoch=21 conn=548 via=auto-free
-[11:18:34.570] LEASE_REVOKE epoch=22 conn=548 reason=voluntary
-[11:18:34.575] WS_CLOSED by peer
-[11:18:34.580] HTTP GET /ws
-[11:18:34.582] WS_CONNECTED
-[11:18:34.595] HTTP GET /ws
-[11:18:34.597] WS_CONNECTED
-[11:18:34.600] LEASE_GRANT epoch=23 conn=556 via=manual-free
-[11:18:34.602] LEASE_PREEMPT epoch=24 old=556 new=512
-[11:18:34.603] WS_CLOSED by peer
-[11:18:34.604] LEASE_FORCE_GRANT epoch=25 conn=512 reason=disconnect
-[11:18:34.605] LEASE_GRANT epoch=25 conn=512 via=force-disconnect
-[11:18:34.607] LEASE_REVOKE epoch=26 conn=512 reason=voluntary
-[11:18:34.611] WS_CLOSED by peer
-[11:18:34.616] HTTP GET /ws
-[11:18:34.617] WS_CONNECTED
-[11:18:34.622] CLIP_READ rid=1 delay=0 hold=1 -> ok len=9 seq=27
-[11:18:34.624] WS_CLOSED by peer
-[11:18:34.638] HTTP GET /ws
-[11:18:34.639] WS_CONNECTED
-[11:18:34.654] HTTP GET /ws
-[11:18:34.655] WS_CONNECTED
-[11:18:35.499] WS_CLOSED by peer
-[11:18:35.500] WS_CLOSED by peer
-[11:18:35.504] HTTP GET /ws
-[11:18:35.505] WS_CONNECTED
-[11:18:35.514] CLIP_READ rid=5001 -> too-long chars=20001 limit=20000
-[11:18:36.487] CLIP_READ rid=5002 delay=0 hold=1 -> ok len=20000 seq=28
-[11:18:36.490] WS_CLOSED by peer
-[11:18:36.494] HTTP GET /ws
-[11:18:36.495] WS_CONNECTED
-[11:18:36.498] CLIP_READ rid=1 delay=0 hold=0 -> ok len=9 seq=29
-[11:18:36.500] CLIP_READ rid=2 delay=0 hold=0 -> ok len=9 seq=30
-[11:18:36.913] WS_CLOSED by peer
-[11:18:36.920] HTTP GET /ws
-[11:18:36.922] WS_CONNECTED
-[11:18:41.427] CLIP_READ rid=1 delay=4500 hold=0 -> ok len=12 seq=31
-[11:18:41.428] CLIP_READ rid=2 delay=0 hold=0 -> ok len=11 seq=32
-[11:18:41.431] WS_CLOSED by peer
-[11:18:42.080] WS_CLOSED (eof/protocol)
+[13:29:48.634] SERVER listening on http://127.0.0.1:12273
+[13:29:49.892] HTTP GET /
+[13:29:50.262] HTTP GET /ws
+[13:29:50.263] WS_CONNECTED
+[13:29:50.932] HTTP GET /js/import.js
+[13:29:51.002] HTTP GET /favicon.ico
+[13:29:51.003] HTTP GET /ws
+[13:29:51.004] WS_CONNECTED
+[13:29:51.009] LEASE_GRANT epoch=1 conn=516 via=manual-free
+[13:29:51.011] LEASE_REVOKE epoch=2 conn=516 reason=voluntary
+[13:29:51.013] LEASE_GRANT epoch=3 conn=516 via=manual-free
+[13:29:51.015] LEASE_REVOKE epoch=4 conn=516 reason=voluntary
+[13:29:51.045] WS_CLOSED by peer
+[13:29:51.049] HTTP GET /ws
+[13:29:51.051] WS_CONNECTED
+[13:29:51.095] HTTP GET /ws
+[13:29:51.096] WS_CONNECTED
+[13:29:51.124] HTTP GET /ws
+[13:29:51.125] WS_CONNECTED
+[13:29:51.151] LEASE_GRANT epoch=5 conn=536 via=manual-free
+[13:29:51.169] LEASE_PREEMPT epoch=6 old=536 new=512
+[13:29:51.181] LEASE_GRANT epoch=7 conn=512 via=ack
+[13:29:51.205] LEASE_REVOKE epoch=8 conn=512 reason=voluntary
+[13:29:51.208] WS_CLOSED by peer
+[13:29:51.208] WS_CLOSED by peer
+[13:29:51.209] WS_CLOSED by peer
+[13:29:51.245] HTTP GET /ws
+[13:29:51.247] WS_CONNECTED
+[13:29:51.294] HTTP GET /ws
+[13:29:51.296] WS_CONNECTED
+[13:29:51.315] HTTP GET /ws
+[13:29:51.316] WS_CONNECTED
+[13:29:51.336] LEASE_GRANT epoch=9 conn=540 via=manual-free
+[13:29:51.343] LEASE_PREEMPT epoch=10 old=540 new=464
+[13:29:51.645] LEASE_FORCE_GRANT epoch=11 conn=464 reason=timeout
+[13:29:51.646] LEASE_GRANT epoch=11 conn=464 via=force-timeout
+[13:29:51.649] LEASE_REVOKE epoch=12 conn=464 reason=voluntary
+[13:29:51.654] WS_CLOSED by peer
+[13:29:51.654] WS_CLOSED by peer
+[13:29:51.655] WS_CLOSED by peer
+[13:29:51.659] HTTP GET /ws
+[13:29:51.660] WS_CONNECTED
+[13:29:51.678] HTTP GET /ws
+[13:29:51.679] WS_CONNECTED
+[13:29:51.693] HTTP GET /ws
+[13:29:51.694] WS_CONNECTED
+[13:29:51.697] LEASE_GRANT epoch=13 conn=508 via=manual-free
+[13:29:51.699] LEASE_PREEMPT epoch=14 old=508 new=504
+[13:29:51.700] LEASE_ACK_INVALID epoch=14 conn=556 expectConn=508 expectEpoch=14
+[13:29:51.702] LEASE_ACK_INVALID epoch=1013 conn=508 expectConn=508 expectEpoch=14
+[13:29:51.704] LEASE_GRANT epoch=15 conn=504 via=ack
+[13:29:51.705] LEASE_REVOKE epoch=16 conn=504 reason=voluntary
+[13:29:51.711] WS_CLOSED by peer
+[13:29:51.711] WS_CLOSED by peer
+[13:29:51.712] WS_CLOSED by peer
+[13:29:51.717] HTTP GET /ws
+[13:29:51.718] WS_CONNECTED
+[13:29:51.742] HTTP GET /ws
+[13:29:51.744] WS_CONNECTED
+[13:29:51.747] LEASE_GRANT epoch=17 conn=540 via=manual-free
+[13:29:51.749] LEASE_RELEASE_NOOP epoch=17 conn=344 holder=540 cur=17
+[13:29:51.751] LEASE_REVOKE epoch=18 conn=540 reason=voluntary
+[13:29:51.755] WS_CLOSED by peer
+[13:29:51.756] WS_CLOSED by peer
+[13:29:51.760] HTTP GET /ws
+[13:29:51.761] WS_CONNECTED
+[13:29:51.789] HTTP GET /ws
+[13:29:51.790] WS_CONNECTED
+[13:29:51.793] LEASE_GRANT epoch=19 conn=540 via=manual-free
+[13:29:51.795] WS_CLOSED by peer
+[13:29:51.796] LEASE_REVOKE epoch=20 conn=540 reason=disconnected
+[13:29:51.798] LEASE_GRANT epoch=21 conn=520 via=auto-free
+[13:29:51.800] LEASE_REVOKE epoch=22 conn=520 reason=voluntary
+[13:29:51.805] WS_CLOSED by peer
+[13:29:51.809] HTTP GET /ws
+[13:29:51.810] WS_CONNECTED
+[13:29:51.837] HTTP GET /ws
+[13:29:51.838] WS_CONNECTED
+[13:29:51.841] LEASE_GRANT epoch=23 conn=460 via=manual-free
+[13:29:51.842] LEASE_PREEMPT epoch=24 old=460 new=560
+[13:29:51.844] WS_CLOSED by peer
+[13:29:51.844] LEASE_FORCE_GRANT epoch=25 conn=560 reason=disconnect
+[13:29:51.845] LEASE_GRANT epoch=25 conn=560 via=force-disconnect
+[13:29:51.847] LEASE_REVOKE epoch=26 conn=560 reason=voluntary
+[13:29:51.852] WS_CLOSED by peer
+[13:29:51.857] HTTP GET /ws
+[13:29:51.858] WS_CONNECTED
+[13:29:51.862] CLIP_READ rid=1 delay=0 hold=1 -> ok len=9 seq=27
+[13:29:51.864] WS_CLOSED by peer
+[13:29:51.885] HTTP GET /ws
+[13:29:51.886] WS_CONNECTED
+[13:29:51.900] HTTP GET /ws
+[13:29:51.901] WS_CONNECTED
+[13:29:53.499] WS_CLOSED by peer
+[13:29:53.500] WS_CLOSED by peer
+[13:29:53.505] HTTP GET /ws
+[13:29:53.506] WS_CONNECTED
+[13:29:53.512] CLIP_READ rid=5001 -> too-long chars=20001 limit=20000
+[13:29:54.495] CLIP_READ rid=5002 delay=0 hold=1 -> ok len=20000 seq=28
+[13:29:54.499] WS_CLOSED by peer
+[13:29:54.503] HTTP GET /ws
+[13:29:54.505] WS_CONNECTED
+[13:29:54.508] CLIP_READ rid=1 delay=0 hold=0 -> ok len=9 seq=29
+[13:29:54.510] CLIP_READ rid=2 delay=0 hold=0 -> ok len=9 seq=30
+[13:29:54.940] WS_CLOSED by peer
+[13:29:54.952] HTTP GET /ws
+[13:29:54.953] WS_CONNECTED
+[13:29:59.463] CLIP_READ rid=1 delay=4500 hold=0 -> ok len=12 seq=31
+[13:29:59.464] CLIP_READ rid=2 delay=0 hold=0 -> ok len=11 seq=32
+[13:29:59.468] WS_CLOSED by peer
+[13:30:00.287] WS_CLOSED (eof/protocol)

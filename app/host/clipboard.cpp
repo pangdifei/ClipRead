@@ -94,6 +94,25 @@ bool clipboardReadText(std::string& outText, size_t maxBytes) {
 // 剪贴板事件处理
 // ---------------------------------------------------------------------------
 static void handleClipboardUpdate() {
+    // Stage 2 autoImport gate（设计 §2.2，D3/D7）：先配置、后剪贴板。
+    //   关闭 → 零剪贴板读取、零状态变更、零事件（隐私：不碰系统剪贴板）；
+    //   文件级解析失败 → 单点 fail-closed（只收紧本路径；configLoad 返回
+    //   语义与其调用方一律不变，D7 作用域限定）。
+    // 配置现读在锁外做文件 I/O（与原上限判定同位）。
+    AppConfig limCfg;
+    if (!configLoad(limCfg)) {
+        serverLog("CLIP_UPDATE config-error gate=fail-closed");
+        return;
+    }
+    if (!limCfg.autoImport) return;   // 关：等效无监听（D3 语义 gate）
+
+    // autoImport 观测点（设计 §2.1.1）：gate 通过后、首次触碰剪贴板前计数；
+    // 仅 testMode 写日志（产品模式零日志，验收 12）。
+    if (g_app.testMode) {
+        long long n = g_app.clipAutoReads.fetch_add(1) + 1;
+        serverLog("CLIP_READ path=auto n=" + std::to_string(n));
+    }
+
     std::string text;
     // 读取系统剪贴板（上限 1MB）
     if (!clipboardReadText(text, 1024 * 1024)) {
@@ -109,8 +128,7 @@ static void handleClipboardUpdate() {
     std::string preview;
     bool tooLong = false;
     size_t chars = utf8Length(text);   // 码点数（超限判定与事件上报共用）
-    AppConfig limCfg;
-    configLoad(limCfg);                // 运行时上限（配置现读；在锁外做文件 I/O）
+    // limCfg 已在 gate 处现读（含 maxInputChars 上限），此处复用
 
     {
         std::lock_guard<std::mutex> lk(g_app.clipMu);

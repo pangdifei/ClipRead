@@ -400,6 +400,22 @@ h3 {
   margin: 4px 0 0;
   line-height: 1.6;
 }
+/* Stage 2 autoImport：自动导入开关行（整行 label 可点击） */
+.settings-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  margin-bottom: 4px;
+}
+.settings-switch-row .settings-label { margin-bottom: 0; }
+.settings-switch {
+  width: 16px;
+  height: 16px;
+  accent-color: #2f6fed;
+  cursor: pointer;
+  flex: none;
+}
 .settings-actions {
   display: flex;
   justify-content: flex-end;
