@@ -167,6 +167,19 @@ test("确定性（验收 4）：相同输入与设置始终产生相同结果", 
   eq(d2, d1, "D 核心回归 两次调用结果不同");
 });
 
+test("URL 过滤 stripUrls", () => {
+  eq(
+    normalize("请访问 https://example.com/path?query=1 获取详情。", { stripUrls: true }),
+    "请访问 获取详情。",
+    "基础 URL 移除"
+  );
+  eq(
+    normalize("访问 www.example.com 或 http://test.org 了解更多。", { stripUrls: true }),
+    "访问 或 了解更多。",
+    "www 及 http 移除"
+  );
+});
+
 test("D12-a 非字符串输入一律抛错（验收 5：不返回半净化文本）", () => {
   assert.throws(() => normalize(null, {}), TypeError, "null 应抛 TypeError");
   assert.throws(() => normalize(undefined, {}), TypeError, "undefined 应抛 TypeError");

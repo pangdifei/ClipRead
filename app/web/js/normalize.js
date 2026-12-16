@@ -395,9 +395,20 @@
     return joinBlocks(blocks);
   }
 
+  // ------------------------------------------------------------- 步骤二：URL 过滤（stripUrls）---
+  // 识别 https?:// 或 www. 开头的 URL 并安全移除，不误删普通文本点号斜杠
+  function stripUrls(text) {
+    if (!text) return "";
+    // URL 正则：匹配 http(s):// 或 www. 开头，至空白字符或常见边界结尾
+    // 同时兼顾周围标点保护
+    var urlRegex = /\b(?:https?:\/\/|www\.)[^\s<>"'`]+[^\s`!()\[\]{};:'\".,<>?«»“”‘’]/gi;
+    return text.replace(urlRegex, "").replace(/[ \t]{2,}/g, " ");
+  }
+
   // ------------------------------------------------------------- 对外入口 ---
   // normalize(text, opts) → string（同步纯函数，D11）
   //   opts.stripMarkdown：Markdown 子集开关（默认关闭）
+  //   opts.stripUrls：URL 过滤开关（默认关闭）
   //   失败语义（D12）：任何异常一律向上抛出 —— 由调用方拒绝本次输入、
   //   保留旧文本；本函数在任何路径下都不会返回部分（半净化）结果。
   function normalize(text, opts) {
@@ -408,6 +419,7 @@
     try {
       var out = basicClean(text);
       if (opts.stripMarkdown) out = stripMarkdown(out);
+      if (opts.stripUrls) out = stripUrls(out);
       return out;
     } catch (err) {
       throw err;
