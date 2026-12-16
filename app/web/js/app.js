@@ -52,7 +52,8 @@
     // 严格恢复：仅字面 false 关闭；缺字段/类型不符/config.get 失败 → true（D2 零迁移）
     autoImport: true,
     // Stage 2+（D6）：stripMarkdown 开关，bool 默认 false；基础字符净化固定开启、
-    // 不进配置（D15）。config 严格恢复与设置界面属第三批——本步只接统一入口读取。
+    // 不进配置（D15）。config 严格恢复与设置界面属第三批。
+    // 严格恢复：仅字面 true 开启；缺字段/类型不符/config.get 失败 → false（D6 默认关）
     stripMarkdown: false,
     // ---- Stage 2.3 §6：TTS Owner Lease（Host 权威，页面仅缓存）----
     // ---- Stage 2.3 §9.1 通道 A：连接三态（rpc.js 是状态所有者）----
