@@ -85,7 +85,7 @@ stage0/ stage01/  冻结的历史基线
 - **2026-12 输入规模**（字符计数 / 时长预估 / 20,000 字符超限拒绝）已交付：四道门禁全绿（clip 18/18、part4 22/22、r2 25/25、autoplay 14/14）
 - **2026-12 自动导入开关**（主窗口「文本自动处理」区可关自动导入；关闭后宿主零剪贴板读取，导入按钮 / `Ctrl+Shift+V` / 直接粘贴 / 拖放仍可用）已交付
 - **2026-12 文本自动处理（Stage A）**：主窗口「自动导入剪裁版 / 过滤 Markdown 符号 / 过滤 URL」三开关（后两者默认关、独立持久化）+ 基础净化说明行；`config.get` 迟到响应不覆盖用户已切换字段（逐字段操作标记）；`stripUrls` 边界修复见 `docs/STAGE-2-PLUS-URL-FILTER-DESIGN.md`；**已正式验收通过（基线 `cbaee72`）**，五道门禁全绿（unit：normalize 65/65 + reader 8/8 + import-fail 6/6、part4 48/48、clip 18/18、r2 25/25、autoplay 14/14）
-- **读完当前段再接收（autoLock）**：仅设计评审稿，未实现（`docs/STAGE-2-PLUS-AUTO-LOCK-DESIGN.md`）
+- **读完当前段再接收（autoLock）**：设计 R1.2 已通过并冻结为实现依据（基线 `bf743c9`；R1.1 历史版本 `125219f`）；实现尚未授权、未编码，工作区 `autoLock: false` 仅为未提交 WIP 占位；设计稿见 `docs/STAGE-2-PLUS-AUTO-LOCK-DESIGN.md`
 - 详细阶段计划见 `docs/STAGE-2-PLAN.md`
 
 ---
@@ -171,5 +171,5 @@ stage0/ stage01/  frozen historical baselines
 - **2026-12 input scale** (char count / reading-time estimate / 20,000-char over-limit rejection) shipped: all four gates green (clip 18/18, part4 22/22, r2 25/25, autoplay 14/14)
 - **2026-12 auto-import switch** (can be turned off in the main window's Text auto-processing panel; while off the host performs **zero clipboard reads** — the Import button, Ctrl+Shift+V, a direct paste and a drop still work) shipped
 - **2026-12 text auto-processing (Stage A)**: three main-window switches (auto-import, Filter Markdown symbols, Filter URLs — the two filters default off and persist independently) plus a non-interactive basic-cleanup note; a late `config.get` response cannot overwrite fields the user already toggled (per-field touched marks); `stripUrls` boundary fixes in `docs/STAGE-2-PLUS-URL-FILTER-DESIGN.md`; **formally accepted (baseline `cbaee72`)**, all five gates green (unit: normalize 65/65 + reader 8/8 + import-fail 6/6, part4 48/48, clip 18/18, r2 25/25, autoplay 14/14)
-- **Finish current passage first (autoLock)**: design review draft only, not implemented (`docs/STAGE-2-PLUS-AUTO-LOCK-DESIGN.md`)
+- **Finish current passage first (autoLock)**: design R1.2 approved and frozen as the implementation basis (baseline `bf743c9`; R1.1 history `125219f`); implementation not yet authorized and not coded; the working-tree `autoLock: false` is an uncommitted WIP placeholder only; design in `docs/STAGE-2-PLUS-AUTO-LOCK-DESIGN.md`
 - See `docs/STAGE-2-PLAN.md` for the full stage plan
