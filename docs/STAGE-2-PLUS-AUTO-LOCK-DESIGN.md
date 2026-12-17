@@ -1,6 +1,6 @@
 # Stage 2.x — 读完当前段再接收（autoLock）状态机设计稿 R1.2
 
-状态：**设计定稿 R1.2（仅设计，未编码）；Q1–Q6 已裁定；已按 R1.1 正式复审「有条件通过」完成三项修订；待最终设计验收；实现需另行授权**
+状态：**设计定稿 R1.2（仅设计，未编码）；Q1–Q6 已裁定；已按 R1.1 正式复审「有条件通过」完成三项修订；最终设计验收通过，已冻结为实现依据（基线 `bf743c9`，本行仅同步状态、设计内容未变）；实现需另行授权**
 来源：Stage A 之后的追加需求（`autoLock`，配置标签「读完当前段再接收」）；R1 评审裁定；R1.1 复审修订要求
 前置：`STAGE-2-PLUS-TEXT-NORMALIZATION-DESIGN.md`（统一入口 `processIncomingText` 与四入口）、
 `STAGE-2-AUTO-IMPORT-MODE-DESIGN.md`（`autoImport` 语义）、`STAGE-2-AUTO-READ-DESIGN.md`（及时语音）
