@@ -145,6 +145,10 @@ $textBig   = "BIG-$runId "   + ("F" * 7987)   # exactly 8,000 chars
 $textAiA = "AIA-$runId off-window clipboard text A"
 $textAiB = "AIB-$runId off-window clipboard text B"
 $textAiC = "AIC-$runId on-window clipboard text C"
+# Stage A (S13): filter samples; fixture asserts MANUAL-/AUTO- prefixes, and that
+# Markdown/URL markers are stripped while plain words remain.
+$textStageAManual = "MANUAL-$runId **bold** text https://example.com/manual"
+$textStageAAuto   = "AUTO-$runId **bold** https://example.com/auto"
 
 # ---------- 5. launch host --readertest ----------
 if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
@@ -280,6 +284,17 @@ try {
       Write-Output ("S11 snapshot@on: auto=" + $script:snapAuto2 + " manual=" + $script:snapMan2)
       $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textAiC -HoldMs 30 2>&1
       Write-Output ("autoimport C helper: " + ($out -join " "))
+    }
+    "stagea-manual-arm" = {
+      # S13: autoImport is off -> host ignores the update; the fixture then
+      # clicks Import so clip.read (manual delivery) fetches this filtered text.
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textStageAManual -HoldMs 30 2>&1
+      Write-Output ("stagea manual helper: " + ($out -join " "))
+    }
+    "stagea-push-both-arm" = {
+      # S13: autoImport back on, both filters on -> automatic broadcast path.
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textStageAAuto -HoldMs 30 2>&1
+      Write-Output ("stagea auto helper: " + ($out -join " "))
     }
   }
   $done = @{}
@@ -445,10 +460,11 @@ Check "S10 restore 20,000: status normal, reading enabled, persisted" `
   ($ev -and $ev.state -eq "normal" -and $ev.countOk -eq $true -and $ev.playEnabled -eq $true -and `
    $ev.saved -eq $true) ($ev | ConvertTo-Json -Compress)
 
-# ---- S11: auto-import gate (Stage 2 autoImport) ----
+# ---- S11: auto-import gate (Stage 2 autoImport; Stage A moved to main window) ----
 $ev = Get-Ev "autoimport-off"
-Check "S11 off: dialog prefill on, saved off, state off, closed" `
-  ($ev -and $ev.opened -eq $true -and $ev.prefillOn -eq $true -and $ev.closedAfterSave -eq $true -and `
+Check "S11 off: main switch prefill on, toggled off, persisted, no dialog switch" `
+  ($ev -and $ev.mainSwitchVisible -eq $true -and $ev.prefillOn -eq $true -and `
+   $ev.notInDialog -eq $true -and $ev.toggledOff -eq $true -and `
    $ev.savedOff -eq $true -and $ev.stateOff -eq $true) ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "autoimport-manual"
@@ -461,13 +477,51 @@ Check "S11 off: push B not delivered, text stays A" `
   ($ev -and $ev.bNotDelivered -eq $true) ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "autoimport-on"
-Check "S11 on: reopen shows off, saved on, state on" `
+Check "S11 on: reopen shows off, toggled on, persisted, state on" `
   ($ev -and $ev.reopenOff -eq $true -and $ev.savedOn -eq $true -and $ev.stateOn -eq $true) `
   ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "autoimport-done"
 Check "S11 on: push C auto-delivered" `
   ($ev -and $ev.cDelivered -eq $true) ($ev | ConvertTo-Json -Compress)
+
+# ---- S13: Stage A main-window text-processing switches + filters ----
+$ev = Get-Ev "stagea-layout"
+Check "S13 layout: 3 switches in main window, filters default off, basic-clean note has no switch" `
+  ($ev -and $ev.panelVisible -eq $true -and $ev.threeSwitches -eq $true -and `
+   $ev.notInSettings -eq $true -and $ev.defaults -eq $true -and `
+   $ev.basicNoteNoSwitch -eq $true -and $ev.cfgDefaults -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagea-off-paste-drop"
+Check "S13 autoImport off: paste/drop still work; basic cleanup always on; raw drop unchanged when filters off" `
+  ($ev -and $ev.autoOffClicked -eq $true -and $ev.basicCleanAlways -eq $true -and `
+   $ev.dropRawUnchanged -eq $true -and $ev.stillAutoOff -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagea-filters-on"
+Check "S13 filters persist independently; paste/drop filtered while autoImport stays off" `
+  ($ev -and $ev.mdOnly -eq $true -and $ev.mdOnlyFiltered -eq $true -and $ev.both -eq $true -and `
+   $ev.pasteFiltered -eq $true -and $ev.dropFiltered -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagea-manual"
+Check "S13 manual import filtered with autoImport off; textarea/state synced" `
+  ($ev -and $ev.delivered -eq $true -and $ev.filtered -eq $true -and `
+   $ev.syncTextarea -eq $true -and $ev.autoStillOff -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagea-auto"
+Check "S13 auto broadcast filtered; textarea, count, and reading text all synced" `
+  ($ev -and $ev.autoOnAgain -eq $true -and $ev.delivered -eq $true -and `
+   $ev.filtered -eq $true -and $ev.textareaSync -eq $true -and `
+   $ev.countSync -eq $true -and $ev.readingSync -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagea-restore"
+Check "S13 restore: filters toggled off and persisted; autoImport remains on" `
+  ($ev -and $ev.mdOff -eq $true -and $ev.urlsOff -eq $true -and $ev.persisted -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
 
 # Host-side privacy evidence (design 2.1.1): CLIP_READ counters from host.log.
 $finalAuto = Get-ClipReadN "auto"
@@ -478,9 +532,9 @@ Check "S11 host: zero auto clipboard reads across off window (A+B pushes)" `
 Check "S11 host: auto reads resumed after re-enable (C push)" `
   ($script:snapAuto2 -ge 0 -and $finalAuto -gt $script:snapAuto2) `
   ("snap2=" + $script:snapAuto2 + " final=" + $finalAuto)
-Check "S11 host: exactly one manual read (import of A), none after" `
+Check "S11 host: exactly one manual read in S11 off window; S13 adds exactly one more" `
   ($script:snapMan1 -ge 0 -and $script:snapMan2 -eq ($script:snapMan1 + 1) -and `
-   $finalMan -eq $script:snapMan2) `
+   $finalMan -eq ($script:snapMan2 + 1)) `
   ("man1=" + $script:snapMan1 + " man2=" + $script:snapMan2 + " final=" + $finalMan)
 
 $ev = Get-Ev "done"

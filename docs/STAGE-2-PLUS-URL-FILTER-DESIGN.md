@@ -1,6 +1,6 @@
 # Stage 2.x — URL 过滤（stripUrls）设计裁定 R1
 
-状态：**代码级复审 `1b62e2c` 后的修订稿；纯函数层已按本稿实现（`stripUrls` 修复 + 单测）；配置/UI 与四入口接入见 Stage A 提交**
+状态：**代码级复审 `1b62e2c` 后的修订稿；纯函数层已按本稿实现（`stripUrls` 修复 + 单测），Stage A 已接入配置/UI 与四入口；待代码级复审**
 来源：`1b62e2c`（URL 过滤初版）复审意见
 前置：`STAGE-2-PLUS-TEXT-NORMALIZATION-DESIGN.md` R1.2（基础净化、`stripMarkdown`、四入口管线）
 

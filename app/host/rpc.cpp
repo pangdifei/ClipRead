@@ -270,6 +270,8 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
         r.set("uiLang", mj::Value::makeString(cfg.uiLang));           // 界面语言："zh" | "en"
         r.set("maxInputChars", mj::Value::makeNumber(cfg.maxInputChars)); // 单次输入上限（默认 20000）
         r.set("autoImport", mj::Value::makeBool(cfg.autoImport));       // 自动导入开关（默认 true）
+        r.set("stripMarkdown", mj::Value::makeBool(cfg.stripMarkdown)); // Markdown 符号过滤（默认 false）
+        r.set("stripUrls", mj::Value::makeBool(cfg.stripUrls));         // URL 过滤（默认 false）
         resp.set("result", r);
         return resp;
     }
@@ -306,6 +308,13 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
         {
             const mj::Value* ai = p->find("autoImport");
             if (ai && ai->type == mj::Value::Bool) cfg.autoImport = ai->boolean;
+        }
+        // Stage 2.x 文本过滤：合并式写入——仅字面 bool 生效，缺字段保持原值
+        {
+            const mj::Value* sm = p->find("stripMarkdown");
+            if (sm && sm->type == mj::Value::Bool) cfg.stripMarkdown = sm->boolean;
+            const mj::Value* su = p->find("stripUrls");
+            if (su && su->type == mj::Value::Bool) cfg.stripUrls = su->boolean;
         }
         bool ok = configSave(cfg);
         mj::Value r = mj::Value::makeObject();

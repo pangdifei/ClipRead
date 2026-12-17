@@ -115,8 +115,10 @@
 
       // autoImport 归一化（Stage 2 autoImport）：防中断残留 false——本门禁
       // 依赖剪贴板自动交付（C1 风暴等全部走监听路径）。合并式写入不动其他字段。
-      try { await ClipRPC.call("config.set", { autoImport: true }); } catch (e) {}
+      try { await ClipRPC.call("config.set", { autoImport: true, stripMarkdown: false, stripUrls: false }); } catch (e) {}
       st().autoImport = true;
+      st().stripMarkdown = false;
+      st().stripUrls = false;
 
       // ---- C1 事件风暴：A/B/C 快速复制，最终只保留 C ----
       report("storm-arm", {});

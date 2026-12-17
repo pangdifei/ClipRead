@@ -712,7 +712,7 @@
     await loadImportModule();
     // autoImport 归一化（Stage 2 autoImport）：防上一次中断的 part4 运行把
     // config 残留成 false——本门禁的文本推送场景全部依赖自动交付路径。
-    var ab = await M.call("config.set", { autoImport: true }, 2000);
+    var ab = await M.call("config.set", { autoImport: true, stripMarkdown: false, stripUrls: false }, 2000);
     require(ab && ab.ok !== false, "config.set autoImport baseline failed: " + JSON.stringify(ab));
     setState("运行 Lease 协议场景…");
     await scenarioT13();

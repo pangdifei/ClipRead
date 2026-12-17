@@ -12,7 +12,8 @@ ClipRead 是一个 Windows 桌面小工具：你复制一段文字，它立刻�
 
 ### 功能
 
-- **剪贴板输入**：复制文本自动载入并可朗读；空文本、图片、非文本内容一律不动作；连续相同文本去重不重复朗读；可在设置中关闭**自动导入**——关闭后复制不再改动文本，改由导入按钮、`Ctrl+Shift+V` 或直接粘贴进入
+- **剪贴板输入**：复制文本自动载入并可朗读；空文本、图片、非文本内容一律不动作；连续相同文本去重不重复朗读；主窗口「文本自动处理」区可关闭**自动导入剪裁版**（默认开）——关闭后复制不再改动文本，改由导入按钮、`Ctrl+Shift+V`、直接粘贴或拖放进入
+- **文本自动处理**（Stage 2+，主窗口三开关 + 基础净化说明行）：**过滤 Markdown 符号**与**过滤 URL** 两个独立开关（默认关、独立持久化、合并式写入，仅影响之后的输入，不改写编辑框或朗读中的当前文本）；基础字符净化（BOM、零宽字符、控制字符）始终开启，以不可交互说明行呈现而非假开关；四个入口（自动广播、手动导入、粘贴、拖放）统一走同一净化管线；URL 过滤边界裁定见 `docs/STAGE-2-PLUS-URL-FILTER-DESIGN.md`
 - **输入规模状态栏 + 设置**（2026-12）：编辑框下方**单行**显示字符计数 `1,286 / 20,000 字符` 与预计朗读时间 `约 N 分钟`（中文约 275 字/分、英文约 165 词/分，混合文本两者相加；免责声明降为悬浮提示），朗读中右侧切换为 `第 12 / 48 句` 与细进度条；标题栏「设置」弹窗可调整**单次输入上限（1,000–50,000，默认 20,000，持久化）**——滑杆 + 数值双控件、快捷值档位，并实时联动显示「达到字符上限时的预计朗读时间」（按当前语言与语速换算）。粘贴 / 自动导入 / 快捷键导入任一路径超限时整体拒绝，状态栏显示 `23,000 / 20,000 字符`、`超出 3,000 字符` 与保留原文说明——**绝不截断、原有文本保持不变**
 - **逐句朗读**：中英文标点断句，支持暂停 / 继续 / 停止，语速 0.5x–2.0x
 - **语音选择**：语言单选（中文 / English）→ 按 `zh-*` / `en-*` 前缀两级筛选动态语音列表，保留全部地区变体
@@ -82,7 +83,8 @@ stage0/ stage01/  冻结的历史基线
 - **Stage 0 / 0.1 / 1** 已冻结：`v0.1-stage1-freeze`（安全基线 + 阅读与语音层 + 两套测试）
 - **Stage 2 需求 1**（语音两级筛选）已交付；**2.1** 可行性实验（sticky activation，H1）已完成；**2.2** 设计文档就绪；**2.3** 自动朗读（Lease + 导入协议）已交付
 - **2026-12 输入规模**（字符计数 / 时长预估 / 20,000 字符超限拒绝）已交付：四道门禁全绿（clip 18/18、part4 22/22、r2 25/25、autoplay 14/14）
-- **2026-12 自动导入开关**（设置中可关自动导入；关闭后宿主零剪贴板读取，导入按钮 / `Ctrl+Shift+V` / 直接粘贴仍可用）已交付：五道门禁全绿（unit 8/8、part4 38/38、clip 18/18、r2 25/25、autoplay 14/14）
+- **2026-12 自动导入开关**（主窗口「文本自动处理」区可关自动导入；关闭后宿主零剪贴板读取，导入按钮 / `Ctrl+Shift+V` / 直接粘贴 / 拖放仍可用）已交付
+- **2026-12 文本自动处理（Stage A）**：主窗口「自动导入剪裁版 / 过滤 Markdown 符号 / 过滤 URL」三开关（后两者默认关、独立持久化）+ 基础净化说明行；`stripUrls` 边界修复见 `docs/STAGE-2-PLUS-URL-FILTER-DESIGN.md`；五道门禁全绿（unit：normalize 65/65 + reader 8/8 + import-fail 6/6、part4 44/44、clip 18/18、r2 25/25、autoplay 14/14）
 - 详细阶段计划见 `docs/STAGE-2-PLAN.md`
 
 ---
@@ -95,7 +97,8 @@ ClipRead is a small Windows desktop tool: copy some text and it is read aloud im
 
 ### Features
 
-- **Clipboard input**: copied text loads automatically and can be read aloud; empty/image/non-text content is ignored; consecutive duplicates are de-duplicated; **auto-import can be switched off in Settings** — copies then leave the text untouched, and the Import button, Ctrl+Shift+V, or a direct paste bring text in instead
+- **Clipboard input**: copied text loads automatically and can be read aloud; empty/image/non-text content is ignored; consecutive duplicates are de-duplicated; **auto-import can be switched off in the main window's Text auto-processing panel** — copies then leave the text untouched, and the Import button, Ctrl+Shift+V, a direct paste or a drop bring text in instead
+- **Text auto-processing** (Stage 2+, three main-window switches + a basic-cleanup note): **Filter Markdown symbols** and **Filter URLs** are independent, off-by-default, separately persisted switches that apply only to subsequent inputs and never rewrite the current textarea or reading text; basic character cleanup (BOM, zero-width characters, control characters) is always on and shown as a non-interactive note, not a fake switch; all four entries (auto broadcast, manual import, paste, drop) share one normalization pipeline; URL boundary rules in `docs/STAGE-2-PLUS-URL-FILTER-DESIGN.md`
 - **Input-scale status bar + settings** (2026-12): a **single line** under the textarea shows the character count `1,286 / 20,000 chars` and estimated reading time `about N min` (275 CJK chars/min, 165 English words/min, summed for mixed text; the disclaimer is a hover tooltip), switching to `12 / 48` plus a thin progress bar while reading; the header **Settings** dialog adjusts the **single-input limit (1,000–50,000, default 20,000, persisted)** — slider + number controls, preset chips, and a live "estimated reading time at the limit" scaled by the current language and speed. Paste, auto-import and shortcut import all reject oversized input as a whole, showing `23,000 / 20,000 chars`, `3,000 over` and a keep-your-text notice — **never truncated, existing text preserved**
 - **Sentence-by-sentence reading**: punctuation-aware splitting for Chinese and English, pause / resume / stop, speed 0.5x–2.0x
 - **Voice picker**: language radio (Chinese / English) → two-level filter over `zh-*` / `en-*` prefixes, all regional variants kept
@@ -165,5 +168,6 @@ stage0/ stage01/  frozen historical baselines
 - **Stage 0 / 0.1 / 1** frozen: `v0.1-stage1-freeze` (security baseline + reading/voice layer + two test suites)
 - **Stage 2 requirement 1** (voice two-level filter) shipped; **2.1** feasibility experiment (sticky activation, H1) done; **2.2** design ready; **2.3** auto-read (Lease + import protocol) shipped
 - **2026-12 input scale** (char count / reading-time estimate / 20,000-char over-limit rejection) shipped: all four gates green (clip 18/18, part4 22/22, r2 25/25, autoplay 14/14)
-- **2026-12 auto-import switch** (auto clipboard import can be turned off in Settings; while off the host performs **zero clipboard reads** — the Import button, Ctrl+Shift+V and a direct paste still work) shipped: all five gates green (unit 8/8, part4 38/38, clip 18/18, r2 25/25, autoplay 14/14)
+- **2026-12 auto-import switch** (can be turned off in the main window's Text auto-processing panel; while off the host performs **zero clipboard reads** — the Import button, Ctrl+Shift+V, a direct paste and a drop still work) shipped
+- **2026-12 text auto-processing (Stage A)**: three main-window switches (auto-import, Filter Markdown symbols, Filter URLs — the two filters default off and persist independently) plus a non-interactive basic-cleanup note; `stripUrls` boundary fixes in `docs/STAGE-2-PLUS-URL-FILTER-DESIGN.md`; all five gates green (unit: normalize 65/65 + reader 8/8 + import-fail 6/6, part4 44/44, clip 18/18, r2 25/25, autoplay 14/14)
 - See `docs/STAGE-2-PLAN.md` for the full stage plan

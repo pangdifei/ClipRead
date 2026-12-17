@@ -186,6 +186,38 @@ h3 {
   padding: 12px 0;
 }
 
+/* Stage 2.x：主窗口「文本自动处理」三开关（平铺，独立持久化） */
+.text-auto {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  background: #1b1b1f;
+  border: 1px solid #333;
+  border-radius: 6px;
+}
+.text-auto-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #c7c7cf;
+  margin-bottom: 8px;
+}
+.text-auto-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+}
+.text-auto-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #c7c7cf;
+  cursor: pointer;
+  user-select: none;
+}
+.text-auto-switch:hover { color: #fff; }
+.text-auto .settings-note { margin: 8px 0 0; }
+
 /* 控制行：统一间距与按钮高度（2026-12 UI 整理） */
 .controls {
   display: flex;
@@ -400,7 +432,7 @@ h3 {
   margin: 4px 0 0;
   line-height: 1.6;
 }
-/* Stage 2 autoImport：自动导入开关行（整行 label 可点击） */
+/* Stage 2 autoImport + Stage 2.x 文本处理：开关行样式（label 可点击） */
 .settings-switch-row {
   display: flex;
   align-items: center;

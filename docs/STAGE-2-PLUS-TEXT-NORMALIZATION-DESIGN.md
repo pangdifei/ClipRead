@@ -523,23 +523,22 @@ RPC 响应已 `ok:true` 返回——`import.js` 中该请求已处于 `status:"w
 
 ---
 
-## 7. 配置与设置界面
+## 7. 配置与主窗口界面（Stage A 修订）
 
-- **`stripMarkdown`**（bool，默认 `false`）：
+- **`stripMarkdown`、`stripUrls`**（bool，默认 `false`）：
   - `config.get` 严格恢复——仅字面 `true` 才开（与 `autoImport`/`timelyVoice` 同惯例）；
-  - `config.set` 合并式保存——只写已知字段，**天然不覆盖 `autoImport`**（约束表第 8 条）；
+  - `config.set` 合并式保存——只写已知字段，各自独立持久化，**天然不覆盖 `autoImport`**（约束表第 8 条）；
+  - URL 过滤的边界裁定见 `STAGE-2-PLUS-URL-FILTER-DESIGN.md`。
+- **`autoImport`**（bool，默认 `true`）：从设置弹窗移到主窗口「文本自动处理」区，语义不变；关闭后仅宿主停止自动读取剪贴板，手动导入 / 粘贴 / 拖放不受影响；
 - **基础字符净化固定开启，不进配置**（D15）——用户无需理解 Unicode 问题，
   也少一个出错的开关；
-- 设置弹窗新增「文本处理」区块（与 autoImport 同区）：
-
-```
-✓ 清理无效字符（始终开启）          清除 BOM、零宽字符、异常空白及非必要控制字符。
-[ ] 去除 Markdown 格式标记          处理标题、粗体、斜体、列表、代码块、链接等 Markdown 语法。
-```
-
-- **基础净化行 = 不可交互的说明行（D15 定案）**：用说明性样式呈现（勾选标记 +
-  文案 + 说明），**绝不做成一个看似可关闭的开关**——它没有关闭语义，
-  假开关会诱导用户以为可以关掉；Markdown 行是真实 checkbox（`stripMarkdown`）。
+- 主窗口（文本框下方）新增 `#textAuto`「文本自动处理」平铺区，三个真实 checkbox 同区：
+  `自动导入剪裁版`（`inpAutoImport`）、`过滤 Markdown 符号`（`chkStripMarkdown`）、
+  `过滤 URL`（`chkStripUrls`）。点击即写 `config.set`（只含本字段），
+  只影响之后的输入，不改写编辑框或朗读中的当前文本。
+- **基础净化行 = 不可交互的说明行（D15 定案）**：用说明性样式呈现
+  （`<p class="settings-note">` + 文案，**不含任何 `<input>`**），**绝不做成一个
+  看似可关闭的开关**——它没有关闭语义，假开关会诱导用户以为可以关掉。
 
 ---
 

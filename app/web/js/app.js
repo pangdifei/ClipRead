@@ -55,6 +55,8 @@
     // 不进配置（D15）。config 严格恢复与设置界面属第三批。
     // 严格恢复：仅字面 true 开启；缺字段/类型不符/config.get 失败 → false（D6 默认关）
     stripMarkdown: false,
+    // Stage 2.x 增强：stripUrls 开关，bool 默认 false；过滤文本与朗读中的网址（默认关）。
+    stripUrls: false,
     // ---- Stage 2.3 §6：TTS Owner Lease（Host 权威，页面仅缓存）----
     // ---- Stage 2.3 §9.1 通道 A：连接三态（rpc.js 是状态所有者）----
     connState: "disconnected",  // ClipRPC.State 原值：disconnected/connecting/connected
@@ -117,8 +119,14 @@
       presetLabel: "快捷值",
       limitEtaLabel: "达到字符上限时的预计朗读时间",
       limitEtaNote: "根据当前语言和语速估算。实际时间会受文本内容、标点和停顿影响。",
-      autoImportLabel: "自动导入剪贴板",
+      textAutoTitle: "文本自动处理",
+      autoImportLabel: "自动导入剪裁版",
       autoImportNote: "关闭后，复制内容不会自动导入；可通过导入按钮、Ctrl+Shift+V 或直接粘贴到文本框导入。",
+      stripMarkdownLabel: "过滤 Markdown 符号",
+      stripMarkdownNote: "移除 Markdown 标记（标题、强调、链接语法等），保留文字。",
+      stripUrlsLabel: "过滤 URL",
+      stripUrlsNote: "删除 http(s):// 与 www. 开头的网址，保留周围正文与标点。",
+      basicCleanNote: "基础字符净化始终开启（BOM、零宽字符、控制字符）。",
       save: "保存",
       cancel: "取消",
       invalidNumber: "请输入 1,000–50,000 之间的整数",
@@ -176,8 +184,14 @@
       presetLabel: "Presets",
       limitEtaLabel: "Estimated reading time at the character limit",
       limitEtaNote: "Estimated from the current language and speed. Actual time varies with content, punctuation and pauses.",
+      textAutoTitle: "Text auto-processing",
       autoImportLabel: "Auto-import clipboard",
       autoImportNote: "When off, copied text won't be imported automatically. Use the Import button, Ctrl+Shift+V, or paste directly into the editor.",
+      stripMarkdownLabel: "Filter Markdown symbols",
+      stripMarkdownNote: "Remove Markdown markers (headings, emphasis, link syntax) while keeping the text.",
+      stripUrlsLabel: "Filter URLs",
+      stripUrlsNote: "Remove http(s):// and www. URLs while keeping surrounding text and punctuation.",
+      basicCleanNote: "Basic character cleanup is always on (BOM, zero-width characters, control characters).",
       save: "Save",
       cancel: "Cancel",
       invalidNumber: "Enter an integer between 1,000 and 50,000",
@@ -383,6 +397,25 @@
       '      <div id="inputOver" class="input-over"></div>' +
       '      <div id="inputHint" class="input-hint"></div>' +
       '    </div>' +
+      // Stage 2.x：主窗口「文本自动处理」三开关平铺（自动导入 / Markdown / URL）
+      '    <div id="textAuto" class="text-auto">' +
+      '      <div class="text-auto-title">' + t("textAutoTitle") + '</div>' +
+      '      <div class="text-auto-options">' +
+      '        <label class="text-auto-switch" for="inpAutoImport" title="' + esc(t("autoImportNote")) + '">' +
+      '          <input id="inpAutoImport" class="settings-switch" type="checkbox" data-textopt="autoImport">' +
+      '          <span>' + t("autoImportLabel") + '</span>' +
+      '        </label>' +
+      '        <label class="text-auto-switch" for="chkStripMarkdown" title="' + esc(t("stripMarkdownNote")) + '">' +
+      '          <input id="chkStripMarkdown" class="settings-switch" type="checkbox" data-textopt="stripMarkdown">' +
+      '          <span>' + t("stripMarkdownLabel") + '</span>' +
+      '        </label>' +
+      '        <label class="text-auto-switch" for="chkStripUrls" title="' + esc(t("stripUrlsNote")) + '">' +
+      '          <input id="chkStripUrls" class="settings-switch" type="checkbox" data-textopt="stripUrls">' +
+      '          <span>' + t("stripUrlsLabel") + '</span>' +
+      '        </label>' +
+      '      </div>' +
+      '      <p class="settings-note">' + t("basicCleanNote") + '</p>' +
+      '    </div>' +
       '  </div>' +
       '  <div class="controls">' +
       '    <button id="btnPlay" data-action="play">' + t("play") + '</button>' +
@@ -441,14 +474,6 @@
       '      <p class="settings-note">' + t("limitEtaNote") + '</p>' +
       '      <p class="settings-note">' + t("maxCharsHint") + '</p>' +
       '    </div>' +
-      // Stage 2 autoImport：自动导入开关（与上限区块同命运：随保存/丢弃）
-      '    <div class="settings-section">' +
-      '      <label class="settings-switch-row" for="inpAutoImport">' +
-      '        <input id="inpAutoImport" class="settings-switch" type="checkbox">' +
-      '        <span class="settings-label">' + t("autoImportLabel") + '</span>' +
-      '      </label>' +
-      '      <p class="settings-note">' + t("autoImportNote") + '</p>' +
-      '    </div>' +
       '    <div class="settings-actions">' +
       '      <button type="button" class="settings-btn secondary" data-action="settings-cancel">' + t("cancel") + '</button>' +
       '      <button type="button" class="settings-btn" data-action="settings-save">' + t("save") + '</button>' +
@@ -489,6 +514,14 @@
       var want = state.text || "";
       if (reqText.value !== want) reqText.value = want;
     }
+
+    // 主窗口「文本自动处理」三开关：以 state 为唯一显示来源（严格恢复值）
+    var autoEl = document.getElementById("inpAutoImport");
+    if (autoEl) autoEl.checked = state.autoImport === true;
+    var mdEl = document.getElementById("chkStripMarkdown");
+    if (mdEl) mdEl.checked = state.stripMarkdown === true;
+    var urlEl = document.getElementById("chkStripUrls");
+    if (urlEl) urlEl.checked = state.stripUrls === true;
 
     renderImportFeedback();
     updateInputStatus();
@@ -647,9 +680,6 @@
     var err = document.getElementById("settingsErr");
     if (err) err.textContent = "";
     syncSettingsControls(limitChars());
-    // 自动导入开关：每次打开从 state 重新预填（取消/Esc/遮罩丢弃靠这一步复位）
-    var ai = document.getElementById("inpAutoImport");
-    if (ai) ai.checked = state.autoImport;
     ov.classList.add("open");
     var inp = document.getElementById("inpMaxChars");
     if (inp) inp.focus();
@@ -668,15 +698,20 @@
       if (err) err.textContent = t("invalidNumber");
       return;                                   // 非法：提示、不落盘、不关闭
     }
-    var aiEl = document.getElementById("inpAutoImport");
-    var ai = aiEl ? !!aiEl.checked : state.autoImport;
     state.maxInputChars = v;
-    state.autoImport = ai;
     if (window.ClipRPC)
-      ClipRPC.call("config.set", { maxInputChars: v, autoImport: ai }).catch(function () {});
+      ClipRPC.call("config.set", { maxInputChars: v }).catch(function () {});
     closeSettings();
     // 重估状态栏与朗读可用性（降限 → 文本超限：保留文本、禁朗读，§2.5）
     updateView();
+  }
+
+  // Stage 2.x：主窗口「文本自动处理」三开关独立持久化（合并式写入，只写本字段）
+  function saveTextOption(name, value) {
+    if (!window.ClipRPC) return;
+    var patch = {};
+    patch[name] = (value === true);
+    ClipRPC.call("config.set", patch).catch(function () {});
   }
 
   // ---------------------------------------------------------------
@@ -1033,6 +1068,7 @@
 
   function processIncomingText(raw, opts) {
     var strip = !!(opts && opts.stripMarkdown);
+    var urls = !!(opts && opts.stripUrls);
     var prefix = (opts && typeof opts.prefix === "string") ? opts.prefix : "";
     var suffix = (opts && typeof opts.suffix === "string") ? opts.suffix : "";
     // 阶段一（D1）：UTF-8 字节闸，拒绝不截断（TextEncoder 与 Host utf8 同口径）；
@@ -1048,7 +1084,9 @@
     // 阶段二（D11/D12）：同步纯函数；任何异常 → 拒绝本次、绝不交付半净化
     var text;
     try {
-      text = window.ClipNormalize.normalize(raw, { stripMarkdown: strip });
+      text = window.ClipNormalize.normalize(raw, {
+        stripMarkdown: strip, stripUrls: urls
+      });
     } catch (e) {
       return { ok: false, reason: "normalize-failed" };
     }
@@ -1189,11 +1227,14 @@
     var act = null;
     var inTimely = false;
     var preset = null;
+    var textOpt = null;
     while (el && el !== document.body) {
       if (el.getAttribute) {
         var a = el.getAttribute("data-action");
         if (a) { act = a; break; }
         if (el.getAttribute("data-timely")) { inTimely = true; break; }
+        var to = el.getAttribute("data-textopt");
+        if (to) { textOpt = to; break; }
         var pv = el.getAttribute("data-preset");
         if (pv) { preset = pv; break; }
       }
@@ -1238,6 +1279,16 @@
       // 渲染即与原生一致，change 随后以同值触发正式提交（config.set + 补读）。
       var chkNow = document.getElementById("chkTimely");
       if (chkNow) state.timelyVoice = (chkNow.checked === true);
+      wake();
+      return;
+    }
+
+    // 2b. 主窗口「文本自动处理」三开关：同 timely 的 click→change 时序——
+    //     先按原生 checked 提交 state，避免 wake/updateView 把勾选打回旧值；
+    //     持久化由随后触发的 change 分支统一完成（单次 config.set）。
+    if (textOpt) {
+      if (el && typeof el.checked === "boolean")
+        state[textOpt] = (el.checked === true);
       wake();
       return;
     }
@@ -1349,7 +1400,8 @@
     var prefix = ta.value.slice(0, ta.selectionStart);
     var suffix = ta.value.slice(ta.selectionEnd);
     var r = processIncomingText(raw, {
-      stripMarkdown: state.stripMarkdown, prefix: prefix, suffix: suffix
+      stripMarkdown: state.stripMarkdown, stripUrls: state.stripUrls,
+      prefix: prefix, suffix: suffix
     });
     if (!r.ok) {
       // 失败 → 什么都不写（原子性，§6.5）；超限 → overLimitChars 置位 +
@@ -1412,6 +1464,16 @@
   document.addEventListener("change", function (e) {
     var t = e.target;
     if (!t) return;
+
+    // Stage 2.x：主窗口「文本自动处理」三开关（独立持久化，合并式只写本字段；
+    // 切换只影响之后的输入，不改写已在编辑框/朗读中的当前文本）
+    var optKey = t.getAttribute ? t.getAttribute("data-textopt") : null;
+    if (optKey === "autoImport" || optKey === "stripMarkdown" || optKey === "stripUrls") {
+      state[optKey] = (t.checked === true);
+      saveTextOption(optKey, state[optKey]);
+      updateView();
+      return;
+    }
 
     // 及时语音开关（§4.1 同级分支：OFF→ON 从头朗读；ON→OFF 停自动路径+清 pending）
     if (t.id === "chkTimely") {
@@ -1521,6 +1583,9 @@
           // 自动导入开关：仅字面 false 关闭；缺失/类型不符/config.get 失败 → 默认开
           if (cfg && typeof cfg.autoImport === "boolean")
             state.autoImport = cfg.autoImport;
+          // Stage 2.x 文本过滤：严格恢复——仅字面 true 开启；缺失/类型不符/失败 → false
+          state.stripMarkdown = !!(cfg && cfg.stripMarkdown === true);
+          state.stripUrls = !!(cfg && cfg.stripUrls === true);
         }).catch(function () {}).then(function () {
           // 无论成败都标记配置已加载，解锁语言推导（E7：失败则按默认中文）
           state.configLoaded = true;
@@ -1554,7 +1619,8 @@
       // 失败路径：手动 → imp.onResponse 结束 requestId（D18）；广播 → 不写反馈行。
       var manualRid = (imp && typeof data.requestId === "number") ? data.requestId : null;
       var r = processIncomingText(data.text, {
-        stripMarkdown: state.stripMarkdown, prefix: "", suffix: ""
+        stripMarkdown: state.stripMarkdown, stripUrls: state.stripUrls,
+        prefix: "", suffix: ""
       });
       if (!r.ok) {
         handleIncomingFail(r, manualRid);

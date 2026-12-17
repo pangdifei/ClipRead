@@ -119,9 +119,11 @@
       // config.set 为合并式写入，只动 maxInputChars，不碰 voice/rate 等。
       // autoImport 同样归位 true（Stage 2 autoImport）：中断残留 false 会让
       // S1 及后续全部自动交付静默失败。
-      try { await ClipRPC.call("config.set", { maxInputChars: 20000, autoImport: true }); } catch (e) {}
+      try { await ClipRPC.call("config.set", { maxInputChars: 20000, autoImport: true, stripMarkdown: false, stripUrls: false }); } catch (e) {}
       st().maxInputChars = 20000;
       st().autoImport = true;
+      st().stripMarkdown = false;
+      st().stripUrls = false;
 
       // ---- S1：冷启动首击（剪贴板输入 → 点击“朗读” → onstart） ----
       report("need-text-1", {});
@@ -536,23 +538,24 @@
         saved: !!(cfg10b && cfg10b.maxInputChars === 20000)
       });
 
-      // ---- S11：自动导入开关（Stage 2 autoImport）：关闭后零事件零文本变更、
-      //      手动导入（按钮）仍可用、开启后恢复自动交付、开关状态持久化 ----
+      // ---- S11：自动导入开关（Stage 2 autoImport；Stage A 起位于主窗口三开关）：
+      //      关闭后零事件零文本变更、手动导入（按钮）仍可用、开启后恢复自动交付、
+      //      真实点击切换立即持久化（不再依赖设置弹窗保存） ----
       var rep11 = {};
       var before11 = String(st().text || "");   // S10 收尾文本（EDITED-OK）
-      // ① 打开设置 → 开关预填 true → 关闭 → 保存 → config.get 确认落盘
-      clickAction("settings");
-      await sleep(200);
-      var ov11 = document.getElementById("settingsOverlay");
+      // ① 主窗口三开关就位：autoImport 预填 true；设置弹窗不再承载该开关
       var ai11 = document.getElementById("inpAutoImport");
-      rep11.opened = !!(ov11 && ov11.classList.contains("open"));
+      var panel11 = document.getElementById("textAuto");
+      var ov11 = document.getElementById("settingsOverlay");
+      rep11.mainSwitchVisible = !!(ai11 && panel11 && panel11.contains(ai11));
       rep11.prefillOn = !!(ai11 && ai11.checked);
-      if (ai11) ai11.checked = false;
-      clickAction("settings-save");
-      await sleep(400);
-      rep11.closedAfterSave = !!(ov11 && !ov11.classList.contains("open"));
+      rep11.notInDialog = !!(ov11 && !ov11.querySelector("#inpAutoImport"));
+      // 真实点击切换关：click→change 时序下勾选不得被 updateView 打回旧值
+      if (ai11) ai11.click();
+      await sleep(500);
       var cfg11 = null;
       try { cfg11 = await ClipRPC.call("config.get"); } catch (e) { cfg11 = null; }
+      rep11.toggledOff = !!(ai11 && !ai11.checked);
       rep11.savedOff = !!(cfg11 && cfg11.autoImport === false);
       rep11.stateOff = st().autoImport === false;
       report("autoimport-off", rep11);
@@ -580,18 +583,18 @@
                             ((st().lastEventSeq || 0) === seq11b);
       report("autoimport-still-off", rep11);
 
-      // ⑤ 重新打开设置 → 开关应仍为关闭（state 持久）→ 开回 true → 保存
+      // ⑤ 设置弹窗仍显示状态（读 state，不承载开关）；取消后点击主窗口开关开回 true
       clickAction("settings");
       await sleep(200);
-      var ai11b = document.getElementById("inpAutoImport");
-      rep11.reopenOff = !!(ai11b && !ai11b.checked);
-      if (ai11b) ai11b.checked = true;
-      clickAction("settings-save");
-      await sleep(400);
+      rep11.reopenOff = !!(ai11 && !ai11.checked);
+      clickAction("settings-cancel");
+      await sleep(150);
+      if (ai11) ai11.click();
+      await sleep(500);
       var cfg11b = null;
       try { cfg11b = await ClipRPC.call("config.get"); } catch (e) { cfg11b = null; }
       rep11.savedOn = !!(cfg11b && cfg11b.autoImport === true);
-      rep11.stateOn = st().autoImport === true;
+      rep11.stateOn = st().autoImport === true && !!(ai11 && ai11.checked);
       report("autoimport-on", rep11);
 
       // ⑥ driver 见到标记后推送文本 C → 开启态：自动交付（恢复现状）
@@ -600,6 +603,177 @@
       }, 8000, 100);
       rep11.cDelivered = cOk11;
       report("autoimport-done", rep11);
+
+      // ---- S13（Stage A）：主窗口三开关 + 文本过滤（独立持久化、入口统一、
+      //      编辑框与朗读内容同步；autoImport 关闭不影响 paste/drop/手动导入）----
+      var rep13 = {};
+      await sleep(200);
+      var ta13 = document.getElementById("requestText");
+      var ai13 = document.getElementById("inpAutoImport");
+      var md13 = document.getElementById("chkStripMarkdown");
+      var ur13 = document.getElementById("chkStripUrls");
+      var panel13 = document.getElementById("textAuto");
+      var ov13 = document.getElementById("settingsOverlay");
+      rep13.panelVisible = !!(panel13 && getComputedStyle(panel13).display !== "none" &&
+                              panel13.offsetWidth > 0);
+      rep13.threeSwitches = !!(panel13 && ai13 && md13 && ur13 &&
+        panel13.contains(ai13) && panel13.contains(md13) && panel13.contains(ur13));
+      rep13.notInSettings = !!(ov13 && !ov13.querySelector("#inpAutoImport"));
+      rep13.defaults = !!(ai13 && ai13.checked === true &&
+                          md13 && md13.checked === false &&
+                          ur13 && ur13.checked === false);
+      rep13.basicNoteNoSwitch = !!(panel13 &&
+        panel13.querySelectorAll(".settings-note input").length === 0 &&
+        (panel13.querySelector(".settings-note") || {}).textContent.length > 0);
+      var cfg13a = null;
+      try { cfg13a = await ClipRPC.call("config.get"); } catch (e) { cfg13a = null; }
+      rep13.cfgDefaults = !!(cfg13a && cfg13a.autoImport === true &&
+        cfg13a.stripMarkdown === false && cfg13a.stripUrls === false);
+      report("stagea-layout", rep13);
+
+      function makeDT13(text) {
+        try {
+          var d = new DataTransfer();
+          d.setData("text/plain", text);
+          return d;
+        } catch (e) {
+          return { getData: function () { return text; }, types: ["text/plain"], files: [] };
+        }
+      }
+      function firePaste13(text) {
+        if (!ta13) return;
+        ta13.value = "OLD";
+        ta13.selectionStart = 0; ta13.selectionEnd = 3;
+        var ev = new Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, "clipboardData", { value: makeDT13(text) });
+        ta13.dispatchEvent(ev);
+      }
+      function fireDrop13(text) {
+        if (!ta13) return;
+        ta13.value = "OLD";
+        ta13.selectionStart = 0; ta13.selectionEnd = 3;
+        var ev = new Event("drop", { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, "dataTransfer", { value: makeDT13(text) });
+        ta13.dispatchEvent(ev);
+      }
+
+      // ① 真实点击关 autoImport → 立即持久化；关态下 paste/drop 仍可用且基础净化恒定
+      if (ai13) ai13.click();
+      await sleep(500);
+      var cfg13b = null;
+      try { cfg13b = await ClipRPC.call("config.get"); } catch (e) { cfg13b = null; }
+      var rep13off = {};
+      rep13off.autoOffClicked = !!(ai13 && !ai13.checked && st().autoImport === false &&
+        cfg13b && cfg13b.autoImport === false);
+      var rawBom13 = "\uFEFFA\u200BB";
+      firePaste13(rawBom13);
+      await sleep(200);
+      rep13off.basicCleanAlways = !!(ta13 && ta13.value === "AB" &&
+                                     st().text === "AB");
+      var rawDrop13 = "# Raw **bold** https://example.com/raw";
+      fireDrop13(rawDrop13);
+      await sleep(200);
+      rep13off.dropRawUnchanged = !!(ta13 && ta13.value === rawDrop13 &&
+                                     st().text === rawDrop13);
+      rep13off.stillAutoOff = (st().autoImport === false);
+      report("stagea-off-paste-drop", rep13off);
+
+      // ② 独立持久化：先开 stripMarkdown（stripUrls 仍关），再开 stripUrls
+      var rep13f = {};
+      if (md13) md13.click();
+      await sleep(400);
+      var cfg13c = null;
+      try { cfg13c = await ClipRPC.call("config.get"); } catch (e) { cfg13c = null; }
+      rep13f.mdOnly = !!(md13 && md13.checked && st().stripMarkdown === true &&
+        cfg13c && cfg13c.stripMarkdown === true && cfg13c.stripUrls === false &&
+        cfg13c.autoImport === false);
+      firePaste13("# Heading **bold** text https://example.com/keep");
+      await sleep(200);
+      rep13f.mdOnlyFiltered = !!(ta13 &&
+        ta13.value === "Heading bold text https://example.com/keep" &&
+        st().text === "Heading bold text https://example.com/keep");
+      if (ur13) ur13.click();
+      await sleep(400);
+      var cfg13d = null;
+      try { cfg13d = await ClipRPC.call("config.get"); } catch (e) { cfg13d = null; }
+      rep13f.both = !!(md13 && md13.checked && ur13 && ur13.checked &&
+        st().stripMarkdown === true && st().stripUrls === true &&
+        cfg13d && cfg13d.stripMarkdown === true && cfg13d.stripUrls === true);
+      firePaste13("**pasted** https://example.com/paste end");
+      await sleep(200);
+      rep13f.pasteFiltered = !!(ta13 && ta13.value === "pasted end" &&
+                                st().text === "pasted end");
+      fireDrop13("# Dropped **text** https://example.com/drop");
+      await sleep(200);
+      rep13f.dropFiltered = !!(ta13 && ta13.value === "Dropped text" &&
+                               st().text === "Dropped text");
+      report("stagea-filters-on", rep13f);
+
+      // ③ 手动导入（clip.read 定向交付）：autoImport 关 + 双过滤器仍需生效
+      report("stagea-manual-arm", {});
+      await sleep(2000);
+      clickAction("import");
+      var man13Ok = await waitFor(function () {
+        return String(st().text || "").indexOf("MANUAL-") === 0;
+      }, 8000, 100);
+      await sleep(200);
+      var manText13 = String(st().text || "");
+      report("stagea-manual", {
+        delivered: man13Ok,
+        filtered: man13Ok && manText13.indexOf("**") === -1 &&
+                  manText13.indexOf("https://") === -1 && / bold text$/.test(manText13),
+        syncTextarea: !!(ta13 && ta13.value === manText13),
+        autoStillOff: st().autoImport === false
+      });
+
+      // ④ 开回 autoImport → 自动广播交付过滤结果；编辑框/计数/朗读内容同步
+      if (ai13) ai13.click();
+      await sleep(500);
+      var cfg13e = null;
+      try { cfg13e = await ClipRPC.call("config.get"); } catch (e) { cfg13e = null; }
+      var autoOnAgain = !!(ai13 && ai13.checked && st().autoImport === true &&
+                           cfg13e && cfg13e.autoImport === true);
+      report("stagea-push-both-arm", {});
+      var autoOk13 = await waitFor(function () {
+        return String(st().text || "").indexOf("AUTO-") === 0;
+      }, 8000, 100);
+      await sleep(200);
+      var autoText13 = String(st().text || "");
+      var taSync13 = !!(ta13 && ta13.value === autoText13);
+      var countSync13 = uiText("inputCount").indexOf(
+        String(autoText13.length).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + " /") === 0;
+      clickAction("play");
+      var readSentencesOk = await waitFor(function () {
+        var r = rd();
+        if (!r || !r.sentences || r.sentences.length === 0) return false;
+        var joined = r.sentences.join(" ");
+        return joined.indexOf("bold") !== -1 && joined.indexOf("**") === -1 &&
+               joined.indexOf("https://") === -1;
+      }, 5000, 100);
+      clickAction("stop");
+      await sleep(200);
+      report("stagea-auto", {
+        autoOnAgain: autoOnAgain,
+        delivered: autoOk13,
+        filtered: autoOk13 && autoText13.indexOf("**") === -1 &&
+                  autoText13.indexOf("https://") === -1 && / bold$/.test(autoText13),
+        textareaSync: taSync13,
+        countSync: countSync13,
+        readingSync: readSentencesOk
+      });
+
+      // ⑤ 归位：关闭两个过滤器并确认持久化；autoImport 保持开
+      if (md13) md13.click();
+      if (ur13) ur13.click();
+      await sleep(500);
+      var cfg13f = null;
+      try { cfg13f = await ClipRPC.call("config.get"); } catch (e) { cfg13f = null; }
+      report("stagea-restore", {
+        mdOff: !!(md13 && !md13.checked && st().stripMarkdown === false),
+        urlsOff: !!(ur13 && !ur13.checked && st().stripUrls === false),
+        persisted: !!(cfg13f && cfg13f.stripMarkdown === false &&
+          cfg13f.stripUrls === false && cfg13f.autoImport === true)
+      });
 
       // ---- 完成 ----
       clickAction("stop");

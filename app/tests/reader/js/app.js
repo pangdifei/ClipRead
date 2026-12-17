@@ -51,6 +51,12 @@
     // Stage 2 autoImport：剪贴板自动导入开关（config.json autoImport，默认开）。
     // 严格恢复：仅字面 false 关闭；缺字段/类型不符/config.get 失败 → true（D2 零迁移）
     autoImport: true,
+    // Stage 2+（D6）：stripMarkdown 开关，bool 默认 false；基础字符净化固定开启、
+    // 不进配置（D15）。config 严格恢复与设置界面属第三批。
+    // 严格恢复：仅字面 true 开启；缺字段/类型不符/config.get 失败 → false（D6 默认关）
+    stripMarkdown: false,
+    // Stage 2.x 增强：stripUrls 开关，bool 默认 false；过滤文本与朗读中的网址（默认关）。
+    stripUrls: false,
     // ---- Stage 2.3 §6：TTS Owner Lease（Host 权威，页面仅缓存）----
     // ---- Stage 2.3 §9.1 通道 A：连接三态（rpc.js 是状态所有者）----
     connState: "disconnected",  // ClipRPC.State 原值：disconnected/connecting/connected
@@ -113,8 +119,14 @@
       presetLabel: "快捷值",
       limitEtaLabel: "达到字符上限时的预计朗读时间",
       limitEtaNote: "根据当前语言和语速估算。实际时间会受文本内容、标点和停顿影响。",
-      autoImportLabel: "自动导入剪贴板",
+      textAutoTitle: "文本自动处理",
+      autoImportLabel: "自动导入剪裁版",
       autoImportNote: "关闭后，复制内容不会自动导入；可通过导入按钮、Ctrl+Shift+V 或直接粘贴到文本框导入。",
+      stripMarkdownLabel: "过滤 Markdown 符号",
+      stripMarkdownNote: "移除 Markdown 标记（标题、强调、链接语法等），保留文字。",
+      stripUrlsLabel: "过滤 URL",
+      stripUrlsNote: "删除 http(s):// 与 www. 开头的网址，保留周围正文与标点。",
+      basicCleanNote: "基础字符净化始终开启（BOM、零宽字符、控制字符）。",
       save: "保存",
       cancel: "取消",
       invalidNumber: "请输入 1,000–50,000 之间的整数",
@@ -172,8 +184,14 @@
       presetLabel: "Presets",
       limitEtaLabel: "Estimated reading time at the character limit",
       limitEtaNote: "Estimated from the current language and speed. Actual time varies with content, punctuation and pauses.",
+      textAutoTitle: "Text auto-processing",
       autoImportLabel: "Auto-import clipboard",
       autoImportNote: "When off, copied text won't be imported automatically. Use the Import button, Ctrl+Shift+V, or paste directly into the editor.",
+      stripMarkdownLabel: "Filter Markdown symbols",
+      stripMarkdownNote: "Remove Markdown markers (headings, emphasis, link syntax) while keeping the text.",
+      stripUrlsLabel: "Filter URLs",
+      stripUrlsNote: "Remove http(s):// and www. URLs while keeping surrounding text and punctuation.",
+      basicCleanNote: "Basic character cleanup is always on (BOM, zero-width characters, control characters).",
       save: "Save",
       cancel: "Cancel",
       invalidNumber: "Enter an integer between 1,000 and 50,000",
@@ -379,6 +397,25 @@
       '      <div id="inputOver" class="input-over"></div>' +
       '      <div id="inputHint" class="input-hint"></div>' +
       '    </div>' +
+      // Stage 2.x：主窗口「文本自动处理」三开关平铺（自动导入 / Markdown / URL）
+      '    <div id="textAuto" class="text-auto">' +
+      '      <div class="text-auto-title">' + t("textAutoTitle") + '</div>' +
+      '      <div class="text-auto-options">' +
+      '        <label class="text-auto-switch" for="inpAutoImport" title="' + esc(t("autoImportNote")) + '">' +
+      '          <input id="inpAutoImport" class="settings-switch" type="checkbox" data-textopt="autoImport">' +
+      '          <span>' + t("autoImportLabel") + '</span>' +
+      '        </label>' +
+      '        <label class="text-auto-switch" for="chkStripMarkdown" title="' + esc(t("stripMarkdownNote")) + '">' +
+      '          <input id="chkStripMarkdown" class="settings-switch" type="checkbox" data-textopt="stripMarkdown">' +
+      '          <span>' + t("stripMarkdownLabel") + '</span>' +
+      '        </label>' +
+      '        <label class="text-auto-switch" for="chkStripUrls" title="' + esc(t("stripUrlsNote")) + '">' +
+      '          <input id="chkStripUrls" class="settings-switch" type="checkbox" data-textopt="stripUrls">' +
+      '          <span>' + t("stripUrlsLabel") + '</span>' +
+      '        </label>' +
+      '      </div>' +
+      '      <p class="settings-note">' + t("basicCleanNote") + '</p>' +
+      '    </div>' +
       '  </div>' +
       '  <div class="controls">' +
       '    <button id="btnPlay" data-action="play">' + t("play") + '</button>' +
@@ -437,14 +474,6 @@
       '      <p class="settings-note">' + t("limitEtaNote") + '</p>' +
       '      <p class="settings-note">' + t("maxCharsHint") + '</p>' +
       '    </div>' +
-      // Stage 2 autoImport：自动导入开关（与上限区块同命运：随保存/丢弃）
-      '    <div class="settings-section">' +
-      '      <label class="settings-switch-row" for="inpAutoImport">' +
-      '        <input id="inpAutoImport" class="settings-switch" type="checkbox">' +
-      '        <span class="settings-label">' + t("autoImportLabel") + '</span>' +
-      '      </label>' +
-      '      <p class="settings-note">' + t("autoImportNote") + '</p>' +
-      '    </div>' +
       '    <div class="settings-actions">' +
       '      <button type="button" class="settings-btn secondary" data-action="settings-cancel">' + t("cancel") + '</button>' +
       '      <button type="button" class="settings-btn" data-action="settings-save">' + t("save") + '</button>' +
@@ -485,6 +514,14 @@
       var want = state.text || "";
       if (reqText.value !== want) reqText.value = want;
     }
+
+    // 主窗口「文本自动处理」三开关：以 state 为唯一显示来源（严格恢复值）
+    var autoEl = document.getElementById("inpAutoImport");
+    if (autoEl) autoEl.checked = state.autoImport === true;
+    var mdEl = document.getElementById("chkStripMarkdown");
+    if (mdEl) mdEl.checked = state.stripMarkdown === true;
+    var urlEl = document.getElementById("chkStripUrls");
+    if (urlEl) urlEl.checked = state.stripUrls === true;
 
     renderImportFeedback();
     updateInputStatus();
@@ -643,9 +680,6 @@
     var err = document.getElementById("settingsErr");
     if (err) err.textContent = "";
     syncSettingsControls(limitChars());
-    // 自动导入开关：每次打开从 state 重新预填（取消/Esc/遮罩丢弃靠这一步复位）
-    var ai = document.getElementById("inpAutoImport");
-    if (ai) ai.checked = state.autoImport;
     ov.classList.add("open");
     var inp = document.getElementById("inpMaxChars");
     if (inp) inp.focus();
@@ -664,15 +698,20 @@
       if (err) err.textContent = t("invalidNumber");
       return;                                   // 非法：提示、不落盘、不关闭
     }
-    var aiEl = document.getElementById("inpAutoImport");
-    var ai = aiEl ? !!aiEl.checked : state.autoImport;
     state.maxInputChars = v;
-    state.autoImport = ai;
     if (window.ClipRPC)
-      ClipRPC.call("config.set", { maxInputChars: v, autoImport: ai }).catch(function () {});
+      ClipRPC.call("config.set", { maxInputChars: v }).catch(function () {});
     closeSettings();
     // 重估状态栏与朗读可用性（降限 → 文本超限：保留文本、禁朗读，§2.5）
     updateView();
+  }
+
+  // Stage 2.x：主窗口「文本自动处理」三开关独立持久化（合并式写入，只写本字段）
+  function saveTextOption(name, value) {
+    if (!window.ClipRPC) return;
+    var patch = {};
+    patch[name] = (value === true);
+    ClipRPC.call("config.set", patch).catch(function () {});
   }
 
   // ---------------------------------------------------------------
@@ -1013,6 +1052,87 @@
   }
 
   // ---------------------------------------------------------------
+  // Stage 2+ §6：页面侧唯一净化入口 processIncomingText（同步，四入口汇合）
+  //   raw → 阶段一 256KB UTF-8 字节闸（D1）→ 阶段二净化（D11/D12/D15）
+  //   → 阶段三 candidate 长度闸（D29：prefix/suffix 合成与检查都在本函数内，
+  //   长度判断绝不散落各入口）
+  //   成功：{ ok:true, text, candidate }——text 为净化结果（写入 state.text
+  //   的值），candidate = prefix + text + suffix（粘贴/拖放直接写入 textarea）
+  //   失败：{ ok:false, reason }——reason 四值封闭集合（D28）：
+  //     raw-too-big / normalize-failed / too-long / empty-after-normalize
+  //   超限类失败附 chars（码点数）供调用处置位 overLimitChars（§6.6.1）
+  //   只净化、不交付：写 state.text / textRevision / 反馈行仍由各入口既有
+  //   交付逻辑完成；Host 双闸原样保留（D2），Host 不净化不回改。
+  // ---------------------------------------------------------------
+  var RAW_MAX_BYTES = 256 * 1024;   // D1：页面侧 raw 闸 = 256KB UTF-8 字节
+
+  function processIncomingText(raw, opts) {
+    var strip = !!(opts && opts.stripMarkdown);
+    var urls = !!(opts && opts.stripUrls);
+    var prefix = (opts && typeof opts.prefix === "string") ? opts.prefix : "";
+    var suffix = (opts && typeof opts.suffix === "string") ? opts.suffix : "";
+    // 阶段一（D1）：UTF-8 字节闸，拒绝不截断（TextEncoder 与 Host utf8 同口径）；
+    // 构造失败 → fail-closed 按净化失败拒绝（D12 精神，绝不放行未过闸输入）
+    var bytes;
+    try {
+      bytes = new TextEncoder().encode(raw).length;
+    } catch (e) {
+      return { ok: false, reason: "normalize-failed" };
+    }
+    if (bytes > RAW_MAX_BYTES)
+      return { ok: false, reason: "raw-too-big", chars: charCount(prefix + raw + suffix) };
+    // 阶段二（D11/D12）：同步纯函数；任何异常 → 拒绝本次、绝不交付半净化
+    var text;
+    try {
+      text = window.ClipNormalize.normalize(raw, {
+        stripMarkdown: strip, stripUrls: urls
+      });
+    } catch (e) {
+      return { ok: false, reason: "normalize-failed" };
+    }
+    // D16：净化后全空白 → 拒绝本次、保留旧文本
+    if (text.trim() === "")
+      return { ok: false, reason: "empty-after-normalize" };
+    // 阶段三（D29）：candidate 在入口内合成并检查（码点计数，与 Stage 2 计量同口径）
+    var candidate = prefix + text + suffix;
+    var n = charCount(candidate);
+    if (n > limitChars()) {
+      // 「已超限降限放行编辑」的修正路径保留（§5）：文本此前已超限（上限被
+      // 调小的降限场景）→ 放行编辑，否则超限文本无法修正；该判断只在本入口内
+      if (charCount(state.text) <= limitChars())
+        return { ok: false, reason: "too-long", chars: n };
+    }
+    return { ok: true, text: text, candidate: candidate };
+  }
+
+  // §6.6/D18：净化失败时 clipboard.changed 两分支的处置。reason → import.js
+  // 反馈 reason 的映射只发生在本边界（D28），页面诊断与导入反馈两层各自清晰。
+  function handleIncomingFail(r, manualRid) {
+    var over = (r.reason === "too-long" || r.reason === "raw-too-big");
+    if (manualRid !== null && manualRid !== undefined) {
+      // 手动导入：失败必须结束 requestId（D18），否则反馈行永久停在「导入中…」、
+      // 协议层出现悬空请求；raw-too-big → too-long 映射仅此处（复用既有文案）
+      var reason = (r.reason === "raw-too-big") ? "too-long" : r.reason;
+      if (over && typeof r.chars === "number") state.overLimitChars = r.chars;
+      imp.onResponse(manualRid, { ok: false, reason: reason });
+      updateView();
+      return;
+    }
+    // 自动广播（无 requestId）：不写反馈行（反馈行是手动导入语义）
+    if (over) {
+      // 超限 → 状态栏超限态（与现状 Host tooLong 行为同层）
+      if (typeof r.chars === "number") state.overLimitChars = r.chars;
+      updateView();
+      return;
+    }
+    // 净化异常/净化后为空（D12）：保留旧文本 + testMode 记录（S12 断言用）。
+    // 产品模式 Host 拒绝 test.event → promise reject，catch 静默吞掉。
+    if (window.ClipRPC)
+      ClipRPC.call("test.event", { reason: r.reason, where: "clipboard.changed" })
+        .catch(function () {});
+  }
+
+  // ---------------------------------------------------------------
   // Stage 2.3 §4.1：显式导入触发（按钮与 Ctrl+Shift+V 完全同路）
   //   clip.read{requestId} → 响应只含状态；文本只经定向 clipboard.changed
   //   事件进入页面（单一路径不变，§4.2）；3s 超时 → 通道 B"未连接"（§10.3）
@@ -1107,11 +1227,14 @@
     var act = null;
     var inTimely = false;
     var preset = null;
+    var textOpt = null;
     while (el && el !== document.body) {
       if (el.getAttribute) {
         var a = el.getAttribute("data-action");
         if (a) { act = a; break; }
         if (el.getAttribute("data-timely")) { inTimely = true; break; }
+        var to = el.getAttribute("data-textopt");
+        if (to) { textOpt = to; break; }
         var pv = el.getAttribute("data-preset");
         if (pv) { preset = pv; break; }
       }
@@ -1160,6 +1283,16 @@
       return;
     }
 
+    // 2b. 主窗口「文本自动处理」三开关：同 timely 的 click→change 时序——
+    //     先按原生 checked 提交 state，避免 wake/updateView 把勾选打回旧值；
+    //     持久化由随后触发的 change 分支统一完成（单次 config.set）。
+    if (textOpt) {
+      if (el && typeof el.checked === "boolean")
+        state[textOpt] = (el.checked === true);
+      wake();
+      return;
+    }
+
     // 4. 手动朗读：独立分支，直接朗读当前文本（覆盖补读语义；OFF 下同样可用）
     if (act === "play") {
       wake();
@@ -1195,6 +1328,22 @@
     if (ov && ov.classList.contains("open")) { e.preventDefault(); closeSettings(); }
   });
 
+  // 与 input 事件同一的状态同步函数（Stage 2+ §6.2 方案 A：程序赋值 ta.value
+  // 不触发原生 input 事件，必须显式调用本函数——同一实现、绝不复制第二份逻辑，
+  // 避免两套输入处理随演化分叉）：state.text / textRevision++ / 字符计数
+  //（updateView 内）/ 超限态清零。
+  function commitText(value) {
+    var wasOver = state.overLimitChars > 0;
+    state.overLimitChars = 0;   // 正常提交 → 解除历史超限提示
+    if (state.text !== value) {
+      state.text = value;
+      state.textRevision++;
+      updateView();   // 空文本 → btnPlay 禁用；value 相等 → 光标不跳
+    } else if (wasOver) {
+      updateView();   // 值未变但超限态在 → 仅刷新状态栏
+    }
+  }
+
   document.addEventListener("input", function (e) {
     // Stage 2.3 §5.1：手动编辑 → state.text / textRevision++（绝不动
     // readerTaskRevision——编辑不中断在飞朗读；编辑不触发自动朗读）
@@ -1212,15 +1361,7 @@
         updateView();
         return;
       }
-      var wasOver = state.overLimitChars > 0;
-      state.overLimitChars = 0;   // 正常编辑 → 解除历史超限提示
-      if (state.text !== e.target.value) {
-        state.text = e.target.value;
-        state.textRevision++;
-        updateView();   // 空文本 → btnPlay 禁用；value 相等 → 光标不跳
-      } else if (wasOver) {
-        updateView();   // 值未变但超限态在 → 仅刷新状态栏
-      }
+      commitText(e.target.value);   // 与粘贴/拖放共用同一状态同步函数
       return;
     }
     if (e.target && e.target.id === "inpRate") {
@@ -1250,29 +1391,89 @@
     }
   });
 
-  // 超限粘贴（2026-12 需求）：整段拒绝、不写入、不截断，原 state.text 保留。
-  // 只读取事件内 clipboardData（不触碰系统剪贴板——铁律：绝不写系统剪贴板）。
+  // ---------------------------------------------------------------
+  // Stage 2+ §6.2：paste 方案 A（D19/D20）与 drop（D14/D26/D27）共用的
+  // 选区替换管线——统一入口净化（candidate 合成与阶段三检查都在入口内，D29）
+  // → 程序写入 + 恢复光标 → 显式调用与 input 同一的 commitText（同一实现）
+  // ---------------------------------------------------------------
+  function insertFromIncoming(ta, raw) {
+    var prefix = ta.value.slice(0, ta.selectionStart);
+    var suffix = ta.value.slice(ta.selectionEnd);
+    var r = processIncomingText(raw, {
+      stripMarkdown: state.stripMarkdown, stripUrls: state.stripUrls,
+      prefix: prefix, suffix: suffix
+    });
+    if (!r.ok) {
+      // 失败 → 什么都不写（原子性，§6.5）；超限 → overLimitChars 置位 +
+      // updateView（沿现状超限反馈），旧文本保留
+      if (r.reason === "too-long" || r.reason === "raw-too-big") {
+        if (typeof r.chars === "number") state.overLimitChars = r.chars;
+        updateView();
+      }
+      return r;
+    }
+    ta.value = r.candidate;                 // 按选区替换写入（D26，非追加）
+    // 光标落在净化后插入文本之后（selectionStart 与 slice 同为 UTF-16 下标）
+    ta.selectionStart = ta.selectionEnd = prefix.length + r.text.length;
+    commitText(r.candidate);                // 与 input 事件同一状态同步函数
+    return r;
+  }
+
+  // 超限粘贴（2026-12 需求 + Stage 2+ 方案 A，D19）：恒拦截 → 事件内读取
+  // clipboardData（不触碰系统剪贴板——铁律：绝不写系统剪贴板）→ 统一入口净化
+  // → 程序按选区插入。原文不先进入编辑框（无「原文短暂可见」窗口）。
   document.addEventListener("paste", function (e) {
     var ta = e.target;
     if (!ta || ta.id !== "requestText") return;
+    e.preventDefault();                     // 方案 A：恒拦截（D19）
     var pasted = (e.clipboardData && e.clipboardData.getData("text/plain")) || "";
-    var wouldBe = charCount(ta.value) + charCount(pasted);
-    var limP = limitChars();
-    // 文本此前已超限（降限场景）→ 放行编辑（修正路径），否则整段拒绝
-    var alreadyOverP = charCount(state.text) > limP;
-    if (wouldBe > limP && !alreadyOverP) {
-      e.preventDefault();
-      state.overLimitChars = wouldBe;   // 显示"将要粘贴的总量"与超出量
-      updateView();
-    } else if (state.overLimitChars > 0) {
-      state.overLimitChars = 0;         // 合法粘贴 → 解除历史超限提示
-      updateView();
-    }
+    insertFromIncoming(ta, pasted);
+  });
+
+  // Stage 2+ §6.2 Drop（D14/D27）：dragover 不 preventDefault 则浏览器不触发
+  // drop 事件；drop 无条件 preventDefault（防浏览器打开文件/导航到文件内容）
+  document.addEventListener("dragover", function (e) {
+    var ta = e.target;
+    if (!ta || ta.id !== "requestText") return;
+    e.preventDefault();
+  });
+
+  // D27 文件判定：files 非空，或 types 含 "Files"（文件 flavor 判定先于文本判定）
+  function dropHasFiles(dt) {
+    if (!dt) return false;
+    if (dt.files && dt.files.length > 0) return true;
+    var types = dt.types;
+    if (!types) return false;
+    for (var i = 0; i < types.length; i++) if (types[i] === "Files") return true;
+    return false;
+  }
+
+  document.addEventListener("drop", function (e) {
+    var ta = e.target;
+    if (!ta || ta.id !== "requestText") return;
+    e.preventDefault();                     // 无条件：所有分支都阻止默认行为
+    var dt = e.dataTransfer;
+    // 分支1（D27 文件判定优先）：存在文件数据 → 本期拒绝、不进净化管线、
+    // 不修改文本——防文件路径/文件名等文本表示被误当朗读内容
+    if (dropHasFiles(dt)) return;
+    var dropped = (dt && dt.getData("text/plain")) || "";
+    if (dropped === "") return;             // 分支3：无文件且无文本 → 拒绝
+    insertFromIncoming(ta, dropped);         // 分支2：同 paste 管线（D26 选区替换）
   });
 
   document.addEventListener("change", function (e) {
     var t = e.target;
     if (!t) return;
+
+    // Stage 2.x：主窗口「文本自动处理」三开关（独立持久化，合并式只写本字段；
+    // 切换只影响之后的输入，不改写已在编辑框/朗读中的当前文本）
+    var optKey = t.getAttribute ? t.getAttribute("data-textopt") : null;
+    if (optKey === "autoImport" || optKey === "stripMarkdown" || optKey === "stripUrls") {
+      state[optKey] = (t.checked === true);
+      saveTextOption(optKey, state[optKey]);
+      updateView();
+      return;
+    }
 
     // 及时语音开关（§4.1 同级分支：OFF→ON 从头朗读；ON→OFF 停自动路径+清 pending）
     if (t.id === "chkTimely") {
@@ -1382,6 +1583,9 @@
           // 自动导入开关：仅字面 false 关闭；缺失/类型不符/config.get 失败 → 默认开
           if (cfg && typeof cfg.autoImport === "boolean")
             state.autoImport = cfg.autoImport;
+          // Stage 2.x 文本过滤：严格恢复——仅字面 true 开启；缺失/类型不符/失败 → false
+          state.stripMarkdown = !!(cfg && cfg.stripMarkdown === true);
+          state.stripUrls = !!(cfg && cfg.stripUrls === true);
         }).catch(function () {}).then(function () {
           // 无论成败都标记配置已加载，解锁语言推导（E7：失败则按默认中文）
           state.configLoaded = true;
@@ -1410,24 +1614,45 @@
         return;
       }
       if (!data || typeof data.text !== "string" || data.text === "") return;
+      // Stage 2+ §6.2：定向交付（带 requestId）与自动广播（无 requestId）都在
+      // 内容比较/记账之前汇合于统一入口净化；比较与记账一律按净化后（D13）。
+      // 失败路径：手动 → imp.onResponse 结束 requestId（D18）；广播 → 不写反馈行。
+      var manualRid = (imp && typeof data.requestId === "number") ? data.requestId : null;
+      var r = processIncomingText(data.text, {
+        stripMarkdown: state.stripMarkdown, stripUrls: state.stripUrls,
+        prefix: "", suffix: ""
+      });
+      if (!r.ok) {
+        handleIncomingFail(r, manualRid);
+        return;
+      }
+      var text = r.text;                   // 净化后文本（唯一交付值，显示==朗读）
       var apply = true;
-      if (imp && typeof data.requestId === "number") {
+      if (manualRid !== null) {
         // 显式导入交付（定向、带 requestId）→ 导入状态机：请求关联、
-        // importOrder 顺序、幂等记账（Stage 2.3 §4.2 裁定 3/4）
-        var d = imp.onDelivery(data, state.text);
+        // importOrder 顺序、幂等记账（Stage 2.3 §4.2 裁定 3/4）。
+        // D13：记账按净化后——length 为净化后码点数（与页面 charCount、
+        // Host utf8Length 同口径）；requestId/truncated 沿用 Host 交付。
+        var d = imp.onDelivery({
+          requestId: data.requestId,
+          text: text,
+          length: charCount(text),
+          truncated: !!data.truncated
+        }, state.text);
         if (!d || !d.accept) return;      // 防御：非本页 requestId / 重复交付
         apply = !!d.apply;                // 内容相同 → 不增版本、不重复朗读
-      } else if (data.text === state.text) {
-        // 自动导入广播（无 requestId；Stage 1 路径 + 裁定 D 页面侧内容比较）。
+      } else if (text === state.text) {
+        // 自动导入广播（无 requestId；Stage 1 路径 + 裁定 D 页面侧内容比较，
+        // D13：按净化后比较——原文 A≠B 但净化后相同 → 视为无变化不交付）。
         // 不得走 imp.onDelivery——它按 requestId 记账，无请求的广播会被
         // not-issued 拒绝，导致产品页（必加载 import.js）自动导入失效。
         apply = false;
       }
       state.overLimitChars = 0;           // 正文交付到达 → 解除超限提示
       if (apply) {
-        state.text = data.text;
+        state.text = text;
         state.textRevision++;             // §5.1：内容变化才递增
-        reader.setText(data.text);        // 内部 stop()：立即替换旧朗读任务（taskRev++）
+        reader.setText(text);             // 内部 stop()：立即替换旧朗读任务（taskRev++）
         state.sentenceCount = reader.sentences.length;
         state.sentenceIndex = 0;
         // §4：ON → 按 [AR] 自动朗读；OFF → 只更新文本框（默认关）

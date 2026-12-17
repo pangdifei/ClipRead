@@ -73,6 +73,9 @@ bool configLoad(AppConfig& out) {
     }
     // 剪贴板自动导入：严格恢复——仅字面 bool 生效，缺失/类型不符 → true（D2）
     out.autoImport = v.getBool("autoImport", true);
+    // Stage 2.x 文本过滤：严格恢复——仅字面 true 开启，缺失/类型不符 → false
+    out.stripMarkdown = v.getBool("stripMarkdown", false);
+    out.stripUrls = v.getBool("stripUrls", false);
     const mj::Value* win = v.find("window");
     if (win && win->type == mj::Value::Obj) {
         out.hasWindow = true;
@@ -94,6 +97,8 @@ bool configSave(const AppConfig& in) {
     root.set("uiLang", mj::Value::makeString(in.uiLang == "en" ? "en" : "zh"));
     root.set("maxInputChars", mj::Value::makeNumber(in.maxInputChars));
     root.set("autoImport", mj::Value::makeBool(in.autoImport));
+    root.set("stripMarkdown", mj::Value::makeBool(in.stripMarkdown));
+    root.set("stripUrls", mj::Value::makeBool(in.stripUrls));
     mj::Value win = mj::Value::makeObject();
     win.set("left",   mj::Value::makeNumber(in.winLeft));
     win.set("top",    mj::Value::makeNumber(in.winTop));

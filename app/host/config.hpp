@@ -21,6 +21,11 @@ struct AppConfig {
     // 严格恢复：仅字面 bool 生效，缺失/类型不符 → true；文件级解析失败由
     // 剪贴板 gate 单点 fail-closed（D7），本字段不改变 configLoad 返回语义。
     bool autoImport = true;
+    // Stage 2.x 文本自动处理：Markdown 符号过滤 / URL 过滤（默认关，独立持久化）。
+    // 严格恢复：仅字面 true 开启；缺失/类型不符 → false（D6 默认关）。
+    // 基础字符净化固定开启，不提供配置字段。
+    bool stripMarkdown = false;
+    bool stripUrls = false;
     // 窗口位置（宿主启动/关闭时读写）
     bool hasWindow = false;
     int  winLeft   = 100;
