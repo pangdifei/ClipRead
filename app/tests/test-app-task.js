@@ -58,10 +58,13 @@ function ok(cond, label) {
 // ----------------------------------------------------------------------------
 // 最小浏览器环境沙箱 + 产品脚本真实加载
 // ----------------------------------------------------------------------------
-function makeEnv() {
+function makeEnv(opts) {
+  const bootMode = opts && opts.boot === true;
   const rpcCalls = [];                       // 记账：{method, params}
   const rpcPending = Object.create(null);    // method → [{resolve, reject}]（FIFO）
   const docHandlers = Object.create(null);   // document 事件委托表
+  const rpcOn = Object.create(null);         // 第二批 B：捕获 ClipRPC.on(name, fn) 注册
+  const rpcConn = [];                        // 第二批 B：捕获 ClipRPC.onStateChange(fn) 注册
 
   function makeEl(id) {
     return {
@@ -80,7 +83,11 @@ function makeEnv() {
   const documentStub = {
     readyState: "loading",   // boot() 挂起：DOMContentLoaded 永不触发
     body: null,
-    getElementById(id) { return id === "app" ? appEl : (id === "selVoice" ? selVoiceEl : null); },
+    // 第二批 B：boot 模式下对任意 id 返回通用元素（buildSkeleton/updateView 需要）
+    getElementById(id) {
+      if (bootMode) return makeEl(id);
+      return id === "app" ? appEl : (id === "selVoice" ? selVoiceEl : null);
+    },
     addEventListener(type, fn) { (docHandlers[type] = docHandlers[type] || []).push(fn); },
     createElement() { return makeEl(""); }
   };
@@ -104,7 +111,10 @@ function makeEnv() {
         (rpcPending[method] = rpcPending[method] || []).push({ resolve: resolve, reject: reject });
       });
     },
-    on() {}, onStateChange() {}, connect() {}
+    // 第二批 B：无条件捕获注册（不跑 boot 的用例行为零变化）
+    on(name, fn) { rpcOn[name] = fn; },
+    onStateChange(fn) { rpcConn.push(fn); },
+    connect() {}
   };
 
   const sandbox = {
@@ -151,7 +161,26 @@ function makeEnv() {
     },
     // 排空微任务链（ClipRPC Promise → acquire 回调 → Reader 同步链）
     flush() { return new Promise(r => setImmediate(r)); },
-    wait(ms) { return new Promise(r => setTimeout(r, ms)); }
+    wait(ms) { return new Promise(r => setTimeout(r, ms)); },
+    // 第二批 B：手动触发 boot（仅 makeEnv({boot:true}) 下有效）
+    boot() {
+      const handlers = docHandlers["DOMContentLoaded"];
+      if (handlers && handlers.length) handlers[0]({});
+    },
+    // 第二批 B：派发 lease.changed 事件（经捕获的 rpcOn 处理器）
+    fireEvent(name, data, seq) {
+      const handler = rpcOn[name];
+      if (handler) handler(data, seq);
+    },
+    // 第二批 B：派发连接状态变化（经捕获的 rpcConn 处理器）
+    fireConn(stateStr) {
+      rpcConn.forEach(fn => fn(stateStr));
+    },
+    // 第二批 B：派发 change 委托（target 带 id/checked，getAttribute 返回 null 走 chkTimely 分支）
+    changeEl(id, checked) {
+      const target = { id: id, checked: !!checked, getAttribute() { return null; } };
+      (docHandlers.change || []).forEach(fn => fn({ target: target }));
+    }
   };
 
   // ---- 产品默认值起点（state 初始化原样；各用例按需覆写）----
@@ -698,6 +727,358 @@ async function main() {
     eq(env.speech.cancelCount, 2, "仅起播预清理两次——natural-end 不追加 stop");
     eq(env.state.readerState, "idle", "UI 终态 idle");
     eq(env.task.isAutoLocked(), false, "读完解锁");
+  });
+
+  // ------------------------------------------------------------------ G7
+  console.log("\nG7 第二批 B：应用层生命周期出口收敛与边界用例 (H1-H12)");
+
+  await test("H1 loseLease：双场景（常规 owner===current 与陈旧 owner≠current）终止/解锁/停/归属清零/zero release", async () => {
+    // 场景①：常规 owner === current（经真实 lease.changed granted 入口进入 loseLease）
+    const env1 = makeEnv({ boot: true });
+    env1.boot();
+    const tok1 = await grantPlaying(env1);
+    env1.state.leaseHeld = true;
+    env1.state.leaseOwnerToken = tok1;
+    env1.fireEvent("lease.changed", { epoch: 1, reason: "granted" }, 10);
+    eq(env1.state.leaseHeld, false, "held 清除");
+    eq(env1.state.leaseOwnerToken, null, "归属清零");
+    eq(env1.state.currentTaskToken, null, "current 终止清空");
+    eq(tok1.active, false, "token 失效");
+    eq(env1.rpcCount("lease.release"), 0, "held=false 零 voluntary release (G2)");
+    eq(env1.state.errorKey, "errLeaseLost", "通道 C 提示设置");
+
+    // 场景②：陈旧态 current = B, owner = A, held = true
+    const env2 = makeEnv({ boot: true });
+    env2.boot();
+    const A = setupCurrent(env2, "manual");
+    env2.state.leaseHeld = true;
+    env2.state.leaseOwnerToken = A;
+    const B = setupCurrent(env2, "manual");
+    env2.state.currentTaskToken = B;
+    env2.fireEvent("lease.changed", { epoch: 1, reason: "granted" }, 10);
+    eq(env2.state.leaseHeld, false, "held 清除");
+    eq(env2.state.leaseOwnerToken, null, "陈旧 owner 经出口保证无条件清零");
+    eq(env2.state.currentTaskToken, null, "current 终止清空");
+    eq(B.active, false, "B 失效");
+    eq(env2.rpcCount("lease.release"), 0, "零 voluntary release");
+  });
+
+  await test("H2 preempting：双场景（常规与陈旧 owner≠current）终止/解锁/preempt_ack计数/epoch fencing", async () => {
+    // 场景①：常规 preempting
+    const env1 = makeEnv({ boot: true });
+    env1.boot();
+    const tok1 = await grantPlaying(env1);
+    env1.state.leaseHeld = true;
+    env1.state.leaseOwnerToken = tok1;
+    env1.fireEvent("lease.changed", { epoch: 1, reason: "preempting" }, 10);
+    eq(env1.state.leaseHeld, false, "held 清除");
+    eq(env1.state.leaseOwnerToken, null, "归属清零");
+    eq(env1.state.currentTaskToken, null, "current 清空");
+    eq(tok1.active, false, "token 失效");
+    eq(env1.rpcCount("lease.release"), 1, "正好发一次让位确认");
+    eq(env1.rpcParams("lease.release").reason, "preempt_ack", "reason 为 preempt_ack");
+    eq(env1.state.errorKey, "errLeaseLost", "通道 C 提示");
+
+    // 场景②：陈旧 owner A ≠ current B
+    const env2 = makeEnv({ boot: true });
+    env2.boot();
+    const A = setupCurrent(env2, "manual");
+    env2.state.leaseHeld = true;
+    env2.state.leaseOwnerToken = A;
+    const B = setupCurrent(env2, "manual");
+    env2.state.currentTaskToken = B;
+    env2.fireEvent("lease.changed", { epoch: 1, reason: "preempting" }, 10);
+    eq(env2.state.leaseHeld, false, "held 清除");
+    eq(env2.state.leaseOwnerToken, null, "陈旧 owner 出口保证清零");
+    eq(env2.rpcCount("lease.release"), 1, "让位确认恰一次");
+    eq(env2.rpcParams("lease.release").reason, "preempt_ack", "reason 为 preempt_ack");
+
+    // 场景③：epoch fencing 过期事件丢弃
+    const env3 = makeEnv({ boot: true });
+    env3.boot();
+    env3.state.leaseEpoch = 5;
+    env3.state.leaseHeld = true;
+    env3.fireEvent("lease.changed", { epoch: 2, reason: "preempting" }, 10);
+    eq(env3.state.leaseHeld, true, "过期事件被 fencing 丢弃，held 不变");
+  });
+
+  await test("H3 断连：三场景（常规任务、无任务+owner残留、陈旧owner≠current）单次stop、release=0、不自动恢复", async () => {
+    // 场景①：常规有任务断连
+    const env1 = makeEnv({ boot: true });
+    env1.boot();
+    const tok1 = await grantPlaying(env1);
+    await env1.wait(150);                    // 首句 100ms 排队窗 → 已提交（发声基线）
+    const c0_1 = env1.speech.cancelCount;
+    env1.fireConn("disconnected");
+    eq(env1.speech.cancelCount - c0_1, 1, "仅 stop 恰一次（防双停）");
+    eq(env1.state.currentTaskToken, null, "current 清空");
+    eq(tok1.active, false, "token 失效");
+    eq(env1.rpcCount("lease.release"), 0, "断连零 release RPC");
+    eq(env1.state.leaseOwnerToken, null, "归属清零");
+    // 重连 sync 不自动恢复
+    env1.fireConn("connected");
+    env1.respond("sync", {});
+    await env1.flush();
+    eq(env1.rpcCount("lease.acquire"), 1, "重连后未自动发起新 acquire");
+    eq(env1.speech.speakCount, 1, "未自动发声恢复");
+
+    // 场景②：无任务 + 残留 owner（补 B2 无任务兜底与出口保证）
+    const env2 = makeEnv({ boot: true });
+    env2.boot();
+    env2.state.connected = true;
+    env2.state.leaseHeld = true;
+    const ghost = env2.task.createTaskToken("manual");
+    env2.state.leaseOwnerToken = ghost;
+    env2.state.currentTaskToken = null;
+    const c0_2 = env2.speech.cancelCount;
+    env2.fireConn("disconnected");
+    eq(env2.speech.cancelCount - c0_2, 1, "无任务情形下兜底 stop 恰一次");
+    eq(env2.state.leaseOwnerToken, null, "残留 owner 经出口保证清零");
+    eq(env2.state.leaseHeld, false, "held 清除");
+    eq(env2.rpcCount("lease.release"), 0, "零 release RPC");
+
+    // 场景③：owner ≠ current
+    const env3 = makeEnv({ boot: true });
+    env3.boot();
+    const A = setupCurrent(env3, "manual");
+    env3.state.leaseHeld = true;
+    env3.state.leaseOwnerToken = A;
+    const B = setupCurrent(env3, "manual");
+    env3.state.currentTaskToken = B;
+    const c0_3 = env3.speech.cancelCount;
+    env3.fireConn("disconnected");
+    eq(env3.speech.cancelCount - c0_3, 1, "单次 stop");
+    eq(env3.state.leaseOwnerToken, null, "出口保证清零");
+    eq(env3.state.currentTaskToken, null, "current 清空");
+  });
+
+  await test("H4 denial-wait 断连与重连重申：Q3 全链（pendingRead保留、无源 token、重连不自动恢复、重连后重申起播）", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoLock = true;
+    env.state.timelyVoice = true;
+    env.task.startRead("auto");
+    const T1 = env.state.currentTaskToken;
+    env.respond("lease.acquire", { held: false }); // 拒绝态
+    await env.flush();
+    ok(env.state.pendingRead, "refused 态保留 pendingRead");
+
+    // 断连
+    env.fireConn("disconnected");
+    eq(env.state.currentTaskToken, null, "current 清空");
+    eq(env.rpcCount("lease.release"), 0, "断连零 release");
+    ok(env.state.pendingRead, "断连后 pendingRead 依然保留 (Q3)");
+
+    // 重连
+    env.fireConn("connected");
+    env.respond("sync", {});
+    await env.flush();
+    eq(env.rpcCount("lease.acquire"), 1, "重连后不自动恢复acquire，保持 1");
+
+    // 外部事件 released 触发 resumePendingRead（补读调度以 AWAKE 为前提）
+    env.state.activation = "AWAKE";
+    env.fireEvent("lease.changed", { epoch: 1, reason: "released" }, 1);
+    await env.flush();
+    eq(env.rpcCount("lease.acquire"), 2, "重新发起 acquire");
+    const T2 = env.state.currentTaskToken;
+    ok(T2 && T2 !== T1 && T2.active, "建立全新 token T2");
+    env.respond("lease.acquire", { held: true, epoch: 1 });
+    await env.flush();
+    eq(T2.phase, "playing", "新 token 正常起播");
+  });
+
+  await test("H5 timely-off · pending 阶段：终止/解锁/pendingRead清/autoTask清/autoLock不变/迟到归还不起播", async () => {
+    const env = makeEnv();
+    env.state.autoLock = true;
+    env.task.startRead("auto");
+    const tok = env.state.currentTaskToken;
+    env.state.pendingRead = { revision: 1 };
+    env.state.autoTask = true;
+
+    // 关 timelyVoice (OFF)
+    env.changeEl("chkTimely", false);
+    eq(env.state.timelyVoice, false, "timelyVoice 置为 false");
+    eq(env.state.currentTaskToken, null, "token 终止");
+    eq(tok.active, false, "token 失效");
+    eq(env.state.pendingRead, null, "pendingRead 清");
+    eq(env.state.autoTask, false, "autoTask 清");
+    eq(env.state.autoLock, true, "autoLock 值保持不变");
+    eq(env.speech.cancelCount, 1, "timely-off 触发 stop");
+
+    // 迟到 acquire 获授喂入
+    env.respond("lease.acquire", { held: true, epoch: 1 });
+    await env.flush();
+    eq(env.rpcCount("lease.release"), 1, "迟到获授归还");
+    eq(env.speech.speakCount, 0, "迟到获授不起播");
+    await env.wait(250);
+    eq(env.speech.speakCount, 0, "250ms 后稳定无发声");
+  });
+
+  await test("H6 timely-off · playing 阶段：终止/解锁/单次stop/voluntary release=1/autoLock不变/无复活", async () => {
+    const env = makeEnv();
+    env.state.autoLock = true;
+    const tok = await grantPlaying(env);
+    await env.wait(150);                     // 首句 100ms 排队窗 → 已提交（发声基线）
+    eq(tok.phase, "playing", "playing 阶段确认");
+    const c0 = env.speech.cancelCount;
+
+    env.changeEl("chkTimely", false);
+    eq(env.state.currentTaskToken, null, "终止当前 token");
+    eq(tok.active, false, "token 失效");
+    eq(env.state.autoLock, true, "autoLock 不变");
+    eq(env.rpcCount("lease.release"), 1, "voluntary release 恰一次");
+    eq(env.speech.cancelCount - c0, 1, "timely-off 仅追加一次 stop");
+    await env.wait(250);
+    eq(env.speech.speakCount, 1, "稳定无复活发声");
+  });
+
+  await test("H7 timely-off · paused 阶段：phase=paused前置确认/终止/autoLock不变/延迟无副作用", async () => {
+    const env = makeEnv();
+    env.state.autoLock = true;
+    const tok = await grantPlaying(env);
+    await env.wait(150);                     // 首句 100ms 排队窗 → 已提交（发声基线）
+    env.reader.pause();
+    eq(env.state.readerState, "paused", "UI 状态 paused");
+    eq(tok.phase, "paused", "paused 阶段前置确认");
+
+    env.changeEl("chkTimely", false);
+    eq(env.state.currentTaskToken, null, "终止");
+    eq(env.state.autoLock, true, "autoLock 不变");
+    eq(env.rpcCount("lease.release"), 1, "归还一次");
+    await env.wait(250);
+    eq(env.speech.speakCount, 1, "稳定无复活");
+  });
+
+  await test("H8a Stop 无 token · pendingRead：拒绝态下点击stop清pendingRead，唤醒后不再补读", async () => {
+    const env = makeEnv();
+    env.state.autoLock = true;
+    env.state.timelyVoice = true;
+    env.task.startRead("auto");
+    env.respond("lease.acquire", { held: false }); // 拒绝态，pendingRead 挂起
+    await env.flush();
+    ok(env.state.pendingRead, "pendingRead 存在");
+
+    // 点击 Stop
+    env.click("stop");
+    eq(env.state.pendingRead, null, "Stop 清除 pendingRead");
+
+    // 唤醒手势
+    env.click("pause");
+    eq(env.rpcCount("lease.acquire"), 1, "Stop 后不补读，acquire 计数保持 1");
+  });
+
+  await test("H8b Stop 无 token · pendingStart=\"manual\"：清单空时起播挂起 -> click stop -> 清单恢复不得起播", async () => {
+    const env = makeEnv();
+    env.state.voices = [];                   // 页面侧清单同步为空（判定条件）
+    env.speech.voiceList = []; // 清单空
+    env.task.startRead("manual");
+    eq(env.state.pendingStart, "manual", "挂起为 pendingStart manual");
+    eq(env.state.currentTaskToken, null, "无 token");
+
+    // 点击 Stop
+    env.click("stop");
+    eq(env.state.pendingStart, null, "Stop 清除 pendingStart manual");
+
+    // 清单恢复就绪
+    env.speech.voiceList = [{ voiceURI: "v:zh", name: "Zh Voice", lang: "zh-CN" }];
+    env.speech.onvoiceschanged();
+    eq(env.speech.speakCount, 0, "Stop 后清单就绪不得起播 (Q2 真实泄漏修复证明)");
+    eq(env.state.currentTaskToken, null, "无任务 token 建立");
+  });
+
+  await test("H8c Stop · token活跃 + pendingStart=\"manual\"：finish A后pendingStart亦清，清单恢复不起播", async () => {
+    const env = makeEnv();
+    const tok = await grantPlaying(env);
+    await env.wait(150);                     // 首句 100ms 排队窗 → 已提交（发声基线）
+    env.speech.voiceList = [];
+    env.state.pendingStart = "manual";
+
+    // 点击 Stop
+    env.click("stop");
+    eq(env.state.currentTaskToken, null, "token 终止");
+    eq(env.state.pendingStart, null, "无条件版 Stop 同时清除 active token 下的 pendingStart");
+
+    env.speech.voiceList = [{ voiceURI: "v:zh", name: "Zh Voice", lang: "zh-CN" }];
+    env.speech.onvoiceschanged();
+    eq(env.speech.speakCount, 1, "仅起播1次，后续未复活起播");
+  });
+
+  await test("H9 pendingStart=\"auto\" + Stop：双清锁定，清单恢复不起播，E8守卫维持", async () => {
+    const env = makeEnv();
+    env.state.voices = [];                   // 页面侧清单同步为空（判定条件）
+    env.speech.voiceList = [];
+    env.task.startRead("auto");
+    eq(env.state.pendingStart, "auto", "挂起 auto");
+
+    env.click("stop");
+    eq(env.state.pendingStart, null, "Stop 清除 auto pendingStart");
+
+    env.speech.voiceList = [{ voiceURI: "v:zh", name: "Zh Voice", lang: "zh-CN" }];
+    env.speech.onvoiceschanged();
+    eq(env.speech.speakCount, 0, "不起播");
+  });
+
+  await test("H10 Q5 归属清理契约（探针直调）：owner===token && held=false -> owner=null且release=0；held=true -> release=1", async () => {
+    // 场景①：held = false -> finish 不发 RPC 但清 owner
+    const env1 = makeEnv();
+    const tok1 = setupCurrent(env1);
+    env1.state.leaseHeld = false;
+    env1.state.leaseOwnerToken = tok1;
+    env1.task.finishReadTask(tok1, "manual-stop");
+    eq(env1.state.leaseOwnerToken, null, "归属无条件清零");
+    eq(env1.rpcCount("lease.release"), 0, "held=false 零 release RPC");
+
+    // 场景②：held = true -> finish 发 release=1
+    const env2 = makeEnv();
+    const tok2 = setupCurrent(env2);
+    env2.state.leaseHeld = true;
+    env2.state.leaseOwnerToken = tok2;
+    env2.task.finishReadTask(tok2, "manual-stop");
+    eq(env2.state.leaseOwnerToken, null, "归属清零");
+    eq(env2.rpcCount("lease.release"), 1, "held=true 发 release=1");
+  });
+
+  await test("H11 reader-error 真实 ERROR meta 链路：手动任务 reader-error 终止/release=1/cancelCount不变/state=error；auto任务不重排pendingRead", async () => {
+    // 场景①：手动任务
+    const env1 = makeEnv();
+    env1.state.autoLock = true;
+    const tok1 = await grantPlaying(env1, "manual");
+    await env1.wait(150);                    // 首句 100ms 排队窗 → 已提交（真实 utterance 基线）
+    const c0 = env1.speech.cancelCount;
+    // 经真实的 Reader utterance onerror 触发应用层 onStateChange 完整链路
+    const u1 = env1.speech.lastUtterance;
+    u1.onerror({ error: "network" });
+    eq(env1.state.readerState, "error", "Reader 状态为 error");
+    eq(env1.state.currentTaskToken, null, "任务终止，current 清空");
+    eq(tok1.active, false, "token 失效");
+    eq(env1.rpcCount("lease.release"), 1, "按归属释放一次");
+    eq(env1.speech.cancelCount - c0, 0, "reader-error 不入 NEEDS_STOP，cancelCount 不变 (对照 D1 not-allowed)");
+
+    // 场景②：auto 任务
+    const env2 = makeEnv();
+    env2.state.autoLock = true;
+    env2.state.timelyVoice = true;
+    const tok2 = await grantPlaying(env2, "auto");
+    await env2.wait(150);                    // 首句 100ms 排队窗 → 已提交（真实 utterance 基线）
+    const u2 = env2.speech.lastUtterance;
+    u2.onerror({ error: "network" });
+    eq(env2.state.currentTaskToken, null, "auto 任务终止");
+    eq(env2.state.pendingRead, null, "自动任务 reader-error 不重建 pendingRead (与 D3 not-allowed 分流对照)");
+  });
+
+  await test("H12 规则5：token终止清理 pendingStart=\"auto\"，清单恢复不起播", async () => {
+    const env = makeEnv();
+    const tok = await grantPlaying(env);
+    await env.wait(150);                     // 首句 100ms 排队窗 → 已提交（发声基线）
+    env.speech.voiceList = [];
+    env.state.pendingStart = "auto"; // 模拟交接或并发挂起中的 auto pendingStart
+
+    env.task.finishReadTask(tok, "manual-stop");
+    eq(env.state.pendingStart, null, "规则5 清除 pendingStart auto");
+
+    env.speech.voiceList = [{ voiceURI: "v:zh", name: "Zh Voice", lang: "zh-CN" }];
+    env.speech.onvoiceschanged();
+    eq(env.speech.speakCount, 1, "仅起播初始1次，pendingStart 清除后清单恢复不起播");
   });
 
   // ---------------------------------------------------------------- 汇总
