@@ -85,6 +85,7 @@ stage0/ stage01/  冻结的历史基线
 - **2026-12 输入规模**（字符计数 / 时长预估 / 20,000 字符超限拒绝）已交付：四道门禁全绿（clip 18/18、part4 22/22、r2 25/25、autoplay 14/14）
 - **2026-12 自动导入开关**（主窗口「文本自动处理」区可关自动导入；关闭后宿主零剪贴板读取，导入按钮 / `Ctrl+Shift+V` / 直接粘贴 / 拖放仍可用）已交付
 - **2026-12 文本自动处理（Stage A）**：主窗口「自动导入剪裁版 / 过滤 Markdown 符号 / 过滤 URL」三开关（后两者默认关、独立持久化）+ 基础净化说明行；`stripUrls` 边界修复见 `docs/STAGE-2-PLUS-URL-FILTER-DESIGN.md`；五道门禁全绿（unit：normalize 65/65 + reader 8/8 + import-fail 6/6、part4 44/44、clip 18/18、r2 25/25、autoplay 14/14）
+- **读完当前段再接收（autoLock）**：仅设计评审稿，未实现（`docs/STAGE-2-PLUS-AUTO-LOCK-DESIGN.md`）
 - 详细阶段计划见 `docs/STAGE-2-PLAN.md`
 
 ---
@@ -170,4 +171,5 @@ stage0/ stage01/  frozen historical baselines
 - **2026-12 input scale** (char count / reading-time estimate / 20,000-char over-limit rejection) shipped: all four gates green (clip 18/18, part4 22/22, r2 25/25, autoplay 14/14)
 - **2026-12 auto-import switch** (can be turned off in the main window's Text auto-processing panel; while off the host performs **zero clipboard reads** — the Import button, Ctrl+Shift+V, a direct paste and a drop still work) shipped
 - **2026-12 text auto-processing (Stage A)**: three main-window switches (auto-import, Filter Markdown symbols, Filter URLs — the two filters default off and persist independently) plus a non-interactive basic-cleanup note; `stripUrls` boundary fixes in `docs/STAGE-2-PLUS-URL-FILTER-DESIGN.md`; all five gates green (unit: normalize 65/65 + reader 8/8 + import-fail 6/6, part4 44/44, clip 18/18, r2 25/25, autoplay 14/14)
+- **Finish current passage first (autoLock)**: design review draft only, not implemented (`docs/STAGE-2-PLUS-AUTO-LOCK-DESIGN.md`)
 - See `docs/STAGE-2-PLAN.md` for the full stage plan
