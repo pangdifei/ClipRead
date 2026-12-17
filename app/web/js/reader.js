@@ -189,15 +189,18 @@
     var idx = Math.min(Math.max(this.currentIndex, 0), this.sentences.length - 1);
     // R1.2：重启 timer 捕获完整三元组（含 leaseEpoch/opToken）——100ms 内
     // Lease 丢失或新操作互斥由守卫拦截，不只依赖 rev+state（审计收紧项）
+    // 回调顺序（复审退回修正）：① guard ② timer 身份 ③ 才改共享状态 ④ 状态 ⑤ speak
     var restartGuard = this.captureGuard();
     // 沿用 P0-4：cancel 后延迟 100ms 提交，避免与 cancel 竞争
-    this.pendingTimer = this._setTimeout(function () {
+    var restartTimerId = this._setTimeout(function () {
+      if (!self.guardValid(restartGuard)) return;
+      if (self.pendingTimer !== restartTimerId) return;
       self.pendingTimer = null;
       self.isPendingStart = false;
-      if (!self.guardValid(restartGuard)) return;
       if (self.state !== State.PLAYING) return;
       self.speakSentence(restartGuard.taskRev, idx);
     }, 100);
+    this.pendingTimer = restartTimerId;
   };
   Reader.prototype.setRate = function (r) { this.rate = r; };
   Reader.prototype.setPitch = function (p) { this.pitch = p; };
@@ -238,14 +241,17 @@
     }
 
     // 4) 失败检查在 rev++ 之后：失败也已作废旧代次，且原因可区分
+    var failOwner = this.ownerToken;
     if (!this.sentences || this.sentences.length === 0) {
       this.isPendingStart = false;
       this.setState(State.ERROR, "empty-text", "empty-text");
+      if (this.ownerToken === failOwner) this.ownerToken = null;
       return false;
     }
     if (!this.speech) {
       this.isPendingStart = false;
       this.setState(State.ERROR, "no speechSynthesis available", "no-speech");
+      if (this.ownerToken === failOwner) this.ownerToken = null;
       return false;
     }
 
@@ -254,15 +260,18 @@
 
     var self = this;
     // R1.2：首句启动 timer 捕获完整三元组（Lease 丢失不得提交 speak）
+    // 回调顺序（复审退回修正）：① guard ② timer 身份 ③ 才改共享状态 ④ 状态 ⑤ speak
     var startGuard = this.captureGuard();
     // P0-4/P0-3 约束：cancel 后延迟 100ms 提交首句，避免与 cancel 竞争
-    this.pendingTimer = this._setTimeout(function () {
+    var startTimerId = this._setTimeout(function () {
+      if (!self.guardValid(startGuard)) return;
+      if (self.pendingTimer !== startTimerId) return;
       self.pendingTimer = null;
       self.isPendingStart = false;
-      if (!self.guardValid(startGuard)) return;
       if (self.state !== State.PLAYING) return;
       self.speakSentence(startGuard.taskRev, 0);
     }, 100);
+    this.pendingTimer = startTimerId;
     return true;
   };
 
@@ -274,6 +283,8 @@
     if (index >= this.sentences.length) {
       // 自然结束：归属清理前先构造 meta（ownerToken 为本任务非 null 令牌）
       this.setState(State.IDLE, null, "natural", taskOwner);
+      // 终态后条件清理：仅当同步回调未启动新任务时才清（避免无期限残留/误清新任务）
+      if (this.ownerToken === taskOwner) this.ownerToken = null;
       return;
     }
 
@@ -334,6 +345,7 @@
       if (errStr === "interrupted" || errStr === "canceled") {
         if (self.state === State.PLAYING) {
           self.setState(State.IDLE, null, errStr, taskOwner);
+          if (self.ownerToken === taskOwner) self.ownerToken = null;
         }
         return;
       }
@@ -375,10 +387,12 @@
         // meta.rev = 自增后值；ownerToken 用创建时捕获值——
         // rev++ 与 setState 之间不清理归属（R1.2 实现约束）
         self.setState(State.ERROR, errStr, "not-allowed", taskOwner);
+        if (self.ownerToken === taskOwner) self.ownerToken = null;
         return;
       }
       // 真实错误：meta 携带本任务归属，归属清理只能在回调之后
       self.setState(State.ERROR, errStr, "error", taskOwner);
+      if (self.ownerToken === taskOwner) self.ownerToken = null;
     };
 
     this.metrics.speakCalls++;
@@ -449,14 +463,17 @@
       var requeueGuard = this.captureGuard();   // §8.1：100ms 重排队同样三元组守卫
       this.isPendingStart = true;
       this.clearPendingTimer();
-      this.pendingTimer = this._setTimeout(function () {
+      // 回调顺序（复审退回修正）：① guard ② timer 身份 ③ 才改共享状态 ④ 状态 ⑤ speak
+      var requeueTimerId = this._setTimeout(function () {
+        if (!self.guardValid(requeueGuard)) return;
+        if (self.pendingTimer !== requeueTimerId) return;
         self.pendingTimer = null;
         self.isPendingStart = false;
-        if (!self.guardValid(requeueGuard)) return;
         if (self.state === State.PLAYING) {
           self.speakSentence(requeueGuard.taskRev, requeueIdx);
         }
       }, 100);
+      this.pendingTimer = requeueTimerId;
       return;
     }
 
@@ -469,14 +486,17 @@
       var bpGuard = this.captureGuard();
       this.isPendingStart = true;
       this.clearPendingTimer();
-      this.pendingTimer = this._setTimeout(function () {
+      // 回调顺序（复审退回修正）：① guard ② timer 身份 ③ 才改共享状态 ④ 状态 ⑤ speak
+      var bpTimerId = this._setTimeout(function () {
+        if (!self.guardValid(bpGuard)) return;
+        if (self.pendingTimer !== bpTimerId) return;
         self.pendingTimer = null;
         self.isPendingStart = false;
-        if (!self.guardValid(bpGuard)) return;
         if (self.state === State.PLAYING) {
           self.speakSentence(bpGuard.taskRev, idx);
         }
       }, 100);
+      this.pendingTimer = bpTimerId;
       return;
     }
 

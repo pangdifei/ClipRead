@@ -118,6 +118,22 @@ function makeFakeClock() {
         }
       }
       return false;
+    },
+    // 跨任务交叉：取最近一次该 delay 入队的 timer id
+    latestId(delay) {
+      let found = null;
+      for (const t of timers.values()) {
+        if (t.delay === delay) found = t.id;
+      }
+      return found;
+    },
+    // 按 id 手动执行指定回调（含已被 clear 标记的旧任务 timer）
+    fireById(id) {
+      const t = timers.get(id);
+      if (!t) return false;
+      timers.delete(id);
+      t.fn();
+      return true;
     }
   };
 }
@@ -905,6 +921,246 @@ async function runAll() {
     const playEv = events.filter((e) => e.s === "playing").pop();
     assert.strictEqual(playEv.meta.ownerToken, token2, "再次 play 重新绑定 ownerToken");
     assert.strictEqual(reader.ownerToken, token2);
+  });
+
+  // ==========================================================================
+  // 复审退回修正（跨任务交叉 + 归属终态生命周期）
+  // ==========================================================================
+
+  // 23. A→B：旧首句 timer 迟到不得清除 B 的 timer / 改 B 等待状态；B 仍正常播一次
+  await test("R1.2 cross-task A→B: stale first-sentence timer cannot clobber B pending state", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); },
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    const tokenA = { id: "A", active: true };
+    const tokenB = { id: "B", active: true };
+
+    reader.play("A第一句。A第二句。", { ownerToken: tokenA });
+    const idA = clock.latestId(100);
+    assert.ok(idA, "A 首句 timer 已入队");
+
+    // B 在 A 的 100ms 窗口内替换
+    reader.play("B第一句。B第二句。", { ownerToken: tokenB });
+    const idB = reader.pendingTimer;
+    assert.ok(idB && idB !== idA, "B 获得新 timer 引用");
+    assert.strictEqual(reader.isPendingStart, true, "B 处于等待窗口");
+    const eventsAfterB = events.length;
+    const speakBefore = reader.metrics.speakCalls;
+    const stateAfterB = reader.state;
+
+    // A 的过期回调迟到执行（已入队、clear 无效）
+    assert.ok(clock.fireById(idA), "A 的旧回调可被手动执行");
+    assert.strictEqual(reader.pendingTimer, idB, "A 不得清除 B 的 pendingTimer");
+    assert.strictEqual(reader.isPendingStart, true, "A 不得改 B 的 isPendingStart");
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore, "A 不得触发 speak");
+    assert.strictEqual(events.length, eventsAfterB, "A 不得发状态回调");
+    assert.strictEqual(reader.state, stateAfterB, "A 不得改状态");
+
+    // B 正常执行恰好一次
+    assert.ok(clock.fireById(idB), "B 的 timer 可执行");
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore + 1, "B 恰好提交一次");
+    assert.strictEqual(mockSpeech.speakHistory.length, 1, "底层恰好一次 speak");
+    assert.strictEqual(reader.pendingTimer, null, "B 执行后清空自己的 timer");
+    assert.strictEqual(reader.isPendingStart, false, "B 执行后退出等待窗口");
+  });
+
+  // 24. A→B：旧 setVoice 重启 timer 迟到不得影响 B；B 仍正常播一次
+  await test("R1.2 cross-task A→B: stale setVoice restart timer cannot affect B", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); },
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    const tokenA = { id: "A", active: true };
+    const tokenB = { id: "B", active: true };
+
+    reader.setVoice({ voiceURI: "VA", name: "VA" });
+    reader.play("A句。A二句。", { ownerToken: tokenA });
+    assert.ok(clock.fireActive(100));
+    assert.strictEqual(mockSpeech.speakHistory.length, 1);
+
+    // 朗读中切音色 → 重启 timer；在窗口内被 B 替换
+    reader.setVoice({ voiceURI: "VB", name: "VB" });
+    const idVoiceA = clock.latestId(100);
+    assert.ok(idVoiceA, "A 的 setVoice 重启 timer 已入队");
+
+    reader.play("B第一句。B第二句。", { ownerToken: tokenB });
+    const idB = reader.pendingTimer;
+    assert.ok(idB && idB !== idVoiceA, "B 获得新 timer 引用");
+    const eventsAfterB = events.length;
+    const speakBefore = reader.metrics.speakCalls;
+
+    assert.ok(clock.fireById(idVoiceA), "A 的旧重启回调可被手动执行");
+    assert.strictEqual(reader.pendingTimer, idB, "A 不得清除 B 的 pendingTimer");
+    assert.strictEqual(reader.isPendingStart, true, "A 不得改 B 的 isPendingStart");
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore, "A 不得触发 speak");
+    assert.strictEqual(events.length, eventsAfterB, "A 不得发状态回调");
+
+    assert.ok(clock.fireById(idB), "B 的 timer 可执行");
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore + 1, "B 恰好提交一次");
+    assert.strictEqual(mockSpeech.speakHistory.length, 2, "底层共两次 speak（A 已开口 + B 一次）");
+    assert.strictEqual(mockSpeech.speakHistory[1].text, "B第一句。", "B 从首句开始");
+  });
+
+  // 25. A→B：旧恢复重排队 timer 迟到不得影响 B；B 仍正常播一次
+  await test("R1.2 cross-task A→B: stale resume requeue timer cannot affect B", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); },
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    const tokenA = { id: "A", active: true };
+    const tokenB = { id: "B", active: true };
+
+    reader.play("甲句。乙句。", { ownerToken: tokenA });
+    reader.pause(); // 窗口内 pause：submittedInTask=0
+    assert.strictEqual(reader.state, ClipReader.State.PAUSED);
+    reader.resume(); // 重排队 100ms timer
+    const idQ = clock.latestId(100);
+    assert.ok(idQ, "A 的重排队 timer 已入队");
+
+    reader.play("B第一句。B第二句。", { ownerToken: tokenB });
+    const idB = reader.pendingTimer;
+    assert.ok(idB && idB !== idQ, "B 获得新 timer 引用");
+    assert.strictEqual(reader.isPendingStart, true);
+    const eventsAfterB = events.length;
+    const speakBefore = reader.metrics.speakCalls;
+
+    assert.ok(clock.fireById(idQ), "A 的旧重排队回调可被手动执行");
+    assert.strictEqual(reader.pendingTimer, idB, "A 不得清除 B 的 pendingTimer");
+    assert.strictEqual(reader.isPendingStart, true, "A 不得改 B 的 isPendingStart");
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore, "A 不得触发 speak");
+    assert.strictEqual(events.length, eventsAfterB, "A 不得发状态回调");
+    assert.strictEqual(mockSpeech.speakHistory.length, 0, "尚无 speak");
+
+    assert.ok(clock.fireById(idB), "B 的 timer 可执行");
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore + 1, "B 恰好提交一次");
+    assert.strictEqual(mockSpeech.speakHistory.length, 1, "底层恰好一次 speak");
+  });
+
+  // 26. A→B：旧断点续读 timer 迟到不得影响 B；B 仍正常播一次
+  await test("R1.2 cross-task A→B: stale breakpoint resume timer cannot affect B", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); },
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    const tokenA = { id: "A", active: true };
+    const tokenB = { id: "B", active: true };
+
+    reader.play("一句。二句。", { ownerToken: tokenA });
+    assert.ok(clock.fireActive(100));
+    assert.strictEqual(mockSpeech.speakHistory.length, 1);
+
+    reader.pause();
+    mockSpeech.paused = false; // 在线语音 → 断点路径
+    assert.ok(clock.fireActive(200));
+    assert.strictEqual(reader.metrics.pauseBreakpoint, 1);
+    reader.resume(); // 断点续读 100ms timer
+    const idBP = clock.latestId(100);
+    assert.ok(idBP, "A 的断点续读 timer 已入队");
+
+    reader.play("B第一句。B第二句。", { ownerToken: tokenB });
+    const idB = reader.pendingTimer;
+    assert.ok(idB && idB !== idBP, "B 获得新 timer 引用");
+    const eventsAfterB = events.length;
+    const speakBefore = reader.metrics.speakCalls;
+
+    assert.ok(clock.fireById(idBP), "A 的旧断点续读回调可被手动执行");
+    assert.strictEqual(reader.pendingTimer, idB, "A 不得清除 B 的 pendingTimer");
+    assert.strictEqual(reader.isPendingStart, true, "A 不得改 B 的 isPendingStart");
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore, "A 不得触发 speak");
+    assert.strictEqual(events.length, eventsAfterB, "A 不得发状态回调");
+
+    assert.ok(clock.fireById(idB), "B 的 timer 可执行");
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore + 1, "B 恰好提交一次");
+    assert.strictEqual(mockSpeech.speakHistory.length, 2, "底层共两次 speak");
+    assert.strictEqual(mockSpeech.speakHistory[1].text, "B第一句。", "B 从首句开始");
+  });
+
+  // 27. 归属终态生命周期：自然结束/错误在 meta 发出后条件清理；同步新任务不被误清
+  await test("R1.2 ownership lifecycle: terminal clear after meta; sync new play preserved", async () => {
+    // 部分 1：自然结束 → meta 带 token，发出后 reader.ownerToken 清空
+    const mock1 = new MockSpeechSynthesis();
+    const events1 = [];
+    const reader1 = new ClipReader.Reader({
+      speechSynthesis: mock1,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events1.push({ s, err, meta }); }
+    });
+    const token1 = { id: 1, active: true };
+    reader1.play("唯一句。", { ownerToken: token1 });
+    await new Promise((r) => setTimeout(r, 120));
+    const u1 = mock1.speakHistory[0];
+    u1.onstart();
+    u1.onend();
+    const idle1 = events1.filter((e) => e.s === "idle").pop();
+    assert.strictEqual(idle1.meta.ownerToken, token1, "自然结束 meta 仍带原 token");
+    assert.strictEqual(reader1.ownerToken, null, "发出后内部归属条件清理，不无期限残留");
+
+    // 部分 2：真实错误同样在 meta 发出后清理
+    const mock2 = new MockSpeechSynthesis();
+    const events2 = [];
+    const reader2 = new ClipReader.Reader({
+      speechSynthesis: mock2,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events2.push({ s, err, meta }); }
+    });
+    const token2 = { id: 2, active: true };
+    reader2.play("错误句。", { ownerToken: token2 });
+    await new Promise((r) => setTimeout(r, 120));
+    mock2.speakHistory[0].onerror({ error: "synthesis-failed" });
+    const err2 = events2.filter((e) => e.s === "error").pop();
+    assert.strictEqual(err2.meta.ownerToken, token2, "错误 meta 仍带原 token");
+    assert.strictEqual(reader2.ownerToken, null, "错误发出后内部归属条件清理");
+
+    // 部分 3：onStateChange 内同步启动新任务 → 不得被终态清理误清
+    const mock3 = new MockSpeechSynthesis();
+    const events3 = [];
+    const tokenOld = { id: "old", active: true };
+    const tokenNew = { id: "new", active: true };
+    const reader3 = new ClipReader.Reader({
+      speechSynthesis: mock3,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => {
+        events3.push({ s, err, meta });
+        if (s === "idle" && meta && meta.reason === "natural") {
+          // 模拟应用层在自然结束回调里同步起新任务
+          reader3.play("新任务句。", { ownerToken: tokenNew });
+        }
+      }
+    });
+    reader3.play("旧任务句。", { ownerToken: tokenOld });
+    await new Promise((r) => setTimeout(r, 120));
+    const u3 = mock3.speakHistory[0];
+    u3.onstart();
+    u3.onend(); // 自然结束 → 同步 play 新任务
+    assert.strictEqual(reader3.ownerToken, tokenNew, "同步新任务的 ownerToken 不被误清");
+    assert.strictEqual(reader3.state, ClipReader.State.PLAYING, "新任务已起播");
+    const playNew = events3.find((e) => e.s === "playing" && e.meta && e.meta.ownerToken === tokenNew);
+    assert.ok(playNew, "新任务 PLAYING meta 携带 tokenNew");
   });
 
   console.log("\n==========================================");
