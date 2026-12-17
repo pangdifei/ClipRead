@@ -956,7 +956,12 @@ async function runAll() {
     const stateAfterB = reader.state;
 
     // A 的过期回调迟到执行（已入队、clear 无效）
+    const currentIndexAfterB = reader.currentIndex;
+    const staleDropsBefore = reader.metrics.staleDrops;
+
     assert.ok(clock.fireById(idA), "A 的旧回调可被手动执行");
+    assert.strictEqual(reader.currentIndex, currentIndexAfterB, "A 不得改变 B 的 currentIndex");
+    assert.strictEqual(reader.metrics.staleDrops, staleDropsBefore + 1, "A 失效触发一次 staleDrops");
     assert.strictEqual(reader.pendingTimer, idB, "A 不得清除 B 的 pendingTimer");
     assert.strictEqual(reader.isPendingStart, true, "A 不得改 B 的 isPendingStart");
     assert.strictEqual(reader.metrics.speakCalls, speakBefore, "A 不得触发 speak");
@@ -1160,6 +1165,97 @@ async function runAll() {
     assert.strictEqual(reader3.ownerToken, tokenNew, "同步新任务的 ownerToken 不被误清");
     assert.strictEqual(reader3.state, ClipReader.State.PLAYING, "新任务已起播");
     const playNew = events3.find((e) => e.s === "playing" && e.meta && e.meta.ownerToken === tokenNew);
+    assert.ok(playNew, "新任务 PLAYING meta 携带 tokenNew");
+  });
+
+  // ==========================================================================
+  // 补充测试（针对附条件通过审查意见）：
+  //   1. 验证 stale timer 只增加 staleDrops、不修改 currentIndex/state/speakCalls
+  //   2. 独立验证同一代次内的 timer 身份检查 (`pendingTimer !== timerId`)
+  //   3. 补充真实错误路径下同步启动新任务的归属保护（error reason）
+  // ==========================================================================
+
+  // 28. A→B 验证 stale timer 仅增 staleDrops 且不改 currentIndex
+  await test("R1.2 stale timer metrics: increments staleDrops, preserves currentIndex", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    reader.play("句子零。句子一。句子二。");
+    const idA = clock.latestId(100);
+    reader.play("新任务。");
+    const idB = reader.pendingTimer;
+
+    const idxBefore = reader.currentIndex;
+    const staleDropsBefore = reader.metrics.staleDrops;
+
+    assert.ok(clock.fireById(idA));
+    assert.strictEqual(reader.currentIndex, idxBefore, "stale timer 不得改 currentIndex");
+    assert.strictEqual(reader.metrics.staleDrops, staleDropsBefore + 1, "stale timer 记入 staleDrops");
+
+    clock.clearTimeout(idB);
+  });
+
+  // 29. 同一执行代次内 timer 身份检查：rev 虽匹配但 pendingTimer 被替换，旧 timer 不得清除新 timer
+  await test("R1.2 same-rev timer identity guard: stale timer with matching rev but old id cannot clobber newer timer", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    reader.play("第一句。第二句。");
+    const idFirst = reader.pendingTimer;
+    assert.ok(idFirst, "首句 timer 入队");
+
+    const idSecond = reader._setTimeout(() => {}, 100);
+    reader.pendingTimer = idSecond; // 模拟 pendingTimer 指向新 id，而老闭包持有 idFirst
+
+    const staleDropsBefore = reader.metrics.staleDrops;
+    const speakBefore = reader.metrics.speakCalls;
+    const stateBefore = reader.state;
+
+    assert.ok(clock.fireById(idFirst), "执行旧 idFirst 回调");
+
+    // 三元组仍匹配 → guardValid 不计数；身份层是静默二道防线：
+    // 只要求不改任何业务状态，不要求 staleDrops（计数以 guardValid 实现为准）
+    assert.strictEqual(reader.pendingTimer, idSecond, "身份校验失败：旧 timer 不得清空或改写当前 pendingTimer");
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore, "身份校验失败：不得触发 speak");
+    assert.strictEqual(reader.state, stateBefore, "身份校验失败：不得改状态");
+    assert.strictEqual(reader.metrics.staleDrops, staleDropsBefore, "身份层静默返回，不计 staleDrops");
+
+    clock.clearTimeout(idSecond);
+  });
+
+  // 30. 真实错误路径下同步启动新任务：ERROR 回调中起新 play，旧终态清理不得误清
+  await test("R1.2 ownership lifecycle error path: sync new play in onerror preserved", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const events = [];
+    const tokenOld = { id: "err-old", active: true };
+    const tokenNew = { id: "err-new", active: true };
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => {
+        events.push({ s, err, meta });
+        if (s === "error" && meta && meta.reason === "error") {
+          reader.play("错误后新任务句。", { ownerToken: tokenNew });
+        }
+      }
+    });
+    reader.play("错误句。", { ownerToken: tokenOld });
+    await new Promise((r) => setTimeout(r, 120));
+    mockSpeech.speakHistory[0].onerror({ error: "synthesis-failed" });
+
+    assert.strictEqual(reader.ownerToken, tokenNew, "错误回调中同步起新任务的 ownerToken 不被误清");
+    assert.strictEqual(reader.state, ClipReader.State.PLAYING, "新任务已起播");
+    const playNew = events.find((e) => e.s === "playing" && e.meta && e.meta.ownerToken === tokenNew);
     assert.ok(playNew, "新任务 PLAYING meta 携带 tokenNew");
   });
 
