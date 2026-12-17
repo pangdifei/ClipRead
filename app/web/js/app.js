@@ -57,6 +57,9 @@
     stripMarkdown: false,
     // Stage 2.x 增强：stripUrls 开关，bool 默认 false；过滤文本与朗读中的网址（默认关）。
     stripUrls: false,
+    // Stage 2.x 增强：autoLock 开关（读完当前段再接收），bool 默认 false；
+    // 朗读期间忽略新剪裁内容，不排队、不覆盖，当前段结束或主动停止后解锁。
+    autoLock: false,
     // ---- Stage 2.3 §6：TTS Owner Lease（Host 权威，页面仅缓存）----
     // ---- Stage 2.3 §9.1 通道 A：连接三态（rpc.js 是状态所有者）----
     connState: "disconnected",  // ClipRPC.State 原值：disconnected/connecting/connected
@@ -64,7 +67,12 @@
     leaseHeld: false,        // 自己当前是否持有（acquire 响应置位；事件/断连/错误清除）
     leasePending: false,     // auto 被 Lease 拒绝 → pendingRead 挂起（§6.3 标志）
     readIntent: 0,           // 起播意图代次：新的 startRead 递增（作废旧 acquire 响应）
-    readStopGen: 0           // 停止代次：Stop/断连/被抢递增（在途 acquire 归还 Lease）
+    readStopGen: 0,          // 停止代次：Stop/断连/被抢递增（在途 acquire 归还 Lease）
+    // ---- 第二批 A：应用层任务身份（R1.2 §2/§3，设计审查通过的实施规格）----
+    currentTaskToken: null,  // 当前任务 token（null=无任务）；isAutoLocked 由它派生
+    nextTaskId: 0,           // 任务编号单调递增（token.id）
+    leaseOwnerToken: null,   // 页面侧 Lease 任务归属记录（Host 无任务级 Lease，勿混淆）
+    leaseRequestToken: null  // 在途 Lease 申请的任务归属记录
   };
 
   // Stage 2.x：主窗口三开关的用户操作标记（仅运行时，不进配置）——用户在
@@ -282,29 +290,53 @@
       state.errorArg = "";
       updateView();
     },
-    onStateChange: function (s, err) {
-      state.readerState = s;
-      var ea = (s === ClipReader.State.ERROR) ? errorKeyOf(err) : ["", ""];
-      state.errorKey = ea[0];
-      state.errorArg = ea[1];
-      // §6.3/§10.2：任务终止（idle：自然读完/Stop/替换）或错误（F2 not-allowed、
-      // F3 终次失败/其他错误）→ 统一归还 Lease（idle 不必持约；错误不占朗读权）。
-      // 被抢/断连路径先清 leaseHeld 再 stop → 本漏斗不会发出多余 release。
-      if (s === ClipReader.State.IDLE || s === ClipReader.State.ERROR) releaseIfHeld();
-      // §3/§4.3：onerror:not-allowed 是激活态的事件最终权威（可覆盖探针）
-      if (s === ClipReader.State.ERROR && err && /not-allowed/i.test(String(err))) {
-        state.activation = "DORMANT";
-        if (state.autoTask) {
-          // 自动路径遭遇 not-allowed：终止任务+清队列（复用 reader 任务取消机制）、
-          // 记 pendingRead(当前 revision)、不报错不弹窗；唤醒后的补读是唯一调度链。
-          // F2：Lease 已在上方 ERROR 漏斗归还 → pending 等待期不占 Lease（T19/T20）
-          state.autoTask = false;
-          state.pendingRead = { revision: state.textRevision };
-          state.leasePending = false;
-          reader.stop();          // 内部再触发 onStateChange(IDLE) → errorText 清空
+    onStateChange: function (s, err, meta) {
+      // ---- 第二批 A §3.2：先归属校验，再业务副作用 ----
+      // 带 ownerToken 的回调必须通过四重校验（同一性 / active / rev 同步 /
+      // status 一致）才算当前任务回调；不匹配 = 旧任务迟到回调 → 丢弃
+      //（不更新 UI、不推进 phase、不终止、不释放 Lease）。
+      var tok = (meta && meta.ownerToken) || null;
+      if (tok) {
+        if (tok !== state.currentTaskToken || tok.active !== true ||
+            meta.rev !== reader.getExecutionRev() || meta.status !== s) {
           return;
         }
+        if (s === ClipReader.State.PLAYING) tok.phase = "playing";
+        else if (s === ClipReader.State.PAUSED) tok.phase = "paused";
+        state.readerState = s;
+        var ea = (s === ClipReader.State.ERROR) ? errorKeyOf(err) : ["", ""];
+        state.errorKey = ea[0];
+        state.errorArg = ea[1];
+        // §3/§4.3：onerror:not-allowed 是激活态的事件最终权威（可覆盖探针）
+        if (s === ClipReader.State.ERROR && err && /not-allowed/i.test(String(err))) {
+          // §3.3：不再递归 reader.stop()（消除二次终止）；原 token 终止，
+          // 恢复意图另行记录——not-allowed 不保留原 token（恢复时新建）
+          state.activation = "DORMANT";
+          var wasAuto = tok.kind === "auto";   // 原 state.autoTask 语义（改由 token 派生）
+          finishReadTask(tok, "not-allowed");  // 归属释放 + 按原因停 Reader
+          if (wasAuto) {
+            // 自动路径：记 pendingRead(当前 revision)、不报错不弹窗；
+            // 唤醒后的补读是唯一调度链（F2：等待期不占 Lease）
+            state.pendingRead = { revision: state.textRevision };
+            state.leasePending = false;
+          }
+          updateView();
+          return;
+        }
+        if (s === ClipReader.State.IDLE || s === ClipReader.State.ERROR) {
+          // 任务终止 → 唯一入口（§3.1）；释放只在此按 leaseOwnerToken 归属判断，
+          // releaseIfHeld 不再是 IDLE/ERROR 回调的无条件副作用（§3.2 特别约束）
+          finishReadTask(tok, finishReasonOf(meta));
+        }
+        updateView();
+        return;
       }
+      // ownerToken=null（stop/setText 清理回调）：仅被动 UI 同步——
+      // 不得终止当前任务、不清 token、不释放其 Lease
+      state.readerState = s;
+      var ea0 = (s === ClipReader.State.ERROR) ? errorKeyOf(err) : ["", ""];
+      state.errorKey = ea0[0];
+      state.errorArg = ea0[1];
       updateView();
     },
     onSentence: function (idx, text) {
@@ -330,6 +362,13 @@
   // 测试/诊断探针（产品逻辑不依赖）
   window.__CLIPREAD_READER__ = reader;
   window.__CLIPREAD_STATE__ = state;
+  // 第二批 A：应用层任务状态机探针（tests/test-app-task.js；不参与产品逻辑）
+  window.__CLIPREAD_TASK__ = {
+    createTaskToken: createTaskToken,
+    isAutoLocked: isAutoLocked,
+    finishReadTask: finishReadTask,
+    startRead: startRead
+  };
 
   // Stage 2.3 §4.2/§10.3：导入状态机（与 tests/r2 门禁页共用同一份 import.js：
   // requestId 关联、importOrder 最新触发权威、记账/反馈行分离、内容比较）
@@ -941,6 +980,8 @@
     if (!state.leaseHeld) return;
     state.leaseHeld = false;
     state.leasePending = false;
+    // 第二批 A §4.2：先清页面侧归属，再发 RPC（防同步/异步回调重复释放）
+    state.leaseOwnerToken = null;
     // 断连时不做页面侧 release——Host 的 wsUnregister 断连钩子负责撤销
     if (!window.ClipRPC || !state.connected) return;
     ClipRPC.call("lease.release", { epoch: state.leaseEpoch, reason: reason || "voluntary" })
@@ -964,6 +1005,7 @@
   // disconnected 广播——正常被抢走 preempting 分支）。朗读权已失 → 停止 + 通道 C 提示。
   function loseLease(msgKey) {
     state.leaseHeld = false;
+    state.leaseOwnerToken = null;    // 第二批 A：Lease 归属同步失效（完整改造在第二批 B）
     state.readStopGen++;              // 作废在途 acquire 响应（不得再 adopted）
     if (state.readerState === "playing" || state.readerState === "paused") {
       reader.stop();
@@ -973,11 +1015,99 @@
     updateView();
   }
 
+  // ---------------------------------------------------------------
+  // 第二批 A：应用层任务身份与终止（R1.2 §2/§3，设计审查通过的实施规格）
+  // ---------------------------------------------------------------
+  // §2.1 创建任务 token。kind = Lease 优先级类别（manual/auto，沿用原 startRead
+  // 语义——手动导入实际走 auto 优先级，不能为识别来源而改优先级）；origin = 任务
+  // 来源（与 kind 分离：manual-play / manual-import / clipboard-auto / auto）。
+  function createTaskToken(kind, origin) {
+    state.nextTaskId += 1;
+    return {
+      id: state.nextTaskId,
+      active: true,
+      phase: "pending",     // pending | playing | paused（终止 = active:false）
+      kind: kind,
+      origin: origin || (kind === "manual" ? "manual-play" : "auto")
+    };
+  }
+
+  // 当前任务判定：同一对象 + 仍有效，缺一不可
+  function isCurrentTaskToken(t) {
+    return !!t && t.active === true && state.currentTaskToken === t;
+  }
+
+  // §2.2 锁定纯派生：autoLock 是用户配置（不因朗读结束改变）；pending/playing/
+  // paused 均锁定（等待 Lease/语音清单期间也不得被自动广播覆盖）；任务终止后
+  // 立即解锁。本函数只表达锁定状态，不承担终止、清理或 Lease 操作。
+  function isAutoLocked() {
+    var t = state.currentTaskToken;
+    return state.autoLock === true && !!t && t.active === true &&
+      (t.phase === "pending" || t.phase === "playing" || t.phase === "paused");
+  }
+
+  // Reader meta.reason → 终止原因（§3.1 枚举）；未识别 reason 按状态兜底
+  function finishReasonOf(meta) {
+    var r = meta ? meta.reason : null;
+    if (r === "natural") return "natural-end";
+    if (r === "not-allowed") return "not-allowed";
+    if (r === "empty-text" || r === "no-speech") return "start-failed";
+    if (r === "error") return "reader-error";
+    if (r === "stopped") return "manual-stop";            // 理论不达：stop 先清归属 → null 分支
+    if (r === "interrupted" || r === "canceled") return "manual-replace";
+    return meta && meta.status === ClipReader.State.IDLE ? "natural-end" : "reader-error";
+  }
+
+  // 需要 Reader 停止的终止原因：Reader 已终态的原因（natural-end/reader-error/
+  // start-failed）不再 stop——不依赖 Reader 的 IDLE 回调完成应用层终止（§3.1-6）
+  var FINISH_NEEDS_STOP = {
+    "manual-stop": true, "manual-replace": true, "auto-replace": true,
+    "timely-off": true, "lease-lost": true, "disconnect": true, "not-allowed": true
+  };
+
+  // 迟到获授的归还裁决（§4.3）：本 token 之外仍有任务持有 Lease、或已有活跃任务
+  // 的申请在途 → 不得释放（那份 Lease 是它们需要的）；否则归还本次迟到获授。
+  function leaseInUseByOther(exceptToken) {
+    if (state.leaseHeld && state.leaseOwnerToken &&
+        state.leaseOwnerToken !== exceptToken && state.leaseOwnerToken.active) return true;
+    if (state.leaseRequestToken &&
+        state.leaseRequestToken !== exceptToken && state.leaseRequestToken.active) return true;
+    return false;
+  }
+
+  // §3.1 唯一应用层终止入口（幂等）：
+  //   1) token 不存在/已失效 → 直接返回，无副作用；
+  //   2) 非当前 token → 只失效该 token，不动当前任务的 Reader/Lease/UI；
+  //   3) 当前 token → 先 active=false，再清 currentTaskToken；
+  //   4) 只有该 token 确实拥有 Lease（leaseOwnerToken===token）才释放；
+  //   5) 清理该任务的 pending（pendingStart 的 token 绑定在第二批 B）；
+  //   6) 是否 reader.stop() 由终止原因决定，不依赖 Reader IDLE 回调；
+  //   7) 整个操作幂等。
+  // 注意：lease.release 的 RPC reason 沿用 Host 既有词表（voluntary 等），
+  // 本函数的 reason 是应用层任务终止原因，只留在页面侧。
+  function finishReadTask(token, reason, options) {
+    if (!token || token.active !== true) return false;      // 1. 幂等：已失效 → 无副作用
+    var wasCurrent = state.currentTaskToken === token;
+    token.active = false;                                   // 3. 先失效
+    if (!wasCurrent) return false;                          // 2. 旧 token：只失效
+    state.currentTaskToken = null;                          // 3. 再清 current
+    state.autoTask = false;                                 // §7.3 旧字段仅随当前 token 终止更新
+    state.pendingRead = null;                               // 5. pending 清理（恢复意图由调用方在其后记录）
+    state.leasePending = false;
+    if (state.leaseRequestToken === token)
+      state.leaseRequestToken = null;                       // 5. 在途申请归属随任务清理（迟到响应由代次/token 双防线作废）
+    if (state.leaseOwnerToken === token) {                  // 4. 归属校验后才释放
+      releaseIfHeld();                                      //    内部先清归属再发 RPC（§4.2）
+    }
+    if (FINISH_NEEDS_STOP[reason]) reader.stop();           // 6. 由原因决定（null-owner IDLE → 被动同步）
+    return true;
+  }
+
   // R5 就绪门（自动与手动两条路径唯一入口）：
   // 语音清单为空 → 挂起本次起播并给可见提示；onvoiceschanged 到达后
   // 经 refreshVoices 按当前语言+锁定音色解析再起播（绝不用浏览器默认语音）
   // Stage 2.3 §6.3：起播前必须取得 Lease（manual=抢占 / auto=被拒挂 pending）
-  function startRead(kind) {
+  function startRead(kind, origin) {
     if (!state.text) return;
     if (textOverLimit()) return;   // 文本自身超限（降限场景）→ 保留但不起播（§2.5）
     if (window.speechSynthesis && !state.voices.length) {
@@ -987,12 +1117,24 @@
     }
     var myIntent = ++state.readIntent;
     var myStop = state.readStopGen;
-    state.autoTask = (kind === "auto");
+    // ---- 第二批 A §2.3 交接顺序：先建 B → 指向 B → 失效 A →（在途异步由
+    // 代次 + token 双防线作废）→ A 的 Lease 归属移交 → B 继续申请/使用 ----
+    // 不能先停 A 再建 B：Reader 同步 IDLE 回调会在交接窗口误操作未建立的任务状态
+    var myToken = createTaskToken(kind, origin);
+    var prevToken = state.currentTaskToken;
+    state.currentTaskToken = myToken;
+    if (prevToken && prevToken.active) prevToken.active = false;
+    state.autoTask = (kind === "auto");   // §7.3 旧字段仅由当前 token 创建更新
+    if (prevToken && state.leaseHeld && state.leaseOwnerToken === prevToken) {
+      state.leaseOwnerToken = myToken;    // 同会话 Lease 归属随任务移交（幂等命中由下方响应确认）
+    }
+    state.leaseRequestToken = myToken;    // 在途申请归属记录
     acquireLease(kind === "manual" ? "manual" : "auto", function (res) {
+      if (state.leaseRequestToken === myToken) state.leaseRequestToken = null;
       if (myStop !== state.readStopGen) {
-        // 期间发生 Stop/断连/被抢：本次 acquire 若已获授则立即归还
-        //（断连时 connected=false → 不发 RPC，Host 断连钩子负责撤销）
-        if (res.held && state.connected) {
+        // 期间发生 Stop/断连/被抢：本次 acquire 若已获授则立即归还——
+        // 仅当没有其他任务持有/在途申请（§4.3 归属裁决，不得释放新任务所需 Lease）
+        if (res.held && state.connected && !leaseInUseByOther(myToken)) {
           state.leaseHeld = true;
           releaseIfHeld();
         }
@@ -1000,6 +1142,15 @@
       }
       if (myIntent !== state.readIntent) {
         // 更新的起播意图在途：Lease 留给它（同连接 acquire 幂等命中，§6.2）
+        return;
+      }
+      if (!isCurrentTaskToken(myToken)) {
+        // §4.3：token 身份主校验（readIntent/readStopGen 只是辅助防线）：
+        // 任务已被终止/替换 → 不得启动 Reader、不得改新任务的 Lease 状态
+        if (res.held && state.connected && !leaseInUseByOther(myToken)) {
+          state.leaseHeld = true;
+          releaseIfHeld();
+        }
         return;
       }
       if (res.rpcFail || res.noConn) {
@@ -1028,18 +1179,20 @@
         updateView();
         return;
       }
-      // 获授：先跑 setText（其内部 stop → IDLE 漏斗此时 held=false → 不会
-      // 误释放刚拿到的 Lease），再标记持有、起播
+      // 获授：先跑 setText（其内部 stop → 此时 held=false → 不会误释放刚拿到的
+      // Lease），再标记持有、起播；归属记录先于任何 Reader 回调
       state.leaseHeld = false;
       state.leasePending = false;
+      state.leaseOwnerToken = myToken;
       reader.setText(state.text);      // §8.2：Read 前取最新权威文本（编辑在此收敛）
       if (!reader.sentences.length) {
         state.leaseHeld = true;
         releaseIfHeld();               // 空句子（纯空白）→ 不占约
+        finishReadTask(myToken, "start-failed");   // 起播失败必须终止 token（不遗留锁定）
         return;
       }
       state.leaseHeld = true;
-      reader.play();                   // 内部 cancel() = 新持有者引擎预清理（§6.2 步骤5）
+      reader.play(undefined, { ownerToken: myToken });   // E1：产品路径携带 ownerToken
     });
   }
 
@@ -1193,7 +1346,10 @@
       reader.resume();
     } else if (action === "stop") {
       state.readStopGen++;        // 作废在途 acquire（§6.3：Stop → 取消 pending + 归还 Lease）
-      reader.stop();              // → IDLE → releaseIfHeld 单漏斗归还
+      // 第二批 A：终止走唯一入口（按 leaseOwnerToken 归属释放 + 按原因停 Reader），
+      // 不依赖 Reader 的 IDLE 回调完成应用层终止
+      if (state.currentTaskToken) finishReadTask(state.currentTaskToken, "manual-stop");
+      else reader.stop();         // 无 token 兜底（防御）
     } else if (action === "import") {
       triggerImport();
     } else if (action === "uilang") {
