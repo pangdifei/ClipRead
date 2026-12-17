@@ -92,8 +92,10 @@
     this.lastError = null;
 
     // R1.2：可注入 timer（单元测试用假时钟模拟"已入队未执行"的过期回调）
-    this._setTimeout = options.setTimeout || global.setTimeout;
-    this._clearTimeout = options.clearTimeout || global.clearTimeout;
+    // 默认 timer 必须绑定到全局：浏览器（Edge 159 实测）以 Reader 为 this 调用
+    // window.setTimeout 会抛 "Illegal invocation"，导致首句永不提交 speak。
+    this._setTimeout = options.setTimeout || global.setTimeout.bind(global);
+    this._clearTimeout = options.clearTimeout || global.clearTimeout.bind(global);
 
     // 播放配置
     this.voice = options.voice || null;

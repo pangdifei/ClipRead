@@ -1259,6 +1259,25 @@ async function runAll() {
     assert.ok(playNew, "新任务 PLAYING meta 携带 tokenNew");
   });
 
+  // 31. 默认 timer 必须绑定到全局：真实 Edge 以 Reader 为 this 调用 window.setTimeout
+  //     会抛 "Illegal invocation"（159.0.4402.55 实测），导致首句永不提交 speak。
+  await test("R1.2 default timers bound to global (browser Illegal invocation guard)", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t)
+    });
+    assert.notStrictEqual(reader._setTimeout, sandbox.setTimeout,
+      "默认 setTimeout 必须是绑定到全局的函数，不能是裸 window.setTimeout");
+    assert.notStrictEqual(reader._clearTimeout, sandbox.clearTimeout,
+      "默认 clearTimeout 必须是绑定到全局的函数");
+    let fired = false;
+    const id = reader._setTimeout(() => { fired = true; }, 0);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(fired, true, "绑定后的 timer 仍可正常触发");
+    reader._clearTimeout(id);
+  });
+
   console.log("\n==========================================");
   const pass = results.filter((r) => r.ok).length;
   console.log(`UNIT TESTS COMPLETED: ${pass}/${results.length} PASS`);
