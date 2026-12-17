@@ -8,6 +8,11 @@
 //   5. onerror 显式状态转移：网络错误立即退出 PLAYING 转为 ERROR，可再次发起
 //   6. 需求 2.2 R1：朗读中切换音色中断当前句续播，旧音色迟到回调 stale 隔离（T14 单元层）
 //   7. 需求 2.2 §4.3：not-allowed 终止任务清空队列，旧回调失效，可重新发起
+// R1.2 第一批追加（设计基线 bf743c9；不改上方断言语义）：
+//   8. meta 四元组（ownerToken 同一性 / rev 同步 / status / reason）
+//   9. play 失败起播（empty-text vs no-speech 可区分 + rev++ 作废旧代次）
+//  10. 全异步入口过期（场景 A 清除 / 场景 B 已入队手动执行）
+//  11. 过期 utterance 不发状态、不泄漏新任务 ownerToken
 
 const assert = require("assert");
 const fs = require("fs");
@@ -66,6 +71,55 @@ class MockSpeechSynthesis {
   resume() {
     this.paused = false;
   }
+}
+
+// ============================================================================
+// R1.2 可控假时钟：模拟"已入队未执行"的过期 timer 回调（场景 A/B）
+//   - 场景 A：timer 被 clearTimeout 标记清除后不再自动触发
+//   - 场景 B：回调已入队，清除无效时仍可手动执行（fireQueuedEvenIfCleared）
+// ============================================================================
+function makeFakeClock() {
+  let seq = 1;
+  const timers = new Map();
+  return {
+    setTimeout(fn, delay) {
+      const id = seq++;
+      timers.set(id, { id, fn, delay, cleared: false });
+      return id;
+    },
+    clearTimeout(id) {
+      const t = timers.get(id);
+      if (t) t.cleared = true;
+    },
+    countActive(delay) {
+      let n = 0;
+      for (const t of timers.values()) {
+        if (!t.cleared && (delay === undefined || t.delay === delay)) n++;
+      }
+      return n;
+    },
+    // 场景 A：仅触发未被清除的 timer
+    fireActive(delay) {
+      for (const t of [...timers.values()]) {
+        if (!t.cleared && t.delay === delay) {
+          timers.delete(t.id);
+          t.fn();
+          return true;
+        }
+      }
+      return false;
+    },
+    // 场景 B：即使已被 clearTimeout，仍手动执行回调（模拟已入队无法撤销）
+    fireQueuedEvenIfCleared(delay) {
+      for (const t of [...timers.values()]) {
+        if (t.delay === delay) {
+          t.fn();
+          return true;
+        }
+      }
+      return false;
+    }
+  };
 }
 
 // ============================================================================
@@ -367,6 +421,490 @@ async function runAll() {
     await new Promise((r) => setTimeout(r, 150));
     assert.strictEqual(mockSpeech.speakHistory.length, 2, "重新 play 可正常提交");
     assert.strictEqual(reader.state, ClipReader.State.PLAYING);
+  });
+
+  // ==========================================================================
+  // R1.2 第一批追加（设计基线 bf743c9）：ownerToken 归属、同步 meta、
+  // play 失败起播顺序、全异步入口过期（场景 A/B）、setVoice 边界
+  // 不修改上方 8 例任何断言语义
+  // ==========================================================================
+
+  // 9. meta 完整性与 ownerToken 对象同一性（play / 自然结束 / stop）
+  await test("R1.2 meta: ownerToken identity, rev sync, status/reason on play/natural/stop", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); }
+    });
+    const token = { id: 42, active: true, phase: "pending" };
+
+    assert.strictEqual(reader.getExecutionRev(), reader.rev, "getExecutionRev 与内部 rev 同源");
+    const ok = reader.play("唯一一句话。", { ownerToken: token });
+    assert.strictEqual(ok, true, "成功起播返回 true");
+    assert.strictEqual(reader.ownerToken, token, "ownerToken 保存为传入对象同一性");
+
+    const playEv = events.find((e) => e.s === "playing");
+    assert.ok(playEv, "必须发出 playing");
+    assert.ok(playEv.meta, "onStateChange 必须携带 meta");
+    assert.strictEqual(playEv.meta.ownerToken, token, "PLAYING meta.ownerToken 对象同一性");
+    assert.strictEqual(playEv.meta.rev, reader.getExecutionRev(), "PLAYING meta.rev === getExecutionRev()");
+    assert.strictEqual(playEv.meta.status, "playing");
+    assert.strictEqual(playEv.meta.reason, "playing");
+
+    await new Promise((r) => setTimeout(r, 120));
+    assert.strictEqual(mockSpeech.speakHistory.length, 1);
+    const u = mockSpeech.speakHistory[0];
+    u.onstart();
+    u.onend(); // 自然结束 → IDLE
+
+    const idleEv = events.filter((e) => e.s === "idle").pop();
+    assert.ok(idleEv, "自然结束必须发出 idle");
+    assert.strictEqual(idleEv.meta.ownerToken, token, "自然结束 meta 保留本次 ownerToken");
+    assert.strictEqual(idleEv.meta.rev, reader.getExecutionRev(), "自然结束 meta.rev 同步");
+    assert.strictEqual(idleEv.meta.status, "idle");
+    assert.strictEqual(idleEv.meta.reason, "natural");
+
+    // stop → ownerToken=null
+    reader.play("第二句。", { ownerToken: token });
+    reader.stop();
+    const stopEv = events.filter((e) => e.s === "idle").pop();
+    assert.strictEqual(stopEv.meta.ownerToken, null, "stop IDLE meta.ownerToken 必须为 null");
+    assert.strictEqual(stopEv.meta.reason, "stopped");
+    assert.strictEqual(reader.ownerToken, null, "stop 后内部归属清空");
+  });
+
+  // 10. not-allowed：rev 先递增再发 ERROR，meta.rev 为自增后值，ownerToken 保留
+  await test("R1.2 not-allowed: post-increment rev in meta, ownerToken preserved", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); }
+    });
+    const token = { id: 7, active: true, phase: "playing" };
+    reader.play("一句。二句。", { ownerToken: token });
+    await new Promise((r) => setTimeout(r, 120));
+    const u = mockSpeech.speakHistory[0];
+    const revBefore = reader.getExecutionRev();
+
+    u.onerror({ error: "not-allowed" });
+    assert.strictEqual(reader.state, ClipReader.State.ERROR);
+    const errEv = events.filter((e) => e.s === "error").pop();
+    assert.strictEqual(errEv.meta.reason, "not-allowed", "reason 区分 not-allowed");
+    assert.strictEqual(errEv.meta.ownerToken, token, "not-allowed 前保留 ownerToken");
+    assert.ok(errEv.meta.rev > revBefore, "meta.rev 为 rev++ 之后的自增后值");
+    assert.strictEqual(errEv.meta.rev, reader.getExecutionRev(), "meta.rev === getExecutionRev()");
+    assert.strictEqual(errEv.meta.status, "error");
+  });
+
+  // 11. 真实错误 meta 携带本任务 ownerToken
+  await test("R1.2 real error meta: ownerToken captured for current task", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); }
+    });
+    const token = { id: 11, active: true };
+    reader.play("错误句。", { ownerToken: token });
+    await new Promise((r) => setTimeout(r, 120));
+    const u = mockSpeech.speakHistory[0];
+    u.onerror({ error: "synthesis-failed" }); // 无重试 → ERROR
+    const errEv = events.filter((e) => e.s === "error").pop();
+    assert.strictEqual(errEv.meta.reason, "error");
+    assert.strictEqual(errEv.meta.ownerToken, token, "真实错误 meta 携带本任务归属");
+    assert.strictEqual(errEv.meta.rev, reader.getExecutionRev());
+    assert.strictEqual(errEv.err, "synthesis-failed");
+  });
+
+  // 12. play 失败起播：empty-text 与 no-speech 可区分，且 rev++ 已作废旧代次
+  await test("R1.2 play failure: empty-text vs no-speech distinguishable, old gen invalidated", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const eventsA = [];
+    const readerA = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { eventsA.push({ s, err, meta }); }
+    });
+    const tokenOld = { id: 1, active: true };
+    const tokenNew = { id: 2, active: true };
+    readerA.play("有效句子。", { ownerToken: tokenOld });
+    await new Promise((r) => setTimeout(r, 120));
+    const uOld = mockSpeech.speakHistory[0];
+    const revBeforeFail = readerA.getExecutionRev();
+
+    // 空文本失败：rev++ 已发生，旧 utterance 已作废
+    const okEmpty = readerA.play("", { ownerToken: tokenNew });
+    assert.strictEqual(okEmpty, false, "空文本 play 返回 false");
+    assert.ok(readerA.getExecutionRev() > revBeforeFail, "失败起播同样 rev++ 作废旧代次");
+    const emptyEv = eventsA.filter((e) => e.s === "error").pop();
+    assert.strictEqual(emptyEv.meta.reason, "empty-text", "空文本失败原因 empty-text");
+    assert.strictEqual(emptyEv.err, "empty-text");
+    assert.strictEqual(emptyEv.meta.ownerToken, tokenNew, "失败 meta 携带新 ownerToken");
+
+    // 旧 A 回调不得再影响状态
+    const stateAfterFail = readerA.state;
+    const eventsAfter = eventsA.length;
+    uOld.onend();
+    assert.strictEqual(eventsA.length, eventsAfter, "过期 onend 不发状态回调");
+    assert.strictEqual(readerA.state, stateAfterFail, "过期 onend 不改状态");
+
+    // no-speech 失败：与 empty-text 可区分
+    const eventsB = [];
+    const readerB = new ClipReader.Reader({
+      speechSynthesis: null,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { eventsB.push({ s, err, meta }); }
+    });
+    readerB.setText("有句子。");
+    const okNoSpeech = readerB.play();
+    assert.strictEqual(okNoSpeech, false, "无 speech API play 返回 false");
+    const noSpEv = eventsB.filter((e) => e.s === "error").pop();
+    assert.strictEqual(noSpEv.meta.reason, "no-speech", "无语音失败原因 no-speech");
+    assert.notStrictEqual(noSpEv.meta.reason, "empty-text", "两种失败原因必须可区分");
+    assert.strictEqual(noSpEv.err, "no speechSynthesis available", "保留既有 no-speech err 文案");
+  });
+
+  // 13. 场景 B：首句 100ms timer 已入队、被清除后仍手动执行 → 不得提交 speak
+  await test("R1.2 stale timer B: queued first-sentence timer fired after stop does not speak", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); },
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    const token = { id: 10, active: true };
+    reader.play("第一句。第二句。", { ownerToken: token });
+    assert.strictEqual(clock.countActive(100), 1, "首句 timer 已入队");
+
+    reader.stop(); // clearTimeout 标记清除 + rev++
+    assert.strictEqual(clock.countActive(100), 0, "stop 后 timer 已被清除");
+    const eventsAfterStop = events.length;
+    const stateAfterStop = reader.state;
+    const speakBefore = reader.metrics.speakCalls;
+    const staleDropsBefore = reader.metrics.staleDrops;
+
+    // 场景 B：回调已入队，清除无效，手动执行
+    clock.fireQueuedEvenIfCleared(100);
+
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore, "过期首句 timer 不得提交 speak");
+    assert.strictEqual(mockSpeech.speakHistory.length, 0, "底层无 speak");
+    assert.strictEqual(reader.state, stateAfterStop, "过期 timer 不改状态");
+    assert.strictEqual(events.length, eventsAfterStop, "过期 timer 不发 onStateChange");
+    assert.ok(reader.metrics.staleDrops > staleDropsBefore, "过期 timer 计入 staleDrops");
+  });
+
+  // 14. 场景 B：setVoice 重启 timer 在 stop 后手动执行不得提交
+  await test("R1.2 stale timer B: setVoice restart timer after stop does not speak", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); },
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    reader.setVoice({ voiceURI: "A", name: "A" });
+    reader.play("第一句。第二句。");
+    assert.ok(clock.fireActive(100), "首句 timer 应可触发");
+    assert.strictEqual(mockSpeech.speakHistory.length, 1);
+
+    // 朗读中切音色 → 重启 timer 入队（100ms）
+    reader.setVoice({ voiceURI: "B", name: "B" });
+    assert.strictEqual(clock.countActive(100), 1, "setVoice 重启 timer 入队");
+
+    reader.stop();
+    const speakBefore = reader.metrics.speakCalls;
+    const stateAfterStop = reader.state;
+    const eventsAfterStop = events.length;
+    const staleDropsBefore = reader.metrics.staleDrops;
+
+    clock.fireQueuedEvenIfCleared(100);
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore, "过期重启 timer 不得提交");
+    assert.strictEqual(reader.state, stateAfterStop, "过期重启 timer 不改状态");
+    assert.strictEqual(events.length, eventsAfterStop, "过期重启 timer 不发状态回调");
+    assert.ok(reader.metrics.staleDrops > staleDropsBefore, "计入 staleDrops");
+    assert.strictEqual(mockSpeech.speakHistory.length, 1, "无额外 speak");
+  });
+
+  // 15. 场景 A+B：setVoice 重启期间 pause 清除 timer；即使手动执行也不提交
+  await test("R1.2 setVoice restart: pause in window clears timer (A), manual fire still blocked (B)", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    reader.setVoice({ voiceURI: "A", name: "A" });
+    reader.play("第一句。第二句。");
+    assert.ok(clock.fireActive(100));
+    assert.strictEqual(mockSpeech.speakHistory.length, 1);
+
+    reader.setVoice({ voiceURI: "B", name: "B" });
+    assert.strictEqual(clock.countActive(100), 1, "重启 timer 入队");
+
+    // 窗口内 pause：isPendingStart=true → clearPendingTimer（场景 A）
+    reader.pause();
+    assert.strictEqual(reader.state, ClipReader.State.PAUSED);
+    assert.strictEqual(clock.countActive(100), 0, "pause 清除重启 timer");
+
+    const speakBefore = reader.metrics.speakCalls;
+    // 场景 B 兜底：手动执行已清除回调，state=PAUSED 拦截
+    clock.fireQueuedEvenIfCleared(100);
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore, "清除后无提交");
+    assert.strictEqual(mockSpeech.speakHistory.length, 1, "无额外 speak");
+  });
+
+  // 16. 场景 B：暂停 200ms 验证 timer 在 resume 后手动执行被 guard 拦截
+  await test("R1.2 stale timer B: pause 200ms validation after resume discarded", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); },
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    reader.play("句子内容。");
+    assert.ok(clock.fireActive(100));
+    assert.strictEqual(mockSpeech.speakHistory.length, 1);
+
+    reader.pause(); // PAUSED + 200ms 验证 timer 入队（不在 pendingTimer 字段）
+    assert.strictEqual(reader.state, ClipReader.State.PAUSED);
+    assert.strictEqual(clock.countActive(200), 1, "200ms 验证 timer 入队");
+
+    reader.resume(); // opToken++ 使 pause guard 失配
+    const eventsAfterResume = events.length;
+    const stateAfterResume = reader.state;
+    const pauseNativeBefore = reader.metrics.pauseNative;
+    const pauseBpBefore = reader.metrics.pauseBreakpoint;
+    const revBeforeFire = reader.rev;
+    const staleDropsBefore = reader.metrics.staleDrops;
+
+    // 场景 B：200ms 回调已入队，手动执行
+    clock.fireQueuedEvenIfCleared(200);
+
+    assert.strictEqual(reader.state, stateAfterResume, "过期 200ms 验证不改状态");
+    assert.strictEqual(events.length, eventsAfterResume, "过期 200ms 验证不发 onStateChange");
+    assert.strictEqual(reader.metrics.pauseNative, pauseNativeBefore, "不置 native");
+    assert.strictEqual(reader.metrics.pauseBreakpoint, pauseBpBefore, "不置 breakpoint");
+    assert.strictEqual(reader.rev, revBeforeFire, "不 rev++");
+    assert.ok(reader.metrics.staleDrops > staleDropsBefore, "guard 失配计入 staleDrops");
+  });
+
+  // 17. 场景 B：恢复重排队 timer 在 stop 后手动执行不得提交
+  await test("R1.2 stale timer B: resume requeue timer after stop does not speak", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); },
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    reader.play("甲句。乙句。");
+    // 首句窗口内 pause → 不提交，submittedInTask=0
+    reader.pause();
+    assert.strictEqual(reader.state, ClipReader.State.PAUSED);
+    reader.resume(); // 重排队 100ms timer
+    assert.strictEqual(clock.countActive(100), 1, "重排队 timer 入队");
+
+    const speakBefore = reader.metrics.speakCalls;
+    reader.stop();
+    const stateAfterStop = reader.state;
+    const eventsAfterStop = events.length;
+
+    clock.fireQueuedEvenIfCleared(100);
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore, "过期重排队不得提交");
+    assert.strictEqual(reader.state, stateAfterStop, "过期重排队不改状态");
+    assert.strictEqual(events.length, eventsAfterStop, "过期重排队不发状态回调");
+    assert.strictEqual(mockSpeech.speakHistory.length, 0, "无 speak");
+  });
+
+  // 18. 场景 B：断点续读 timer 在 stop 后手动执行不得提交
+  await test("R1.2 stale timer B: breakpoint resume timer after stop does not speak", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); },
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    reader.play("一句。二句。");
+    assert.ok(clock.fireActive(100));
+    assert.strictEqual(mockSpeech.speakHistory.length, 1);
+
+    reader.pause();
+    mockSpeech.paused = false; // 模拟在线语音 pause() 无效 → 断点路径
+    assert.ok(clock.fireActive(200), "200ms 验证可触发");
+    assert.strictEqual(reader.metrics.pauseBreakpoint, 1, "走断点路径");
+    assert.strictEqual(reader.state, ClipReader.State.PAUSED);
+
+    reader.resume(); // 断点续读 100ms timer
+    assert.strictEqual(clock.countActive(100), 1, "断点续读 timer 入队");
+
+    const speakBefore = reader.metrics.speakCalls;
+    reader.stop();
+    const eventsAfterStop = events.length;
+    const stateAfterStop = reader.state;
+
+    clock.fireQueuedEvenIfCleared(100);
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore, "过期断点续读不得提交");
+    assert.strictEqual(reader.state, stateAfterStop, "过期断点续读不改状态");
+    assert.strictEqual(events.length, eventsAfterStop, "过期断点续读不发状态回调");
+  });
+
+  // 19. 场景 B：2s 瞬态重试 timer 在 stop 后手动执行不得重试
+  await test("R1.2 stale timer B: 2s retry timer after stop does not retry", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); },
+      retryOnTransientError: true,
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    reader.play("重试句子。");
+    assert.ok(clock.fireActive(100));
+    const u = mockSpeech.speakHistory[0];
+    const speakBefore = reader.metrics.speakCalls;
+
+    u.onerror({ error: "synthesis-failed" }); // 首次瞬态 → 2s 重试 timer
+    assert.strictEqual(reader.state, ClipReader.State.PLAYING, "首次瞬态保持 PLAYING");
+    assert.strictEqual(reader.metrics.retries, 1);
+    assert.strictEqual(clock.countActive(2000), 1, "2s 重试 timer 入队");
+
+    reader.stop(); // rev++ 作废；2s timer 不在 pendingTimer
+    const stateAfterStop = reader.state;
+    const eventsAfterStop = events.length;
+    const staleDropsBefore = reader.metrics.staleDrops;
+
+    clock.fireQueuedEvenIfCleared(2000);
+    assert.strictEqual(reader.metrics.speakCalls, speakBefore, "过期重试不得 speak");
+    assert.strictEqual(reader.state, stateAfterStop, "过期重试不改状态");
+    assert.strictEqual(events.length, eventsAfterStop, "过期重试不发状态回调");
+    assert.ok(reader.metrics.staleDrops > staleDropsBefore, "guard 失配计入 staleDrops");
+    assert.strictEqual(mockSpeech.speakHistory.length, 1, "无额外 utterance");
+  });
+
+  // 20. 过期 utterance 回调不发状态、不把新任务令牌附到旧回调
+  await test("R1.2 stale utterance: no state emit, no newer ownerToken on old callbacks", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); }
+    });
+    const tokenA = { id: "A", active: true };
+    const tokenB = { id: "B", active: true };
+
+    reader.play("A句。A二句。", { ownerToken: tokenA });
+    await new Promise((r) => setTimeout(r, 120));
+    const uA = mockSpeech.speakHistory[0];
+    const revA = reader.getExecutionRev();
+
+    reader.play("B句。B二句。", { ownerToken: tokenB });
+    const revB = reader.getExecutionRev();
+    assert.notStrictEqual(revA, revB);
+
+    const eventsAfterB = events.length;
+    const staleBefore = reader.metrics.staleEvents;
+
+    uA.onend();
+    assert.strictEqual(reader.metrics.staleEvents, staleBefore + 1, "A onend 记 stale");
+    assert.strictEqual(events.length, eventsAfterB, "过期 onend 不发 onStateChange");
+
+    uA.onerror({ error: "network" });
+    assert.strictEqual(reader.metrics.staleEvents, staleBefore + 2, "A onerror 记 stale");
+    assert.strictEqual(events.length, eventsAfterB, "过期 onerror 不发 onStateChange");
+
+    // B 的 PLAYING meta 必须是 tokenB
+    const playB = events.find((e) => e.s === "playing" && e.meta && e.meta.ownerToken === tokenB);
+    assert.ok(playB, "B 的 PLAYING meta 携带 tokenB");
+    // A 不得在 B 期间发出 idle/error（终止事件）
+    const aLeak = events.filter(
+      (e) => e.meta && e.meta.ownerToken === tokenA && (e.s === "idle" || e.s === "error")
+    );
+    assert.strictEqual(aLeak.length, 0, "不得用 A 归属发出 B 期间的终止事件");
+  });
+
+  // 21. getExecutionRev 跟踪断点 rev++，resume meta.rev 仍对齐且 ownerToken 不变
+  await test("R1.2 getExecutionRev tracks breakpoint rev++, resume meta stays aligned", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const clock = makeFakeClock();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); },
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout
+    });
+    const token = { id: 9, active: true };
+    reader.play("断点测试句。下一句。", { ownerToken: token });
+    assert.ok(clock.fireActive(100));
+    reader.pause();
+    mockSpeech.paused = false; // 在线语音
+    const revBeforeBp = reader.getExecutionRev();
+    assert.ok(clock.fireActive(200));
+    assert.strictEqual(reader.metrics.pauseBreakpoint, 1);
+    assert.ok(reader.getExecutionRev() > revBeforeBp, "断点路径 rev++");
+    assert.strictEqual(reader.getExecutionRev(), reader.rev, "getExecutionRev 同步");
+
+    const eventsBefore = events.length;
+    reader.resume();
+    const playEv = events.slice(eventsBefore).find((e) => e.s === "playing");
+    assert.ok(playEv, "resume 发出 playing");
+    assert.strictEqual(playEv.meta.rev, reader.getExecutionRev(), "resume meta.rev 同步");
+    assert.strictEqual(playEv.meta.ownerToken, token, "同任务 ownerToken 不变");
+    assert.strictEqual(playEv.meta.reason, "resumed");
+  });
+
+  // 22. setText 经 stop 清归属：IDLE meta.ownerToken=null，与 play 可再绑定
+  await test("R1.2 setText via stop: IDLE meta ownerToken null, replay rebinds", async () => {
+    const mockSpeech = new MockSpeechSynthesis();
+    const events = [];
+    const reader = new ClipReader.Reader({
+      speechSynthesis: mockSpeech,
+      utteranceFactory: (t) => new MockUtterance(t),
+      onStateChange: (s, err, meta) => { events.push({ s, err, meta }); }
+    });
+    const token1 = { id: 1, active: true };
+    const token2 = { id: 2, active: true };
+    reader.play("旧文本。", { ownerToken: token1 });
+    reader.setText("新文本。");
+    const stopEv = events.filter((e) => e.s === "idle").pop();
+    assert.strictEqual(stopEv.meta.ownerToken, null, "setText→stop 的 IDLE ownerToken=null");
+    assert.strictEqual(stopEv.meta.reason, "stopped");
+    assert.strictEqual(reader.ownerToken, null);
+
+    reader.play(undefined, { ownerToken: token2 }); // 兼容：无 text 参数沿用 setText 结果
+    const playEv = events.filter((e) => e.s === "playing").pop();
+    assert.strictEqual(playEv.meta.ownerToken, token2, "再次 play 重新绑定 ownerToken");
+    assert.strictEqual(reader.ownerToken, token2);
   });
 
   console.log("\n==========================================");
