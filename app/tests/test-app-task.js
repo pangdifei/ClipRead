@@ -800,6 +800,7 @@ async function main() {
     env3.state.leaseHeld = true;
     env3.fireEvent("lease.changed", { epoch: 2, reason: "preempting" }, 10);
     eq(env3.state.leaseHeld, true, "过期事件被 fencing 丢弃，held 不变");
+    eq(env3.rpcCount("lease.release"), 0, "过期事件被丢弃，不发让位确认");
   });
 
   await test("H3 断连：三场景（常规任务、无任务+owner残留、陈旧owner≠current）单次stop、release=0、不自动恢复", async () => {
@@ -863,8 +864,10 @@ async function main() {
     await env.flush();
     ok(env.state.pendingRead, "refused 态保留 pendingRead");
 
-    // 断连
+    // 断连（显式建立 wasConnected=true 前置，不依赖 makeEnv 默认值）
+    env.state.connected = true;
     env.fireConn("disconnected");
+    eq(env.state.connected, false, "断连处理已发生（wasConnected && !connected）");
     eq(env.state.currentTaskToken, null, "current 清空");
     eq(env.rpcCount("lease.release"), 0, "断连零 release");
     ok(env.state.pendingRead, "断连后 pendingRead 依然保留 (Q3)");
@@ -937,9 +940,9 @@ async function main() {
     env.state.autoLock = true;
     const tok = await grantPlaying(env);
     await env.wait(150);                     // 首句 100ms 排队窗 → 已提交（发声基线）
-    env.reader.pause();
+    env.click("pause");   // 真实 click → data-action="pause" → onAction → reader.pause()
     eq(env.state.readerState, "paused", "UI 状态 paused");
-    eq(tok.phase, "paused", "paused 阶段前置确认");
+    eq(tok.phase, "paused", "真实 Pause 委托链更新 token phase");
 
     env.changeEl("chkTimely", false);
     eq(env.state.currentTaskToken, null, "终止");
@@ -1061,9 +1064,11 @@ async function main() {
     const tok2 = await grantPlaying(env2, "auto");
     await env2.wait(150);                    // 首句 100ms 排队窗 → 已提交（真实 utterance 基线）
     const u2 = env2.speech.lastUtterance;
+    const acq0 = env2.rpcCount("lease.acquire");
     u2.onerror({ error: "network" });
     eq(env2.state.currentTaskToken, null, "auto 任务终止");
     eq(env2.state.pendingRead, null, "自动任务 reader-error 不重建 pendingRead (与 D3 not-allowed 分流对照)");
+    eq(env2.rpcCount("lease.acquire"), acq0, "auto reader-error 不新发 acquire");
   });
 
   await test("H12 规则5：token终止清理 pendingStart=\"auto\"，清单恢复不起播", async () => {
