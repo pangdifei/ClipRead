@@ -1,6 +1,6 @@
 # Stage 2.x — URL 过滤（stripUrls）设计裁定 R1
 
-状态：**代码级复审 `1b62e2c` 后的修订稿；纯函数层已按本稿实现（`stripUrls` 修复 + 单测），Stage A 已接入配置/UI 与四入口；待代码级复审**
+状态：**纯函数层 `a0bfc50` 已通过代码与测试设计复审；本稿补充 §1 IDN/非 ASCII 排除与 §5 空括号边界（R1.1）**
 来源：`1b62e2c`（URL 过滤初版）复审意见
 前置：`STAGE-2-PLUS-TEXT-NORMALIZATION-DESIGN.md` R1.2（基础净化、`stripMarkdown`、四入口管线）
 
@@ -27,6 +27,7 @@
 
 - 只识别 `http://`、`https://`、`www.` 三种起始（大小写不敏感）。
 - 不识别 `ftp://`、`file://`、协议相对 `//host`、裸域名（`example.com`）。
+- **不支持国际化域名（IDN）及非 ASCII URL 主体**（Unicode 域名/路径按 U2 视为边界，保留为正文）。
 - 不做 URL 解码、不访问网络、不做 DNS/域名合法性校验。
 - `stripUrls` 是独立开关，默认关闭；与 `stripMarkdown` 可同时开启，执行顺序固定为：
   **基础净化 → stripMarkdown → stripUrls**。
@@ -89,7 +90,7 @@ node scripts\verify-embed.js
 
 ## 5. 已知边界（本期不处理）
 
-1. URL 被 `<>`、`()`、`[]` 单独包裹时，删除 URL 后可能留下空包裹（如 `<>`、`()`、`[]`）；不做空包裹清理，避免误删正文。
+1. URL 被 `<>`、`()`、`[]` 单独包裹时，删除 URL 后可能留下空包裹（如 `<>`、`()`、`[]`）；不做空包裹清理，避免误删正文。`stripUrls` 单独开启时，Markdown 链接/图片语法 `[链接](https://example.com)`、`![图](https://example.com/a.png)` 会留下空括号 `[链接]()`、`![图]()`——这是“只删 URL、不改 Markdown 结构”的预期组合结果，不是过滤失败。
 2. URL 内非 ASCII 路径（如 `https://example.com/路径`）只删除到第一个非 ASCII 字符，剩余路径作为正文保留；这是 U2 的安全取舍。
 3. 代码段/代码围栏内的 URL 仍会被 `stripUrls` 删除；两个开关组合后可能留下空反引号/空围栏。本期不引入 Markdown 感知的 URL 跳过逻辑。
 4. 协议相对 `//example.com`、裸域名、`ftp://` 不在范围；未来需要时单独立项。
@@ -101,3 +102,4 @@ node scripts\verify-embed.js
 | 版本 | 日期 | 修订 |
 |---|---|---|
 | R1 | 2026-12-17 | 复审 `1b62e2c` 后建立 URL 边界裁定 U1–U6；替换初版正则；新增 8 组 34 条边界/组合/幂等单测；记录已知边界 |
+| R1.1 | 2026-12-17 | 复审收尾：§1 显式排除 IDN/非 ASCII URL 主体；§5 显式记录 `stripUrls` 单独开启时 Markdown 链接/图片留下空括号 |

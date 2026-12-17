@@ -360,6 +360,14 @@ function Check($name, $ok, $detail) {
 $ev = Get-Ev "boot-ready"
 Check "boot: page ready (ws connected + reader)" ($ev -and $ev.connected -eq $true -and $ev.hasReader -eq $true) ($ev | ConvertTo-Json -Compress)
 
+$ev = Get-Ev "stagea-config-race"
+Check "S13 race: stale config.get cannot roll back a switch clicked before it resolved" `
+  ($ev -and $ev.held -eq $true -and $ev.staleFalse -eq $true -and `
+   $ev.clickedBefore -eq $true -and $ev.hostSavedBefore -eq $true -and `
+   $ev.loaded -eq $true -and $ev.stateKept -eq $true -and $ev.uiKept -eq $true -and `
+   $ev.hostKept -eq $true -and $ev.restoredOff -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
 $ev = Get-Ev "no-autoplay-baseline"
 Check "no autoplay: zero speak before first click" ($ev -and [int]$ev.speakCalls -eq 0) ($ev | ConvertTo-Json -Compress)
 
@@ -521,6 +529,28 @@ Check "S13 auto broadcast filtered; textarea, count, and reading text all synced
 $ev = Get-Ev "stagea-restore"
 Check "S13 restore: filters toggled off and persisted; autoImport remains on" `
   ($ev -and $ev.mdOff -eq $true -and $ev.urlsOff -eq $true -and $ev.persisted -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagea-label-clicks"
+Check "S13 label clicks: all 3 labels toggle state/UI/Host with one single-field save each" `
+  ($ev -and $ev.mdOn -eq $true -and $ev.urlsOn -eq $true -and `
+   $ev.autoOff -eq $true -and $ev.autoOnAgain -eq $true -and `
+   $ev.mdOff -eq $true -and $ev.urlsOff -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagea-merge"
+Check "S13 config merge: saving maxInputChars keeps filters; toggling filters keeps maxInputChars" `
+  ($ev -and $ev.filtersOnBase -eq $true -and $ev.maxSavedKeepsFilters -eq $true -and `
+   $ev.filterChangeKeepsMax -eq $true -and $ev.secondFilterKeepsMax -eq $true -and `
+   $ev.restored -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagea-live-unchanged"
+Check "S13 live: toggling filters while playing leaves text, textarea and reader task unchanged" `
+  ($ev -and $ev.textSet -eq $true -and $ev.playing -eq $true -and `
+   $ev.mdOn -eq $true -and $ev.urlsOn -eq $true -and `
+   $ev.textUnchanged -eq $true -and $ev.readerUnchanged -eq $true -and `
+   $ev.persisted -eq $true -and $ev.restored -eq $true) `
   ($ev | ConvertTo-Json -Compress)
 
 # Host-side privacy evidence (design 2.1.1): CLIP_READ counters from host.log.

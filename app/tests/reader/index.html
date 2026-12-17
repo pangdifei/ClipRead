@@ -110,6 +110,66 @@
       report("boot-ready", { connected: !!st().connected, hasReader: !!rd() });
       if (!booted) { log("bad", "页面未就绪，终止"); await abort("not-ready"); return; }
 
+      // ---- S13-race（Stage A 复审补测）：用户操作早于 config.get 返回时，
+      //      迟到旧响应不得覆盖用户刚切换的主窗口开关（state/UI/Host 保持一致）----
+      var raceHold = window.__P4_RACE_HOLD__ || null;
+      var raceReady = await waitFor(function () {
+        return !!(raceHold && raceHold.held &&
+                  document.getElementById("chkStripUrls") &&
+                  st().configLoaded === false);
+      }, 5000, 50);
+      var repR = { held: raceReady };
+      if (raceReady) {
+        var raceOrig = raceHold.origCall;
+        try {
+          await raceOrig("config.set", {
+            maxInputChars: 20000, autoImport: true,
+            stripMarkdown: false, stripUrls: false, uiLang: "zh"
+          });
+        } catch (e) {}
+        var staleCfg = null;
+        try { staleCfg = await raceOrig("config.get"); } catch (e) { staleCfg = null; }
+        repR.staleFalse = !!(staleCfg && staleCfg.stripUrls === false &&
+                              staleCfg.stripMarkdown === false);
+        var urR = document.getElementById("chkStripUrls");
+        if (urR) urR.click();
+        await sleep(200);
+        repR.clickedBefore = !!(urR && urR.checked && st().stripUrls === true);
+        // 等用户点击触发的 config.set 先落盘（Host 已是新值）
+        var hostSaved = false;
+        for (var kR = 0; kR < 20; kR++) {
+          var cR = null;
+          try { cR = await raceOrig("config.get"); } catch (e) {}
+          if (cR && cR.stripUrls === true) { hostSaved = true; break; }
+          await sleep(100);
+        }
+        repR.hostSavedBefore = hostSaved;
+        // 释放旧响应 → 未修复时 state/UI 会被打回 false
+        raceHold.release(staleCfg || { autoImport: true, stripMarkdown: false, stripUrls: false, uiLang: "zh" });
+        var loadedR = await waitFor(function () { return st().configLoaded === true; }, 5000, 50);
+        await sleep(300);
+        var urR2 = document.getElementById("chkStripUrls");
+        var hostFinal = null;
+        try { hostFinal = await raceOrig("config.get"); } catch (e) {}
+        repR.loaded = loadedR;
+        repR.stateKept = st().stripUrls === true;
+        repR.uiKept = !!(urR2 && urR2.checked === true);
+        repR.hostKept = !!(hostFinal && hostFinal.stripUrls === true &&
+                            hostFinal.stripMarkdown === false &&
+                            hostFinal.autoImport === true);
+        // 归位：用户再点一次关掉 stripUrls
+        if (urR2) urR2.click();
+        await sleep(350);
+        var hostRestore = null;
+        try { hostRestore = await raceOrig("config.get"); } catch (e) {}
+        var urR3 = document.getElementById("chkStripUrls");
+        repR.restoredOff = !!(st().stripUrls === false && urR3 && urR3.checked === false &&
+          hostRestore && hostRestore.stripUrls === false);
+      } else if (raceHold && raceHold.release) {
+        raceHold.release({ autoImport: true, stripMarkdown: false, stripUrls: false, uiLang: "zh" });
+      }
+      report("stagea-config-race", repR);
+
       // 基线：页面加载后不得自动朗读（真实 Edge、无 autoplay 特权参数）
       await sleep(900);
       report("no-autoplay-baseline", { speakCalls: metrics().speakCalls, state: st().readerState });
@@ -775,6 +835,183 @@
           cfg13f.stripUrls === false && cfg13f.autoImport === true)
       });
 
+      // ---- S13b（Stage A 复审补测）：三个开关的文字 label 点击——
+      //      checkbox 状态/state/Host 落盘一致，每次点击只产生一条单字段 config.set ----
+      var repL = {};
+      var rawCallL = ClipRPC.call;
+      var setLogL = [];
+      ClipRPC.call = function (method, params, timeoutMs) {
+        if (method === "config.set") {
+          var copyL = {};
+          if (params) for (var kkL in params) copyL[kkL] = params[kkL];
+          setLogL.push(copyL);
+        }
+        return rawCallL.call(ClipRPC, method, params, timeoutMs);
+      };
+      function labelTextClick(id) {
+        var inp = document.getElementById(id);
+        var lab = inp ? inp.closest("label") : null;
+        var span = lab ? lab.querySelector("span") : null;
+        if (span) { span.click(); return true; }
+        if (lab) { lab.click(); return true; }
+        return false;
+      }
+      function patchOnly(entry, key, value) {
+        if (!entry) return false;
+        var n = 0;
+        for (var pk in entry) n++;
+        return n === 1 && entry[key] === value;
+      }
+      async function clickLabelAndCheck(id, key, expected, others) {
+        var inp = document.getElementById(id);
+        var before = setLogL.length;
+        var clicked = labelTextClick(id);
+        await sleep(450);
+        var cfg = null;
+        try { cfg = await rawCallL.call(ClipRPC, "config.get"); } catch (e) { cfg = null; }
+        var lg = setLogL.slice(before);
+        var ok = !!(clicked && inp && inp.checked === expected &&
+          st()[key] === expected && cfg && cfg[key] === expected &&
+          lg.length === 1 && patchOnly(lg[0], key, expected));
+        for (var okk in others) {
+          if (!cfg || cfg[okk] !== others[okk]) ok = false;
+        }
+        return ok;
+      }
+      repL.mdOn = await clickLabelAndCheck("chkStripMarkdown", "stripMarkdown", true,
+        { stripUrls: false, autoImport: true });
+      repL.urlsOn = await clickLabelAndCheck("chkStripUrls", "stripUrls", true,
+        { stripMarkdown: true, autoImport: true });
+      repL.autoOff = await clickLabelAndCheck("inpAutoImport", "autoImport", false,
+        { stripMarkdown: true, stripUrls: true });
+      repL.autoOnAgain = await clickLabelAndCheck("inpAutoImport", "autoImport", true,
+        { stripMarkdown: true, stripUrls: true });
+      repL.mdOff = await clickLabelAndCheck("chkStripMarkdown", "stripMarkdown", false,
+        { stripUrls: true, autoImport: true });
+      repL.urlsOff = await clickLabelAndCheck("chkStripUrls", "stripUrls", false,
+        { stripMarkdown: false, autoImport: true });
+      ClipRPC.call = rawCallL;
+      report("stagea-label-clicks", repL);
+
+      // ---- S13m（Stage A 复审补测）：配置合并保护——保存 maxInputChars 不
+      //      覆盖两个过滤器；切换过滤器不覆盖 maxInputChars/autoImport ----
+      var repM = {};
+      var mdM = document.getElementById("chkStripMarkdown");
+      var urM = document.getElementById("chkStripUrls");
+      if (mdM) mdM.click();
+      if (urM) urM.click();
+      await sleep(500);
+      var cfgM0 = null;
+      try { cfgM0 = await ClipRPC.call("config.get"); } catch (e) { cfgM0 = null; }
+      repM.filtersOnBase = !!(cfgM0 && cfgM0.stripMarkdown === true &&
+        cfgM0.stripUrls === true && cfgM0.autoImport === true &&
+        cfgM0.maxInputChars === 20000);
+      clickAction("settings");
+      await sleep(200);
+      var inpM = document.getElementById("inpMaxChars");
+      if (inpM) {
+        inpM.value = "21000";
+        inpM.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      clickAction("settings-save");
+      await sleep(500);
+      var cfgM1 = null;
+      try { cfgM1 = await ClipRPC.call("config.get"); } catch (e) { cfgM1 = null; }
+      repM.maxSavedKeepsFilters = !!(cfgM1 && cfgM1.maxInputChars === 21000 &&
+        cfgM1.stripMarkdown === true && cfgM1.stripUrls === true &&
+        cfgM1.autoImport === true && st().maxInputChars === 21000);
+      if (mdM) mdM.click();
+      await sleep(400);
+      var cfgM2 = null;
+      try { cfgM2 = await ClipRPC.call("config.get"); } catch (e) { cfgM2 = null; }
+      repM.filterChangeKeepsMax = !!(cfgM2 && cfgM2.maxInputChars === 21000 &&
+        cfgM2.stripMarkdown === false && cfgM2.stripUrls === true &&
+        cfgM2.autoImport === true);
+      if (urM) urM.click();
+      await sleep(400);
+      var cfgM3 = null;
+      try { cfgM3 = await ClipRPC.call("config.get"); } catch (e) { cfgM3 = null; }
+      repM.secondFilterKeepsMax = !!(cfgM3 && cfgM3.maxInputChars === 21000 &&
+        cfgM3.stripMarkdown === false && cfgM3.stripUrls === false &&
+        cfgM3.autoImport === true);
+      clickAction("settings");
+      await sleep(200);
+      var inpM2 = document.getElementById("inpMaxChars");
+      if (inpM2) {
+        inpM2.value = "20000";
+        inpM2.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      clickAction("settings-save");
+      await sleep(500);
+      var cfgM4 = null;
+      try { cfgM4 = await ClipRPC.call("config.get"); } catch (e) { cfgM4 = null; }
+      repM.restored = !!(cfgM4 && cfgM4.maxInputChars === 20000 &&
+        cfgM4.stripMarkdown === false && cfgM4.stripUrls === false &&
+        cfgM4.autoImport === true && st().maxInputChars === 20000);
+      report("stagea-merge", repM);
+
+      // ---- S13l（Stage A 复审补测）：已有文本且正在朗读时切换过滤器——
+      //      state.text/textarea/当前朗读任务（rev、句列表、状态、提交数）均不变 ----
+      var repLive = {};
+      var taL = document.getElementById("requestText");
+      var liveText = "LIVE alpha beta gamma delta epsilon zeta eta theta iota kappa " +
+                     "lambda mu nu xi omicron pi rho sigma tau. LIVE two.";
+      firePaste13(liveText);
+      await sleep(250);
+      repLive.textSet = !!(taL && taL.value === liveText && st().text === liveText);
+      var beforeSpeakL = metrics().speakCalls;
+      clickAction("play");
+      var livePlaying = await waitFor(function () {
+        return st().readerState === "playing" && metrics().speakCalls > beforeSpeakL;
+      }, 8000, 50);
+      repLive.playing = livePlaying;
+      if (livePlaying) {
+        var rdL = rd();
+        var snapL = {
+          text: String(st().text || ""),
+          ta: taL ? taL.value : null,
+          rev: rdL ? rdL.rev : -1,
+          sentences: rdL && rdL.sentences ? rdL.sentences.join(" ") : "",
+          speak: metrics().speakCalls
+        };
+        var mdL = document.getElementById("chkStripMarkdown");
+        var urL = document.getElementById("chkStripUrls");
+        if (mdL) mdL.click();
+        await sleep(200);
+        if (urL) urL.click();
+        await sleep(250);
+        var rdL2 = rd();
+        repLive.mdOn = !!(document.getElementById("chkStripMarkdown") &&
+          document.getElementById("chkStripMarkdown").checked && st().stripMarkdown === true);
+        repLive.urlsOn = !!(document.getElementById("chkStripUrls") &&
+          document.getElementById("chkStripUrls").checked && st().stripUrls === true);
+        repLive.textUnchanged = !!(String(st().text || "") === snapL.text &&
+                                   taL && taL.value === snapL.ta &&
+                                   snapL.text === liveText);
+        repLive.readerUnchanged = !!(rdL2 && rdL2.rev === snapL.rev &&
+          rdL2.sentences && rdL2.sentences.join(" ") === snapL.sentences &&
+          st().readerState === "playing" &&
+          metrics().speakCalls === snapL.speak);
+        var cfgL = null;
+        try { cfgL = await ClipRPC.call("config.get"); } catch (e) { cfgL = null; }
+        repLive.persisted = !!(cfgL && cfgL.stripMarkdown === true &&
+          cfgL.stripUrls === true && cfgL.autoImport === true);
+        clickAction("stop");
+        await waitFor(function () { return st().readerState !== "playing"; }, 4000, 50);
+        await sleep(150);
+        var mdL2 = document.getElementById("chkStripMarkdown");
+        var urL2 = document.getElementById("chkStripUrls");
+        if (mdL2) mdL2.click();
+        if (urL2) urL2.click();
+        await sleep(450);
+        var cfgL2 = null;
+        try { cfgL2 = await ClipRPC.call("config.get"); } catch (e) { cfgL2 = null; }
+        repLive.restored = !!(cfgL2 && cfgL2.stripMarkdown === false &&
+          cfgL2.stripUrls === false && cfgL2.autoImport === true &&
+          st().stripMarkdown === false && st().stripUrls === false);
+      }
+      report("stagea-live-unchanged", repLive);
+
       // ---- 完成 ----
       clickAction("stop");
       await sleep(300);
@@ -809,6 +1046,26 @@
         // 缺 import.js 会让 imp=null，导入按钮降级短路（S11 手动路径依赖）。
         injectScript("/js/import.js?token=" + token, function () {
           injectScript("/js/normalize.js?token=" + token, function () {
+            // Stage A 复审补测：拦截应用首个 config.get 的响应，制造“旧响应
+            // 在用户点击开关之后才返回”的确定性竞态窗口（不改产品代码）。
+            var origCall = ClipRPC.call;
+            var raceHold = {
+              used: false, held: false, release: null,
+              origCall: function (method, params, timeoutMs) {
+                return origCall.call(ClipRPC, method, params, timeoutMs);
+              }
+            };
+            window.__P4_RACE_HOLD__ = raceHold;
+            ClipRPC.call = function (method, params, timeoutMs) {
+              if (method === "config.get" && !raceHold.used) {
+                raceHold.used = true;
+                raceHold.held = true;
+                return new Promise(function (resolve) {
+                  raceHold.release = resolve;
+                });
+              }
+              return origCall.call(ClipRPC, method, params, timeoutMs);
+            };
             injectScript("/js/app.js?token=" + token, function () {
             log("ok", "产品脚本加载完成");
             var btn = document.getElementById("btnStart");

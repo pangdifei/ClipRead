@@ -67,6 +67,14 @@
     readStopGen: 0           // 停止代次：Stop/断连/被抢递增（在途 acquire 归还 Lease）
   };
 
+  // Stage 2.x：主窗口三开关的用户操作标记（仅运行时，不进配置）——用户在
+  // config.get 返回前已切换的字段，异步恢复时不得用旧值覆盖（防竞态回滚）。
+  var textOptionTouched = {
+    autoImport: false,
+    stripMarkdown: false,
+    stripUrls: false
+  };
+
   // ---------------------------------------------------------------
   // 界面文案（中英双语；zh 文案与 Stage 1 逐字一致——测试断言依赖）
   // ---------------------------------------------------------------
@@ -1469,6 +1477,7 @@
     // 切换只影响之后的输入，不改写已在编辑框/朗读中的当前文本）
     var optKey = t.getAttribute ? t.getAttribute("data-textopt") : null;
     if (optKey === "autoImport" || optKey === "stripMarkdown" || optKey === "stripUrls") {
+      textOptionTouched[optKey] = true;   // 防 config.get 迟到响应覆盖用户刚做的选择
       state[optKey] = (t.checked === true);
       saveTextOption(optKey, state[optKey]);
       updateView();
@@ -1580,12 +1589,16 @@
               Math.floor(cfg.maxInputChars) === cfg.maxInputChars &&
               cfg.maxInputChars >= 1000 && cfg.maxInputChars <= 50000)
             state.maxInputChars = cfg.maxInputChars;
-          // 自动导入开关：仅字面 false 关闭；缺失/类型不符/config.get 失败 → 默认开
-          if (cfg && typeof cfg.autoImport === "boolean")
+          // 自动导入开关：仅字面 false 关闭；缺失/类型不符/config.get 失败 → 默认开。
+          // 用户在本次 config.get 发出后已操作过的字段保持用户选择（防竞态回滚），
+          // 其余字段仍严格恢复。
+          if (!textOptionTouched.autoImport && cfg && typeof cfg.autoImport === "boolean")
             state.autoImport = cfg.autoImport;
           // Stage 2.x 文本过滤：严格恢复——仅字面 true 开启；缺失/类型不符/失败 → false
-          state.stripMarkdown = !!(cfg && cfg.stripMarkdown === true);
-          state.stripUrls = !!(cfg && cfg.stripUrls === true);
+          if (!textOptionTouched.stripMarkdown)
+            state.stripMarkdown = !!(cfg && cfg.stripMarkdown === true);
+          if (!textOptionTouched.stripUrls)
+            state.stripUrls = !!(cfg && cfg.stripUrls === true);
         }).catch(function () {}).then(function () {
           // 无论成败都标记配置已加载，解锁语言推导（E7：失败则按默认中文）
           state.configLoaded = true;
