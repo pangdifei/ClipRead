@@ -65,7 +65,8 @@
     connState: "disconnected",  // ClipRPC.State 原值：disconnected/connecting/connected
     leaseEpoch: 0,           // 已见最大 epoch（fencing：捕获三元组中 epoch 前进即过期）
     leaseHeld: false,        // 自己当前是否持有（acquire 响应置位；事件/断连/错误清除）
-    leasePending: false,     // auto 被 Lease 拒绝 → pendingRead 挂起（§6.3 标志）
+    leasePending: false,     // 历史标志：仅随清理置 false（2A 修正后无读取方；
+                             // 恢复意图由 pendingRead 单独承载，见 startRead 拒绝分支）
     readIntent: 0,           // 起播意图代次：新的 startRead 递增（作废旧 acquire 响应）
     readStopGen: 0,          // 停止代次：Stop/断连/被抢递增（在途 acquire 归还 Lease）
     // ---- 第二批 A：应用层任务身份（R1.2 §2/§3，设计审查通过的实施规格）----
@@ -1165,24 +1166,25 @@
         }
         return;
       }
-      if (res.rpcFail || res.noConn) {
-        // 协议失败（§10.2 idle 行）：manual → 通道 C 提示；auto → 静默挂 pending
+      if (res.rpcFail || res.noConn || !res.held) {
+        // 2A 修正（R1.2 L297-298 / L307-309 / 终止路径表「新起播 acquireLease 失败」
+        // 行，复审批准）：acquire 失败/被拒/超时 → 终止本次 token → 解锁——绝不留下
+        // 仍 active、仍锁定的 pending token。原因按任务类型（复审批准，同一类型内
+        // 传输失败/连接不可用/被拒共用一个 reason）：
+        //   auto   → "auto-denied"（R1.2 L308 原文）→ 终止后挂 pendingRead；
+        //   manual → "manual-denied"（复审批准新增；仅页面侧终止原因，不改 Host
+        //            RPC 词表、不改通道 C 既有错误反馈）
+        // 两者均不入 FINISH_NEEDS_STOP（Reader 未起播，无需 stop）。
+        // 顺序：先 finishReadTask（规则5会清 pendingRead/leasePending/申请归属），
+        // 再按 kind 记录恢复意图——与 not-allowed 路径同构。
+        finishReadTask(myToken, kind === "auto" ? "auto-denied" : "manual-denied");
         if (kind === "auto") {
+          // 恢复意图由 pendingRead 单独承载（等待期无 token、无锁，L308「无锁、
+          // 无令牌」；唤醒后 startRead 新建 token）。不重挂 leasePending——该字段
+          // 全仓无读取方，resumePendingRead 只读 pendingRead（复审裁定：不制造
+          // 「仍在申请 Lease」的假状态）
           state.pendingRead = { revision: state.textRevision };
-          state.leasePending = true;
-        } else {
-          state.errorKey = "errLeaseBusy";
-          state.errorArg = "";
-        }
-        updateView();
-        return;
-      }
-      if (!res.held) {
-        if (kind === "auto") {
-          // §10.2 idle 行：auto 被拒（有 holder）→ 静默挂 pending，
-          // 等 lease.changed{released/disconnected} 重新申请（F4，T15/T36）
-          state.pendingRead = { revision: state.textRevision };
-          state.leasePending = true;
+          state.leasePending = false;
         } else {
           // manual 理论必得（含则为异常）→ 通道 C"另一页面正在朗读"（§6.3）
           state.errorKey = "errLeaseBusy";
