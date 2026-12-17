@@ -396,13 +396,128 @@
   }
 
   // ------------------------------------------------------------- 步骤二：URL 过滤（stripUrls）---
-  // 识别 https?:// 或 www. 开头的 URL 并安全移除，不误删普通文本点号斜杠
+  // 边界裁定（U1–U6，见 docs/STAGE-2-PLUS-URL-FILTER-DESIGN.md）：
+  //   U1 仅识别 http(s):// 与 www. 起始；起始前不得紧邻 ASCII 字母/数字/ _ @ . - / \
+  //   U2 URL 主体只吃 ASCII 可见字符；遇空白、CJK/全角标点、引号/尖括号/竖线/反斜杠即止
+  //   U3 成对圆括号/方括号可属于 URL；不配对的右括号视为边界（不吞后续正文）
+  //   U4 尾部 ASCII 句读 . , ; : ! ? ' " 归正文，不随 URL 删除
+  //   U5 删除 URL 时只清理其邻接的水平空白；无 URL 命中 → 原文逐字符不变
+  //   U6 邮箱/路径中的 www./http(s):// 不识别（起始边界阻断）
+
+  function isUrlAsciiAlnum(ch) {
+    var c = ch.charCodeAt(0);
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+  }
+
+  // URL 主体终止字符：ASCII 结构字符 + CJK/全角/通用标点（防止中文无空格紧邻被吞）
+  function isUrlStopChar(ch) {
+    var c = ch.charCodeAt(0);
+    if (c <= 0x20 || c === 0x7F) return true;             // 空白/控制
+    if (c >= 0x80) {
+      // 通用标点、CJK 部首/汉字/假名、谚文、兼容汉字、CJK 标点、全角形式
+      return (c >= 0x2000 && c <= 0x206F) ||
+             (c >= 0x2E80 && c <= 0x9FFF) ||
+             (c >= 0xAC00 && c <= 0xD7AF) ||
+             (c >= 0xF900 && c <= 0xFAFF) ||
+             (c >= 0xFE30 && c <= 0xFE4F) ||
+             (c >= 0xFF00 && c <= 0xFFEF);
+    }
+    return "<>\"'`|\\^{}".indexOf(ch) !== -1;
+  }
+
+  // 起始边界：允许中文/标点/括号紧邻；阻断 xhttp://、foo@www.、foo.www.、/www.
+  function isUrlStartBoundary(text, i) {
+    if (i === 0) return true;
+    var p = text.charAt(i - 1);
+    var c = p.charCodeAt(0);
+    if (c <= 0x20 || c >= 0x80) return true;
+    if (isUrlAsciiAlnum(p) || p === "_") return false;
+    return "@.-/\\".indexOf(p) === -1;
+  }
+
+  // 从 i 起识别 URL 起始；返回主体起点，否则 -1
+  function urlBodyStart(text, i) {
+    var rest = text.slice(i, i + 8);
+    var m = /^https?:\/\//i.exec(rest);
+    if (m) return i + m[0].length;
+    if (/^www\./i.test(rest)) return i + 4;
+    return -1;
+  }
+
+  // 从主体起点线性扫描；返回 URL 终点（不含），-1 表示无效。
+  // 不用逐字符前瞻找配对括号：O(n) 栈式判定，避免长串未配对 '(' 造成 O(n^2)。
+  // U3：成对 ()/[] 属于 URL；未配对的右括号/左括号一律视为正文边界。
+  function urlEnd(text, bodyStart) {
+    var i = bodyStart;
+    var parenStack = [], bracketStack = [];
+    while (i < text.length) {
+      var ch = text.charAt(i);
+      if (isUrlStopChar(ch)) break;
+      if (ch === "(") {
+        parenStack.push(i);
+      } else if (ch === ")") {
+        if (parenStack.length === 0) break;
+        parenStack.pop();
+      } else if (ch === "[") {
+        bracketStack.push(i);
+      } else if (ch === "]") {
+        if (bracketStack.length === 0) break;
+        bracketStack.pop();
+      }
+      i++;
+    }
+    var end = i;
+    // 未闭合的左括号不纳入 URL（在最早未闭合左括号处截断，括号及其后归正文）
+    if (parenStack.length && parenStack[0] < end) end = parenStack[0];
+    if (bracketStack.length && bracketStack[0] < end) end = bracketStack[0];
+    // U4：尾部句读归正文（成对括号已在扫描中保留）
+    while (end > bodyStart && ".,;:!?'\"".indexOf(text.charAt(end - 1)) !== -1) end--;
+    // 主体必须以 ASCII 字母/数字或 IPv6 的 [ 开头，且至少含一个字母/数字
+    var body = text.slice(bodyStart, end);
+    if (!/^[A-Za-z0-9\[]/.test(body) || !/[A-Za-z0-9]/.test(body)) return -1;
+    return end;
+  }
+
+  function skipUrlSpaces(text, end) {
+    while (end < text.length &&
+           (text.charAt(end) === " " || text.charAt(end) === "\t")) end++;
+    return end;
+  }
+
   function stripUrls(text) {
     if (!text) return "";
-    // URL 正则：匹配 http(s):// 或 www. 开头，至空白字符或常见边界结尾
-    // 同时兼顾周围标点保护
-    var urlRegex = /\b(?:https?:\/\/|www\.)[^\s<>"'`]+[^\s`!()\[\]{};:'\".,<>?«»“”‘’]/gi;
-    return text.replace(urlRegex, "").replace(/[ \t]{2,}/g, " ");
+    var out = "", last = 0, i = 0, removed = false;
+    while (i < text.length) {
+      var bodyStart = urlBodyStart(text, i);
+      if (bodyStart !== -1 && isUrlStartBoundary(text, i)) {
+        var end = urlEnd(text, bodyStart);
+        if (end !== -1) {
+          out += text.slice(last, i);
+          // U5：URL 两侧是水平空白时合并为一个；行首/行尾不留下悬空空格
+          var atLineStart = (out === "" || /\n[ \t]*$/.test(out));
+          if (/[ \t]$/.test(out)) {
+            out = out.replace(/[ \t]+$/, " ");
+            end = skipUrlSpaces(text, end);
+          } else if (atLineStart) {
+            end = skipUrlSpaces(text, end);
+          }
+          var next = text.charAt(end);
+          if (next === "" || next === "\n") {
+            out = out.replace(/[ \t]+$/, "");
+          } else if (".,;:!?)]}>。，、；：！？）》」』】”’".indexOf(next) !== -1) {
+            out = out.replace(/[ \t]+$/, "");
+          }
+          last = end;
+          i = end;
+          removed = true;
+          continue;
+        }
+      }
+      i++;
+    }
+    if (!removed) return text;   // U5：无 URL 命中 → 原文逐字符不变
+    out += text.slice(last);
+    return out;
   }
 
   // ------------------------------------------------------------- 对外入口 ---

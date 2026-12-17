@@ -180,6 +180,173 @@ test("URL 过滤 stripUrls", () => {
   );
 });
 
+test("URL 过滤边界：中文/全角标点紧邻不吞正文（U2/U4）", () => {
+  eq(
+    normalize("请访问https://example.com获取详情", { stripUrls: true }),
+    "请访问获取详情",
+    "无空格中文紧邻：只删 URL"
+  );
+  eq(
+    normalize("请访问https://example.com。获取详情", { stripUrls: true }),
+    "请访问。获取详情",
+    "全角句号保留"
+  );
+  eq(
+    normalize("请访问 https://example.com。 获取详情", { stripUrls: true }),
+    "请访问。 获取详情",
+    "URL 前空格与全角句号之间的清理"
+  );
+  eq(
+    normalize("中文https://example.com/路径中文", { stripUrls: true }),
+    "中文路径中文",
+    "URL 路径中的中文不再被吞"
+  );
+  eq(
+    normalize("见（https://example.com）。", { stripUrls: true }),
+    "见（）。",
+    "全角括号保留"
+  );
+});
+
+test("URL 过滤边界：邮箱/路径/协议前缀不误删（U1/U6）", () => {
+  eq(
+    normalize("邮件 foo@www.example.com 结尾", { stripUrls: true }),
+    "邮件 foo@www.example.com 结尾",
+    "邮箱域名不识别为 URL"
+  );
+  eq(
+    normalize("邮件 foo@https://example.com 结尾", { stripUrls: true }),
+    "邮件 foo@https://example.com 结尾",
+    "邮箱后的 http 不识别"
+  );
+  eq(
+    normalize("xhttp://example.com", { stripUrls: true }),
+    "xhttp://example.com",
+    "ASCII 字母紧邻的伪协议不识别"
+  );
+  eq(
+    normalize("//example.com", { stripUrls: true }),
+    "//example.com",
+    "协议相对地址不识别（本期范围外）"
+  );
+  eq(
+    normalize("ftp://example.com", { stripUrls: true }),
+    "ftp://example.com",
+    "非 http(s)/www 协议不识别"
+  );
+});
+
+test("URL 过滤边界：成对括号/尾随标点（U3/U4）", () => {
+  eq(
+    normalize("路径 https://example.com/a_(b) 结束", { stripUrls: true }),
+    "路径 结束",
+    "成对圆括号属于 URL"
+  );
+  eq(
+    normalize("路径 https://example.com/a(b) 结束", { stripUrls: true }),
+    "路径 结束",
+    "成对圆括号属于 URL（无下划线）"
+  );
+  eq(
+    normalize("foo(www.example.com)bar", { stripUrls: true }),
+    "foo()bar",
+    "不配对的右括号是边界，不吞后续正文"
+  );
+  eq(
+    normalize("http://example.com.", { stripUrls: true }),
+    ".",
+    "尾部英文句点保留"
+  );
+  eq(
+    normalize("http://example.com,", { stripUrls: true }),
+    ",",
+    "尾部英文逗号保留"
+  );
+  eq(
+    normalize("http://example.com)", { stripUrls: true }),
+    ")",
+    "尾部不配对右括号保留"
+  );
+  eq(
+    normalize("访问 https://example.com/a(b(c)d)e 结束", { stripUrls: true }),
+    "访问 结束",
+    "嵌套成对圆括号属于 URL"
+  );
+  eq(
+    normalize("访问 https://example.com/a(b 结束", { stripUrls: true }),
+    "访问 (b 结束",
+    "未闭合左括号是边界，括号及其后正文保留"
+  );
+  eq(
+    normalize("访问 https://[::1]:8080/a(b)[c] 结束", { stripUrls: true }),
+    "访问 结束",
+    "IPv6 主机与配对括号/方括号"
+  );
+});
+
+test("URL 过滤边界：最短主机/无效主机（U2）", () => {
+  eq(normalize("https://a", { stripUrls: true }), "", "单字符主机可识别");
+  eq(normalize("www.a", { stripUrls: true }), "", "www. 单字符主机可识别");
+  eq(normalize("https://", { stripUrls: true }), "https://", "空主机不识别");
+  eq(normalize("www.", { stripUrls: true }), "www.", "www. 空主机不识别");
+  eq(normalize("https://.com", { stripUrls: true }), "https://.com", "点开头主机不识别");
+});
+
+test("URL 过滤不改无 URL 文本（U5 核心回归）", () => {
+  eq(
+    normalize("空格  两个 保留？", { stripUrls: true }),
+    "空格  两个 保留？",
+    "无 URL 时连续空格逐字符不变"
+  );
+  eq(
+    normalize("行首  https://example.com", { stripUrls: true }),
+    "行首",
+    "行尾 URL 删除后不留悬空空格"
+  );
+  eq(
+    normalize("a  https://x  b", { stripUrls: true }),
+    "a b",
+    "URL 邻接水平空白合并为一个"
+  );
+});
+
+test("URL 过滤与 Markdown 组合（先 Markdown 后 URL）", () => {
+  eq(
+    normalize("[链接](https://example.com) 文本", { stripMarkdown: true, stripUrls: true }),
+    "链接 文本",
+    "Markdown 链接文字保留、目标 URL 删除"
+  );
+  eq(
+    normalize("**粗体** https://example.com", { stripMarkdown: true, stripUrls: true }),
+    "粗体",
+    "Markdown 强调与 URL 组合"
+  );
+  eq(
+    normalize("# 标题 https://example.com", { stripMarkdown: true, stripUrls: true }),
+    "标题",
+    "Markdown 标题与 URL 组合"
+  );
+  eq(
+    normalize("`https://example.com`", { stripMarkdown: true, stripUrls: true }),
+    "",
+    "代码段内 URL 也按 URL 开关删除（组合结果）"
+  );
+});
+
+test("URL 过滤幂等（相同设置二次调用结果不变）", () => {
+  const inputs = [
+    "请访问https://example.com获取详情",
+    "a  https://x  b",
+    "foo(www.example.com)bar",
+    "[链接](https://example.com) 文本"
+  ];
+  for (const input of inputs) {
+    const once = normalize(input, { stripMarkdown: true, stripUrls: true });
+    const twice = normalize(once, { stripMarkdown: true, stripUrls: true });
+    eq(twice, once, "二次调用结果不同：" + input);
+  }
+});
+
 test("D12-a 非字符串输入一律抛错（验收 5：不返回半净化文本）", () => {
   assert.throws(() => normalize(null, {}), TypeError, "null 应抛 TypeError");
   assert.throws(() => normalize(undefined, {}), TypeError, "undefined 应抛 TypeError");
