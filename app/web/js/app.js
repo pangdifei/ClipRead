@@ -1083,6 +1083,8 @@
   //   5) 清理该任务的 pending（pendingStart 的 token 绑定在第二批 B）；
   //   6) 是否 reader.stop() 由终止原因决定，不依赖 Reader IDLE 回调；
   //   7) 整个操作幂等。
+  // options：按冻结签名保留的占位参数——七条契约未定义选项语义，当前不读取、
+  // 不据其改变任何行为；引入语义前须先过设计审查。
   // 注意：lease.release 的 RPC reason 沿用 Host 既有词表（voluntary 等），
   // 本函数的 reason 是应用层任务终止原因，只留在页面侧。
   function finishReadTask(token, reason, options) {
@@ -1111,20 +1113,30 @@
     if (!state.text) return;
     if (textOverLimit()) return;   // 文本自身超限（降限场景）→ 保留但不起播（§2.5）
     if (window.speechSynthesis && !state.voices.length) {
+      // 第二批 A 已知边界：语音清单等待阶段仅挂 pendingStart，尚不建任务
+      // token → 该阶段没有 AutoLock 锁定语义、不占 Lease、不参与交接；消费
+      // pendingStart 时（refreshVoices）才创建 token。pendingStart 的 token
+      // 化属第二批 B——在此之前「等待语音清单」不构成受保护的任务。
       state.pendingStart = kind;
       showVoiceHint("hintVoicesPending", "list");
       return;
     }
     var myIntent = ++state.readIntent;
     var myStop = state.readStopGen;
-    // ---- 第二批 A §2.3 交接顺序：先建 B → 指向 B → 失效 A →（在途异步由
-    // 代次 + token 双防线作废）→ A 的 Lease 归属移交 → B 继续申请/使用 ----
+    // ---- 第二批 A §2.3 交接顺序：先建 B → 指向 B → 失效 A → 作废 A 异步
+    //（上方 readIntent++ 已作废）→ 停 A Reader → A 的 Lease 归属移交 → B 申请 ----
     // 不能先停 A 再建 B：Reader 同步 IDLE 回调会在交接窗口误操作未建立的任务状态
     var myToken = createTaskToken(kind, origin);
     var prevToken = state.currentTaskToken;
     state.currentTaskToken = myToken;
     if (prevToken && prevToken.active) prevToken.active = false;
     state.autoTask = (kind === "auto");   // §7.3 旧字段仅由当前 token 创建更新
+    // 复审退回修正：失效 A 后立即停 A 的 Reader——任务状态与发声状态必须同步
+    // 归零，否则 B 申请失败/久等时界面已无 A、A 仍在发声。reader.stop() 只清
+    // Reader、不触碰 Lease：其同步 IDLE 回调 ownerToken=null → 应用层被动分支
+    // 仅同步 UI（不终止 B、不释放 Lease）；Lease 释放只发生在 finishReadTask
+    // 且 leaseOwnerToken===token 时，而 A 已失效 → 任何路径都放不了约
+    if (prevToken) reader.stop();
     if (prevToken && state.leaseHeld && state.leaseOwnerToken === prevToken) {
       state.leaseOwnerToken = myToken;    // 同会话 Lease 归属随任务移交（幂等命中由下方响应确认）
     }

@@ -17,7 +17,8 @@
 //   G2  finishReadTask 契约（§3.1 七条）
 //   G3  onStateChange 四重校验与终态终止（§3.2）
 //   G4  not-allowed 去递归（§3.3）
-//   G5  startRead 交接 / Lease 归属记录 / Stop（§2.3/§4）
+//   G5  startRead 交接 / Lease 归属记录 / Stop（§2.3/§4；含复审补充：
+//       交接即停 A 的 Reader、B 申请失败不复活 A、旧任务迟到响应、语音清单边界）
 //   G6  真实自然读完链路（端到端）
 // ============================================================================
 const fs = require("fs");
@@ -68,15 +69,17 @@ function makeEnv() {
       parentNode: null,
       classList: { add() {}, remove() {}, contains() { return false; }, toggle() {} },
       getAttribute() { return null; }, setAttribute() {}, addEventListener() {},
+      appendChild() {}, removeChild() {},
       selectionStart: 0, selectionEnd: 0
     };
   }
   const appEl = makeEl("app");
+  const selVoiceEl = makeEl("selVoice");   // refreshVoices 的下拉守卫（E8 消费 pendingStart 需要）
 
   const documentStub = {
     readyState: "loading",   // boot() 挂起：DOMContentLoaded 永不触发
     body: null,
-    getElementById(id) { return id === "app" ? appEl : null; },
+    getElementById(id) { return id === "app" ? appEl : (id === "selVoice" ? selVoiceEl : null); },
     addEventListener(type, fn) { (docHandlers[type] = docHandlers[type] || []).push(fn); },
     createElement() { return makeEl(""); }
   };
@@ -84,7 +87,9 @@ function makeEnv() {
   // 确定性 SpeechSynthesis mock（与 test-reader 同构：不自动推进）
   const speech = {
     speakCount: 0, cancelCount: 0, lastUtterance: null,
-    getVoices() { return []; },
+    // getVoices 可控：refreshVoices 真实读取它（E8 的清单就绪路径）
+    voiceList: [{ voiceURI: "v:zh", name: "Zh Voice", lang: "zh-CN" }],
+    getVoices() { return this.voiceList.slice(); },
     speak(u) { this.speakCount++; this.lastUtterance = u; },
     cancel() { this.cancelCount++; },
     pause() {}, resume() {}
@@ -409,6 +414,15 @@ async function main() {
     eq(env.rpcCount("lease.release"), 1, "按归属释放恰一次");
     eq(env.speech.cancelCount, 4, "起播预清理 2 + Reader 自身 cancel 1 + 终止 stop 1（无递归）");
     eq(env.state.readerState, "idle", "终态 UI 同步 idle");
+    // 复审核实事项 4：pendingRead 在 finishReadTask（内含同步 reader.stop →
+    // null-owner IDLE）之后建立——此后任何迟到的 null-owner IDLE 只能被动
+    // 同步 UI，不得清掉刚建立的恢复意图
+    env.reader.onStateChange("idle", null,
+      { ownerToken: null, rev: env.reader.getExecutionRev(), status: "idle", reason: "stopped" });
+    ok(env.state.pendingRead && env.state.pendingRead.revision === env.state.textRevision,
+      "后续 null-owner IDLE 不清 pendingRead（恢复意图存活）");
+    eq(env.state.leasePending, false, "等待期仍不占约");
+    eq(env.state.currentTaskToken, null, "IDLE 不复活任何 token");
   });
 
   // ------------------------------------------------------------------ G5
@@ -439,7 +453,7 @@ async function main() {
     eq(env.task.isAutoLocked(), true, "playing 阶段锁定");
   });
 
-  await test("E2 任务交接 A→B：先建 B、指向 B、失效 A、Lease 归属随任务移交", async () => {
+  await test("E2 任务交接 A→B：先建 B、指向 B、失效 A、立即停 A 的 Reader、Lease 归属随任务移交", async () => {
     const env = makeEnv();
     env.state.autoLock = true;
     const A = await grantPlaying(env);
@@ -447,7 +461,10 @@ async function main() {
     const B = env.state.currentTaskToken;
     ok(B !== A && B && B.active, "B 已建立为当前");
     eq(A.active, false, "A 被失效（先建 B 再失效 A 的终态）");
+    eq(env.reader.state, "idle", "交接即停 A 的 Reader（复审退回修正：发声状态同步归零）");
     ok(env.state.leaseOwnerToken === B, "同会话 Lease 归属移交 B");
+    eq(env.state.leaseHeld, true, "停 A 不释放 Lease（归属已归 B）");
+    eq(env.rpcCount("lease.release"), 0, "交接零 release");
     eq(env.state.leaseRequestToken, B, "在途申请归属 = B");
     eq(B.phase, "pending", "B 尚在申请中");
     eq(env.state.autoTask, false, "autoTask 随 B（manual）");
@@ -458,7 +475,7 @@ async function main() {
     eq(B.phase, "playing", "B 起播成功");
     ok(env.state.leaseOwnerToken === B, "归属确认仍为 B");
     eq(env.state.readerState, "playing", "UI 同步");
-    eq(env.speech.cancelCount, 4, "两次起播各 2 次引擎预清理（setText stop + play cancel）");
+    eq(env.speech.cancelCount, 5, "A 起播预清理 2 + 交接停 A 1 + B 起播预清理 2");
     eq(A.active, false, "A 不可能复活");
   });
 
@@ -514,6 +531,82 @@ async function main() {
     eq(env.state.leaseHeld, false, "不留持有");
     eq(env.task.isAutoLocked(), false, "失败后不得遗留锁定");
     eq(env.state.readerState, "idle", "UI 终态");
+  });
+
+  await test("E6 交接后 B 申请失败：A 已停声不复活，B 不遗留锁定、Lease 不被误放", async () => {
+    const env = makeEnv();
+    const A = await grantPlaying(env);
+    await env.wait(150);                     // 首句 100ms 排队窗 → A 真实发声（基线）
+    eq(env.speech.speakCount, 1, "A 首句已提交 speak（发声基线）");
+    env.state.autoLock = true;
+    env.task.startRead("manual");               // 交接 B
+    const B = env.state.currentTaskToken;
+    eq(env.reader.state, "idle", "交接即停 A 的 Reader（发声状态归零）");
+    env.respond("lease.acquire", { held: false, denied: true });   // B 被拒绝
+    await env.flush();
+    await env.wait(150);                     // 若 A 未停或 B 起播，此窗口必然产生新 speak
+    eq(env.speech.speakCount, 1, "交接后无任何新发声（A 后续句不提交、B 不起播）");
+    ok(B.active, "拒绝时 token 仍有效（pendingRead 恢复/失败语义属 2B 批）");
+    eq(env.state.readerState, "idle", "A 不得复活朗读（界面与发声一致）");
+    eq(env.rpcCount("lease.release"), 0, "交接零 release（Lease 未被任何路径误放）");
+    eq(env.state.leaseHeld, true, "同会话 Lease 保持持有");
+    eq(env.state.leaseRequestToken, null, "申请归属随 B 的响应清理");
+    eq(env.task.isAutoLocked(), true, "B 仍在锁定中（pending 阶段锁定）");
+    ok(A.active === false, "A 已失效");
+  });
+
+  await test("E7 交接后旧任务的迟到响应：不清新任务的 leaseRequestToken、不启动 Reader", async () => {
+    const env = makeEnv();
+    await grantPlaying(env);                    // A 已起播（其请求已被消费）
+    await env.wait(150);                        // A 首句真实发声（基线）
+    eq(env.speech.speakCount, 1, "A 首句已提交 speak（发声基线）");
+    env.task.startRead("manual");               // 交接 B
+    const B = env.state.currentTaskToken;
+    env.task.startRead("manual");               // 再交接 C → 请求队列 [B, C]
+    const C = env.state.currentTaskToken;
+    ok(C !== B && B && C && C.active, "C 为当前、B 已失效");
+    ok(env.state.leaseRequestToken === C, "在途申请归属 = C");
+    env.respond("lease.acquire", { held: true, epoch: 1 });   // B 的迟到响应（队首）
+    await env.flush();
+    ok(env.state.leaseRequestToken === C, "B 的迟到响应不清 C 的申请归属（身份判断）");
+    ok(env.state.currentTaskToken === C, "C 仍为当前");
+    eq(C.phase, "pending", "C 未被旧响应误启动");
+    eq(env.reader.state, "idle", "Reader 不因旧响应发声");
+    eq(env.speech.speakCount, 1, "旧响应不产生任何新发声");
+    env.respond("lease.acquire", { held: true, epoch: 1 });   // C 自己的响应
+    await env.flush();
+    eq(C.phase, "playing", "C 随后正常起播");
+    eq(env.state.leaseRequestToken, null, "C 响应清理自己的归属");
+    ok(env.state.leaseOwnerToken === C, "归属记录 = C");
+  });
+
+  await test("E8 语音清单未就绪：仅挂 pendingStart，不建 token、不锁、不占 Lease（2B 前已知边界）", async () => {
+    const env = makeEnv();
+    env.state.voices = [];                      // 清单为空（window.speechSynthesis 存在）
+    env.task.startRead("manual");
+    eq(env.state.pendingStart, "manual", "起播请求挂起为 pendingStart");
+    eq(env.state.currentTaskToken, null, "无任务 token（等待语音清单阶段不构成受保护任务）");
+    eq(env.task.isAutoLocked(), false, "该阶段不锁定（AutoLock 自 2B 的 pendingStart token 化起生效）");
+    eq(env.state.autoTask, false, "无 autoTask");
+    eq(env.state.leasePending, false, "不占约");
+    eq(env.rpcCount("lease.acquire"), 0, "不发 acquire");
+    eq(env.speech.speakCount, 0, "不发声");
+    eq(env.speech.cancelCount, 0, "无引擎操作");
+    // 清单就绪 → 消费 pendingStart：此时才创建任务 token 并起播
+    //（refreshVoices 未对外暴露：经产品加载期绑定的 onvoiceschanged 触发真实路径）
+    env.speech.onvoiceschanged();
+    ok(!env.state.pendingStart, "pendingStart 已被清单就绪路径消费");
+    eq(env.rpcCount("lease.acquire"), 1, "消费时发起唯一一次 acquire");
+    eq(env.state.currentTaskToken && env.state.currentTaskToken.phase, "pending",
+      "消费时创建任务 token（pending 阶段）");
+    env.respond("lease.acquire", { held: true, epoch: 1 });
+    await env.flush();
+    ok(env.state.currentTaskToken, "任务 token 已建立");
+    eq(env.state.currentTaskToken.kind, "manual", "kind 随原请求");
+    eq(env.state.currentTaskToken.phase, "playing", "正常起播");
+    ok(env.state.leaseOwnerToken === env.state.currentTaskToken, "归属记录 = 消费时创建的 token");
+    eq(env.state.pendingStart, null, "pendingStart 保持空");
+    eq(env.rpcCount("lease.acquire"), 1, "全程仅一次 acquire");
   });
 
   // ------------------------------------------------------------------ G6
