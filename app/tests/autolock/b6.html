@@ -1,0 +1,1236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipRead B6 专项门禁（pendingStart / G1 / G2）</title>
+<!-- B6: ab auto pendingStart suspended then consumed; c Stop clears; d timely OFF clears;
+     e real socket close -> product onclose/G1 + reconnect no unexpected start;
+     f empty text cleanup + voices-ready consumption guard (f2 L4);
+     emanual manual pendingStart survives G1/G2.
+     All phases reload the whole page; runner drives clipboard and advance. -->
+<style nonce="__CLIPREAD_NONCE__">
+  body { font-family:"Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#161619; color:#e8e8ea; }
+  header { padding:12px 18px; background:#242429; border-bottom:1px solid #333; }
+  h1 { font-size:15px; margin:0 0 6px; }
+  #hint { font-size:12px; color:#9ecbff; margin-bottom:6px; }
+  #log { font-family:Consolas,monospace; font-size:11px; height:150px; overflow-y:auto;
+         background:#0f0f12; border:1px solid #333; border-radius:6px; padding:8px;
+         white-space:pre-wrap; margin-top:8px; }
+  .ok { color:#7ede8a; } .bad { color:#ff8f8f; } .dim { color:#8a8a92; } .warn { color:#ffd479; }
+  #app { padding:12px 18px 24px; max-width:900px; }
+  #b6Bar { padding:12px 18px 0; }
+  #btnB6Start { font-size:15px; padding:10px 22px; background:#2f6fed; color:#fff;
+                border:0; border-radius:6px; cursor:pointer; }
+  #btnB6Start:disabled { background:#333; color:#777; }
+  #btnB6Start[hidden] { display:none; }
+  #btnAdvance {
+    position:fixed; inset:0; width:100%; height:100%; display:block;
+    z-index:2147483647; border:0; cursor:pointer;
+    background:rgba(18,18,22,0.92); color:#fff;
+    font-size:20px; font-family:"Segoe UI","Microsoft YaHei",sans-serif;
+  }
+  #btnAdvance[hidden] { display:none; }
+</style>
+<script nonce="__CLIPREAD_NONCE__">
+(function () {
+  "use strict";
+
+  // ---------------------------------------------------------------
+  // 0. bootstrap: parse phase/parent/token BEFORE clearing the hash.
+  //    replaceState keeps pathname + search; hash is dropped.
+  // ---------------------------------------------------------------
+  var PHASES = ["ab", "c", "d", "e", "f", "emanual", "done"];
+  var NEXT = { ab:"c", c:"d", d:"e", e:"f", f:"emanual", emanual:"done", done:"" };
+  var PAGE_LOAD_ID_RE = /^[0-9a-z]+-[0-9a-z]{6}$/;
+  var TOKEN_HASH_RE = /^#token=([0-9a-f]{64})$/;
+
+  var params = new URLSearchParams(location.search || "");
+  var isRootEntry = (location.pathname === "/" && !params.has("phase"));
+  var phase = isRootEntry ? "ab" : (params.get("phase") || "");
+  var parent = isRootEntry ? "" : (params.get("parent") || "");
+
+  // advack is mandatory for every non-root entry: exactly one 0/1 value.
+  // Missing, duplicated, or any other literal is a URL-state error.
+  var advackValues = isRootEntry ? [] : params.getAll("advack");
+  var advackValid = isRootEntry ||
+    (advackValues.length === 1 && (advackValues[0] === "1" || advackValues[0] === "0"));
+  var parentAdvanceAck = isRootEntry ? true : (advackValid ? (advackValues[0] === "1") : false);
+
+  var tm = TOKEN_HASH_RE.exec(location.hash || "");
+  var token = tm ? tm[1] : "";
+
+  try {
+    history.replaceState(null, "", location.pathname + location.search);
+  } catch (e) {}
+
+  var reread = new URLSearchParams(location.search || "");
+  var hashCleared = (location.hash === "");
+  var rereadAdvackOk = isRootEntry
+    ? !reread.has("advack")
+    : (reread.getAll("advack").join(",") === advackValues.join(","));
+  var urlStateOk = hashCleared && advackValid && rereadAdvackOk && (isRootEntry
+    ? (!reread.has("phase") && !reread.has("parent"))
+    : (reread.get("phase") === phase && reread.get("parent") === parent));
+
+  var urlFatal = "";
+  if (!token) urlFatal = "token";
+  else if (PHASES.indexOf(phase) < 0) urlFatal = "phase";
+  else if (phase === "ab" ? parent !== "" : !PAGE_LOAD_ID_RE.test(parent)) urlFatal = "parent";
+  else if (!advackValid) urlFatal = "advack";
+  else if (!urlStateOk) urlFatal = "urlstate";
+
+  function rand6() {
+    var chars = "0123456789abcdefghijklmnopqrstuvwxyz";
+    var s = "";
+    for (var i = 0; i < 6; i++) {
+      s += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return s;
+  }
+  var pageLoadId = Date.now().toString(36) + "-" + rand6();
+  if (!urlFatal && !PAGE_LOAD_ID_RE.test(pageLoadId)) urlFatal = "pageLoadId";
+
+  window.__CLIPREAD_TOKEN__ = token;
+
+  // ---------------------------------------------------------------
+  // 1. B6 state + voices gate + WebSocket capture (before rpc.js)
+  // ---------------------------------------------------------------
+  var B6 = {
+    phase: phase,
+    parent: parent,
+    pageLoadId: pageLoadId,
+    nextPhase: NEXT[phase] || "",
+    parentAdvanceAck: parentAdvanceAck,
+    isRootEntry: isRootEntry,
+    urlStateOk: urlStateOk,
+    hashCleared: hashCleared,
+    urlFatal: urlFatal,
+
+    acquire: 0,
+    release: 0,
+    releaseCalls: [],
+    stopProduct: 0,
+    stopCleanup: 0,
+    stopCalls: [],
+    syncDone: 0,
+    preStates: [],
+    postStates: [],
+    pendingAtDispatchStart: "<unset>",
+    pendingAfterProduct: "<unset>",
+
+    socks: [],
+    wrapperMode: "",
+    openCount: 0,
+    readyStateAtClose: -1,
+    connStateAtClose: null,
+    stateConnectedAtClose: false,
+
+    voicesBlocked: true,
+    nativeGetVoices: null,
+    nativeVoiceCount: 0,
+    voicesReadyMode: "",
+
+    cleanupActive: false,
+    cleanupStopClicks: 0,
+
+    clipNonce: null,
+    clipAppliedNonce: null,
+    clipSeq: 0,
+    injectedPending: false,
+
+    advanceArmed: false,
+    advanceDone: false,
+    advanceClickTarget: "",
+    advanceRect: null,
+
+    started: false,
+    running: false,
+    ready: false
+  };
+  window.__B6__ = B6;
+
+  var logEl = null;
+  function log(cls, text) {
+    if (!logEl) return;
+    var d = document.createElement("div");
+    d.className = cls;
+    d.textContent = text;
+    logEl.appendChild(d);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function showError(msg) {
+    if (logEl) log("bad", msg);
+    var h = document.getElementById("hint");
+    if (h) h.textContent = msg;
+  }
+
+  function report(scenario, fields, timeoutMs) {
+    var rec = { scenario: scenario, ev: "report", t: Date.now() };
+    if (fields) {
+      for (var k in fields) {
+        if (!Object.prototype.hasOwnProperty.call(fields, k)) continue;
+        if (typeof fields[k] === "undefined") rec[k] = null;
+        else rec[k] = fields[k];
+      }
+    }
+    log(fields && fields.ok === false ? "bad" : "dim",
+        "[" + scenario + "] " + JSON.stringify(fields || {}));
+    if (window.ClipRPC) {
+      try {
+        var p = timeoutMs ? ClipRPC.call("test.event", rec, timeoutMs)
+                          : ClipRPC.call("test.event", rec);
+        return p.then(function (res) { return !!(res && res.ok); })
+                .catch(function () { return false; });
+      } catch (e) {
+        return Promise.resolve(false);
+      }
+    }
+    return Promise.resolve(false);
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function waitFor(fn, timeoutMs, intervalMs) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function poll() {
+        var ok = false;
+        try { ok = !!fn(); } catch (e) { ok = false; }
+        if (ok) return resolve(true);
+        if (Date.now() - t0 >= timeoutMs) return resolve(false);
+        setTimeout(poll, intervalMs || 20);
+      })();
+    });
+  }
+
+  function st() { return window.__CLIPREAD_STATE__ || null; }
+  function rd() { return window.__CLIPREAD_READER__ || null; }
+  function speakCount() {
+    var r = rd();
+    return (r && r.metrics) ? r.metrics.speakCalls : 0;
+  }
+
+  // voices gate (L4 platform boundary): product sees an empty list until ready.
+  var synth = window.speechSynthesis;
+  if (synth && typeof synth.getVoices === "function") {
+    B6.nativeGetVoices = synth.getVoices.bind(synth);
+    try {
+      synth.getVoices = function () {
+        if (B6.voicesBlocked) return [];
+        return B6.nativeGetVoices();
+      };
+    } catch (e) {
+      B6.nativeGetVoices = null;
+    }
+  }
+
+  async function voicesReady() {
+    if (!B6.nativeGetVoices) return false;
+    B6.voicesBlocked = false;
+    B6.nativeVoiceCount = B6.nativeGetVoices().length;
+    var mode = "dispatch";
+    try { synth.dispatchEvent(new Event("voiceschanged")); }
+    catch (e) { mode = "direct"; }
+    var ok = await waitFor(function () { return st() && st().voices.length > 0; }, 2000, 20);
+    if (!ok && typeof synth.onvoiceschanged === "function") {
+      mode = "direct";
+      try { synth.onvoiceschanged(); } catch (e2) {}
+      ok = await waitFor(function () { return st() && st().voices.length > 0; }, 2000, 20);
+    }
+    B6.voicesReadyMode = mode;
+    return ok;
+  }
+
+  async function pokeVoices() {
+    try { synth.dispatchEvent(new Event("voiceschanged")); }
+    catch (e) {
+      try { if (typeof synth.onvoiceschanged === "function") synth.onvoiceschanged(); } catch (e2) {}
+    }
+    await sleep(120);
+  }
+
+  // WebSocket capture: Proxy over the native constructor keeps prototype,
+  // static constants and instance event interface intact.
+  var NativeWS = window.WebSocket;
+  function sanitizeWsUrl(u) {
+    try {
+      var x = new URL(String(u), location.href);
+      return x.protocol + "//" + x.host + x.pathname;
+    } catch (e) { return "invalid"; }
+  }
+  B6.wsError = "";
+  if (!NativeWS) {
+    B6.wrapperMode = "unavailable";
+    B6.wsError = "WebSocket constructor missing";
+  } else {
+    try {
+      window.WebSocket = new Proxy(NativeWS, {
+        construct: function (target, args) {
+          var s = Reflect.construct(target, args);
+          B6.socks.push({ sock: s, url: sanitizeWsUrl(args[0]), at: Date.now() });
+          return s;
+        }
+      });
+      B6.wrapperMode = "proxy";
+    } catch (e) {
+      // No half-compatible fallback: a transparent capture is mandatory.
+      B6.wrapperMode = "unavailable";
+      B6.wsError = String(e && e.message ? e.message : e);
+    }
+  }
+
+  function wsPathname(u) {
+    try { return new URL(String(u), location.href).pathname; }
+    catch (e) { return ""; }
+  }
+
+  function currentOpenSocket() {
+    if (!window.ClipRPC || ClipRPC.getState() !== ClipRPC.State.CONNECTED) {
+      B6.openCount = 0;
+      return null;
+    }
+    var open = [];
+    for (var i = 0; i < B6.socks.length; i++) {
+      var rec = B6.socks[i];
+      if (rec.sock && rec.sock.readyState === 1 && wsPathname(rec.url) === "/ws") open.push(rec);
+    }
+    B6.openCount = open.length;
+    return open.length === 1 ? open[0] : null;
+  }
+
+  function snap() {
+    return {
+      acquire: B6.acquire,
+      release: B6.release,
+      stopProduct: B6.stopProduct,
+      stopCleanup: B6.stopCleanup,
+      speak: speakCount(),
+      syncDone: B6.syncDone
+    };
+  }
+  function diff(base) {
+    return {
+      acquire: B6.acquire - base.acquire,
+      release: B6.release - base.release,
+      stopProduct: B6.stopProduct - base.stopProduct,
+      stopCleanup: B6.stopCleanup - base.stopCleanup,
+      speak: speakCount() - base.speak,
+      syncDone: B6.syncDone - base.syncDone
+    };
+  }
+
+  // ---------------------------------------------------------------
+  // 2. product instrumentation
+  // ---------------------------------------------------------------
+  function pushState(arr, sname) {
+    var s = st();
+    var rec = {
+      t: Date.now(),
+      state: sname,
+      pendingStart: s ? s.pendingStart : null,
+      connState: s ? s.connState : null
+    };
+    arr.push(rec);
+    if (arr === B6.preStates && sname === "disconnected" &&
+        B6.pendingAtDispatchStart === "<unset>") {
+      B6.pendingAtDispatchStart = rec.pendingStart;
+    }
+    if (arr === B6.postStates && sname === "disconnected" &&
+        B6.pendingAfterProduct === "<unset>") {
+      B6.pendingAfterProduct = rec.pendingStart;
+    }
+  }
+
+  function installRpcInstrumentation() {
+    var origCall = ClipRPC.call;
+    ClipRPC.call = function (method, paramsIn, timeoutMs) {
+      if (method === "lease.acquire") B6.acquire++;
+      else if (method === "lease.release") {
+        B6.release++;
+        B6.releaseCalls.push({ params: paramsIn || null });
+      }
+      return origCall.call(ClipRPC, method, paramsIn, timeoutMs);
+    };
+    ClipRPC.onStateChange(function (s) { pushState(B6.preStates, s); });
+    ClipRPC.on("__sync__", function () { B6.syncDone++; });
+  }
+
+  function installPostInstrumentation() {
+    ClipRPC.onStateChange(function (s) { pushState(B6.postStates, s); });
+    var r = rd();
+    if (r && typeof r.stop === "function") {
+      var origStop = r.stop;
+      r.stop = function () {
+        var source = B6.cleanupActive ? "cleanup" : "product";
+        B6.stopCalls.push({ t: Date.now(), source: source });
+        if (source === "cleanup") B6.stopCleanup++;
+        else B6.stopProduct++;
+        return origStop.apply(this, arguments);
+      };
+    }
+    ClipRPC.on("clipboard.changed", function (data) {
+      if (!data || typeof data.text !== "string" || !B6.clipNonce) return;
+      var s = st();
+      if (s && typeof s.text === "string" && s.text.indexOf(B6.clipNonce) >= 0) {
+        B6.clipAppliedNonce = B6.clipNonce;
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------
+  // 3. product entry helpers (no internal function calls)
+  // ---------------------------------------------------------------
+  function clickStop() {
+    var el = document.querySelector('[data-action="stop"]');
+    if (el) { el.click(); return true; }
+    return false;
+  }
+  function clickPlay() {
+    var el = document.getElementById("btnPlay");
+    if (el) { el.click(); return true; }
+    return false;
+  }
+  function setTextarea(value) {
+    var ta = document.getElementById("requestText");
+    if (!ta) return false;
+    ta.value = value;
+    var ev;
+    try { ev = new Event("input", { bubbles: true }); }
+    catch (e) {
+      ev = document.createEvent("Event");
+      ev.initEvent("input", true, false);
+    }
+    ta.dispatchEvent(ev);
+    return true;
+  }
+  async function ensureConfigLoaded() {
+    return waitFor(function () { return st() && st().configLoaded === true; }, 6000, 20);
+  }
+  async function ensureAutoImportOn() {
+    if (!st()) return false;
+    if (st().autoImport === true) return true;
+    var chk = document.querySelector('[data-textopt="autoImport"]');
+    if (!chk) return false;
+    if (!chk.checked) chk.click();
+    await waitFor(function () { return st().autoImport === true; }, 2000, 20);
+    return st().autoImport === true;
+  }
+  async function prepareAutoImport() {
+    var configOk = await ensureConfigLoaded();
+    var autoImport = false;
+    if (configOk) autoImport = await ensureAutoImportOn();
+    if (configOk && autoImport) await sleep(200);
+    return { configOk: configOk, autoImportOn: autoImport };
+  }
+  async function ensureTimelyOn() {
+    if (!st()) return false;
+    if (st().timelyVoice === true) return true;
+    var chk = document.getElementById("chkTimely");
+    if (!chk) return false;
+    if (!chk.checked) chk.click();
+    if (!(await waitFor(function () { return st().timelyVoice === true; }, 1500, 20))) {
+      if (!chk.checked) chk.click();
+      await waitFor(function () { return st().timelyVoice === true; }, 1500, 20);
+    }
+    return st().timelyVoice === true;
+  }
+  async function toggleTimelyOff() {
+    var chk = document.getElementById("chkTimely");
+    if (!chk) return false;
+    if (chk.checked) chk.click();
+    await waitFor(function () { return st() && st().timelyVoice === false; }, 2000, 20);
+    return st() && st().timelyVoice === false;
+  }
+
+  async function requestClip() {
+    B6.clipSeq++;
+    var nonce = pageLoadId + "-" + B6.clipSeq;
+    var text = "B6 " + phase + " " + nonce +
+      ". First sentence keeps the reading task alive. Second sentence extends playback. Third sentence ends the sample.";
+    B6.clipNonce = nonce;
+    B6.clipAppliedNonce = null;
+    report("b6-need-clip", {
+      phase: phase, pageLoadId: pageLoadId, nonce: nonce, text: text
+    });
+    var ok = await waitFor(function () { return B6.clipAppliedNonce === nonce; }, 20000, 20);
+    report("b6-clip-applied", {
+      phase: phase, pageLoadId: pageLoadId, nonce: nonce, applied: ok,
+      textLen: st() ? st().text.length : 0,
+      pendingStart: st() ? st().pendingStart : null
+    });
+    return ok;
+  }
+
+  function bootFlags(s) {
+    var f = {
+      tokenNull: !!s && s.currentTaskToken === null,
+      pendingNull: !!s && s.pendingStart === null,
+      pendingReadNull: !!s && s.pendingRead === null,
+      leaseNull: !!s && s.leaseOwnerToken === null,
+      heldFalse: !!s && s.leaseHeld === false,
+      requestNull: !!s && s.leaseRequestToken === null,
+      leasePendingFalse: !!s && s.leasePending === false,
+      textEmpty: !!s && s.text === "",
+      readerIdle: !!s && s.readerState === "idle",
+      acquire: B6.acquire,
+      release: B6.release,
+      stopProduct: B6.stopProduct,
+      stopCleanup: B6.stopCleanup,
+      speak: speakCount()
+    };
+    f.all = f.tokenNull && f.pendingNull && f.pendingReadNull && f.leaseNull &&
+      f.heldFalse && f.requestNull && f.leasePendingFalse && f.textEmpty &&
+      f.readerIdle && f.acquire === 0 && f.release === 0 &&
+      f.stopProduct === 0 && f.stopCleanup === 0 && f.speak === 0;
+    return f;
+  }
+
+  function computePhaseClean() {
+    var s = st();
+    var d = {
+      tokenNull: !!s && s.currentTaskToken === null,
+      leaseHeldFalse: !!s && s.leaseHeld === false,
+      ownerNull: !!s && s.leaseOwnerToken === null,
+      requestNull: !!s && s.leaseRequestToken === null,
+      pendingStartNull: !!s && s.pendingStart === null,
+      pendingReadNull: !!s && s.pendingRead === null,
+      leasePendingFalse: !!s && s.leasePending === false,
+      readerIdle: !!s && s.readerState === "idle"
+    };
+    var clean = d.tokenNull && d.leaseHeldFalse && d.ownerNull && d.requestNull &&
+      d.pendingStartNull && d.pendingReadNull && d.leasePendingFalse && d.readerIdle;
+    return { clean: clean, detail: d };
+  }
+
+  // ---------------------------------------------------------------
+  // 4. advance protocol
+  // ---------------------------------------------------------------
+  var phaseState = "ENTER";
+  function armAdvance() {
+    var btn = document.getElementById("btnAdvance");
+    phaseState = "EXIT_ARMED";
+    B6.advanceArmed = true;
+    B6.advanceDone = false;
+    B6.advanceClickTarget = "";
+    if (btn) {
+      btn.hidden = false;
+      btn.disabled = false;
+      try { btn.focus({ preventScroll: true }); } catch (e) { try { btn.focus(); } catch (e2) {} }
+      var r = btn.getBoundingClientRect();
+      B6.advanceRect = { left: r.left, top: r.top, width: r.width, height: r.height };
+    }
+  }
+  async function tryAdvance(reason) {
+    if (B6.advanceDone) return false;
+    if (!B6.advanceArmed || phaseState !== "EXIT_ARMED") return false;
+    B6.advanceDone = true;
+    B6.advanceArmed = false;
+    phaseState = "ADVANCING";
+    var ack = false;
+    try {
+      ack = await report("b6-advance", {
+        phase: phase, pageLoadId: pageLoadId, reason: reason,
+        advanceClickTarget: B6.advanceClickTarget || ""
+      }, 1500);
+    } catch (e) {
+      ack = false;
+    }
+    // Host writes test.event before replying; ack=true means the runner can
+    // read the advance evidence. On failure we still navigate, and the next
+    // page reports advack=0 so the runner records advanceUnobserved.
+    location.replace("/?phase=" + encodeURIComponent(B6.nextPhase) +
+      "&parent=" + encodeURIComponent(pageLoadId) +
+      "&advack=" + (ack ? "1" : "0") + "#token=" + token);
+    return ack;
+  }
+
+  async function finishPhase(scenarioOk, failReason) {
+    // Give the product a short settle window (no Stop click) before deciding
+    // whether any supplemental cleanup is actually required.
+    await waitFor(function () { return st() && st().readerState === "idle"; }, 1200, 20);
+    var clean0 = computePhaseClean();
+    var cleanupClicks = 0, cleanupStop = 0, cleanupRelease = 0;
+    if (scenarioOk && !clean0.clean) {
+      var cb = snap();
+      B6.cleanupActive = true;
+      var cleanupClicked = clickStop();
+      cleanupClicks = cleanupClicked ? 1 : 0;
+      B6.cleanupStopClicks = cleanupClicks;
+      try {
+        if (cleanupClicked) {
+          await waitFor(function () { return st() && st().currentTaskToken === null; }, 2500, 10);
+        }
+      } finally {
+        B6.cleanupActive = false;
+      }
+      await sleep(150);
+      var cd = diff(cb);
+      cleanupStop = cd.stopCleanup;
+      cleanupRelease = cd.release;
+    }
+    var idle = await waitFor(function () { return st() && st().readerState === "idle"; }, 1500, 20);
+    var clean = computePhaseClean();
+    var finalOk = !!scenarioOk && clean.clean;
+    if (finalOk) armAdvance();
+    report("b6-phase-exit", {
+      phase: phase, pageLoadId: pageLoadId, parent: parent,
+      ok: finalOk, scenarioOk: !!scenarioOk, phaseClean: clean.clean,
+      clean: clean.detail,
+      cleanupStopClicks: cleanupClicks,
+      cleanupStopDelta: cleanupStop,
+      cleanupReleaseDelta: cleanupRelease,
+      stopCalls: B6.stopCalls,
+      readerIdleWait: idle,
+      nextPhase: finalOk ? B6.nextPhase : "",
+      failReason: failReason || ""
+    });
+    return finalOk;
+  }
+
+  // ---------------------------------------------------------------
+  // 5. scenarios
+  // ---------------------------------------------------------------
+  async function scenarioAb() {
+    var prep = await prepareAutoImport();
+    var configOk = prep.configOk;
+    var autoImport = prep.autoImportOn;
+    if (!configOk || !autoImport) {
+      report("b6-ab", {
+        ok: false, configOk: configOk, autoImportOn: autoImport,
+        reason: "config-not-ready"
+      });
+      return false;
+    }
+    var timely = await ensureTimelyOn();
+    await sleep(50);
+    var base = snap();
+    var clipOk = await requestClip();
+    var pending = !!st() && st().pendingStart === "auto";
+    var textApplied = !!st() && st().text.indexOf(B6.clipNonce) >= 0;
+    var voicesBlocked = B6.voicesBlocked === true && !!st() && st().voices.length === 0;
+    if (!clipOk || !pending || !textApplied) {
+      report("b6-ab", {
+        ok: false, configOk: configOk, autoImportOn: autoImport,
+        timelyOn: timely, clipOk: clipOk, pendingReached: pending,
+        textApplied: textApplied, voicesBlocked: voicesBlocked,
+        acquireDelta: B6.acquire - base.acquire, speakDelta: speakCount() - base.speak,
+        stopDeltaProduct: 0, releaseDeltaProduct: 0, stopDeltaCleanup: 0,
+        injectedVoices: true, nativeVoiceCount: B6.nativeVoiceCount,
+        voicesReadyMode: B6.voicesReadyMode
+      });
+      return false;
+    }
+    var vOk = await voicesReady();
+    var voicesEnvOk = vOk && B6.nativeVoiceCount > 0;
+    var consumed = await waitFor(function () {
+      var s = st();
+      return s && s.pendingStart === null && !!s.currentTaskToken && s.leaseHeld === true;
+    }, 10000, 20);
+    var spoke = await waitFor(function () { return speakCount() > base.speak; }, 6000, 20);
+    await sleep(200);
+    var d = diff(base);
+    var s1 = st();
+    var tokenObj = s1 ? s1.currentTaskToken : null;
+    var tokenActiveBeforeStop = !!(tokenObj && tokenObj.active === true);
+    var leaseHeldBeforeStop = s1 ? s1.leaseHeld === true : false;
+    var stopBase = snap();
+    clickStop();
+    var ended = await waitFor(function () { return st() && st().currentTaskToken === null; }, 3000, 10);
+    await sleep(150);
+    var sd = diff(stopBase);
+    var s2 = st();
+    var tokenInactiveAfterStop = !!(tokenObj && tokenObj.active === false);
+    var ok = configOk && autoImport && !!timely && clipOk && pending && textApplied &&
+      voicesBlocked && voicesEnvOk && consumed && spoke &&
+      d.acquire === 1 && d.speak >= 1 &&
+      tokenActiveBeforeStop && tokenInactiveAfterStop && leaseHeldBeforeStop &&
+      d.stopCleanup === 0 &&
+      !!s2 && s2.leaseHeld === false && s2.pendingStart === null &&
+      ended && sd.stopProduct === 1 && sd.release === 1;
+    report("b6-ab", {
+      ok: ok, configOk: configOk, autoImportOn: autoImport,
+      timelyOn: timely, clipOk: clipOk,
+      pendingReached: pending, textApplied: textApplied, voicesBlocked: voicesBlocked,
+      nativeVoiceCount: B6.nativeVoiceCount, voicesReadyMode: B6.voicesReadyMode,
+      voicesReadyOk: vOk, voicesEnvOk: voicesEnvOk, pendingConsumed: consumed,
+      acquireDelta: d.acquire, releaseDelta: d.release, speakDelta: d.speak,
+      tokenActiveBeforeStop: tokenActiveBeforeStop,
+      tokenInactiveAfterStop: tokenInactiveAfterStop,
+      leaseHeldBeforeStop: leaseHeldBeforeStop,
+      textKept: !!(st() && st().text.indexOf(B6.clipNonce) >= 0),
+      stopDeltaProduct: sd.stopProduct, releaseDeltaProduct: sd.release,
+      stopDeltaCleanup: d.stopCleanup,
+      injectedVoices: true
+    });
+    return ok;
+  }
+
+  async function scenarioC() {
+    var prep = await prepareAutoImport();
+    var configOk = prep.configOk;
+    var autoImport = prep.autoImportOn;
+    if (!configOk || !autoImport) {
+      report("b6-c", {
+        ok: false, configOk: configOk, autoImportOn: autoImport,
+        reason: "config-not-ready"
+      });
+      return false;
+    }
+    var timely = await ensureTimelyOn();
+    await sleep(50);
+    var clipOk = await requestClip();
+    var pending = !!st() && st().pendingStart === "auto";
+    if (!clipOk || !pending) {
+      report("b6-c", {
+        ok: false, configOk: configOk, autoImportOn: autoImport,
+        timelyOn: timely, clipOk: clipOk, pendingReached: pending,
+        stopDeltaProduct: 0, acquireDelta: 0, releaseDelta: 0,
+        stopDeltaCleanup: 0, injectedVoices: true
+      });
+      return false;
+    }
+    var base = snap();
+    clickStop();
+    var cleared = await waitFor(function () { return st() && st().pendingStart === null; }, 2500, 10);
+    await sleep(150);
+    var d = diff(base);
+    var vOk = await voicesReady();
+    var voicesEnvOk = vOk && B6.nativeVoiceCount > 0;
+    await sleep(400);
+    var s = st();
+    var noStart = !!s && s.currentTaskToken === null && s.pendingStart === null &&
+      s.leaseHeld === false && d.acquire === 0 && d.release === 0 &&
+      (speakCount() - base.speak) === 0;
+    var ok = configOk && autoImport && timely && clipOk && pending && cleared &&
+      d.stopProduct === 1 && d.acquire === 0 && d.release === 0 &&
+      voicesEnvOk && noStart;
+    report("b6-c", {
+      ok: ok, configOk: configOk, autoImportOn: autoImport,
+      timelyOn: timely, clipOk: clipOk, pendingReached: pending,
+      pendingCleared: cleared, stopDeltaProduct: d.stopProduct,
+      acquireDelta: d.acquire, releaseDelta: d.release,
+      speakDelta: speakCount() - base.speak,
+      voicesReadyOk: vOk, voicesEnvOk: voicesEnvOk, voicesReadyMode: B6.voicesReadyMode,
+      noStartAfterVoices: noStart, tokenNull: !!(s && s.currentTaskToken === null),
+      stopDeltaCleanup: d.stopCleanup, injectedVoices: true
+    });
+    return ok;
+  }
+
+  async function scenarioD() {
+    var prep = await prepareAutoImport();
+    var configOk = prep.configOk;
+    var autoImport = prep.autoImportOn;
+    if (!configOk || !autoImport) {
+      report("b6-d", {
+        ok: false, configOk: configOk, autoImportOn: autoImport,
+        reason: "config-not-ready"
+      });
+      return false;
+    }
+    var timely = await ensureTimelyOn();
+    await sleep(50);
+    var clipOk = await requestClip();
+    var pending = !!st() && st().pendingStart === "auto";
+    if (!clipOk || !pending) {
+      report("b6-d", {
+        ok: false, configOk: configOk, autoImportOn: autoImport,
+        timelyOn: timely, clipOk: clipOk, pendingReached: pending,
+        timelyOff: false, pendingCleared: false, stopDeltaProduct: 0,
+        acquireDelta: 0, stopDeltaCleanup: 0, injectedVoices: true
+      });
+      return false;
+    }
+    var base = snap();
+    var off = await toggleTimelyOff();
+    var cleared = await waitFor(function () {
+      return st() && st().pendingStart === null && st().timelyVoice === false;
+    }, 3000, 20);
+    await sleep(150);
+    var d = diff(base);
+    var vOk = await voicesReady();
+    var voicesEnvOk = vOk && B6.nativeVoiceCount > 0;
+    await sleep(400);
+    var s = st();
+    var noStart = !!s && s.currentTaskToken === null && s.pendingStart === null &&
+      s.leaseHeld === false && d.acquire === 0 && d.release === 0 &&
+      (speakCount() - base.speak) === 0;
+    var ok = configOk && autoImport && timely && clipOk && pending && off && cleared &&
+      d.stopProduct === 1 && d.acquire === 0 && d.release === 0 &&
+      voicesEnvOk && noStart;
+    report("b6-d", {
+      ok: ok, configOk: configOk, autoImportOn: autoImport,
+      timelyOn: timely, clipOk: clipOk, pendingReached: pending,
+      timelyOff: off, pendingCleared: cleared,
+      stopDeltaProduct: d.stopProduct, acquireDelta: d.acquire,
+      releaseDelta: d.release, speakDelta: speakCount() - base.speak,
+      voicesReadyOk: vOk, voicesEnvOk: voicesEnvOk, noStartAfterVoices: noStart,
+      tokenNull: !!(s && s.currentTaskToken === null),
+      stopDeltaCleanup: d.stopCleanup, injectedVoices: true
+    });
+    return ok;
+  }
+
+  async function scenarioE() {
+    var prep = await prepareAutoImport();
+    var configOk = prep.configOk;
+    var autoImport = prep.autoImportOn;
+    if (!configOk || !autoImport) {
+      report("b6-e", {
+        ok: false, configOk: configOk, autoImportOn: autoImport,
+        reason: "config-not-ready"
+      });
+      return false;
+    }
+    var timely = await ensureTimelyOn();
+    await sleep(50);
+    var clipOk = await requestClip();
+    var pending = !!st() && st().pendingStart === "auto";
+    var rec = currentOpenSocket();
+    var wsFound = !!rec && B6.openCount === 1;
+    if (!clipOk || !pending || !wsFound) {
+      report("b6-e", {
+        ok: false, configOk: configOk, autoImportOn: autoImport,
+        timelyOn: timely, clipOk: clipOk, pendingReached: pending,
+        wsFound: wsFound, openCount: B6.openCount, wsUrl: rec ? rec.url : "",
+        stopDeltaProduct: 0, acquireDelta: 0, releaseDelta: 0,
+        stopDeltaCleanup: 0, injectedVoices: true
+      });
+      return false;
+    }
+    var base = snap();
+    B6.readyStateAtClose = rec.sock.readyState;
+    B6.connStateAtClose = st() ? st().connState : null;
+    B6.stateConnectedAtClose = (B6.connStateAtClose === "connected");
+    var preLen = B6.preStates.length;
+    var postLen = B6.postStates.length;
+    var closeError = "";
+    try { rec.sock.close(); } catch (e) { closeError = String(e && e.message ? e.message : e); }
+    var reconnected = await waitFor(function () {
+      var tail = B6.postStates.slice(postLen);
+      var has = function (name) {
+        for (var i = 0; i < tail.length; i++) if (tail[i].state === name) return true;
+        return false;
+      };
+      return has("disconnected") && has("connecting") && has("connected") &&
+        B6.syncDone > base.syncDone;
+    }, 12000, 20);
+    await sleep(200);
+    var tail = B6.postStates.slice(postLen);
+    var postNames = [];
+    var i;
+    for (i = 0; i < tail.length; i++) postNames.push(tail[i].state);
+    var preTail = B6.preStates.slice(preLen);
+    var preNames = [];
+    for (i = 0; i < preTail.length; i++) preNames.push(preTail[i].state);
+    var d = diff(base);
+    var s = st();
+    var pendingAfterReconnect = s ? s.pendingStart : null;
+    var noTask = !!s && s.currentTaskToken === null && s.leaseHeld === false;
+    var vOk = await voicesReady();
+    var voicesEnvOk = vOk && B6.nativeVoiceCount > 0;
+    await sleep(400);
+    var s2 = st();
+    var noStart = !!s2 && s2.currentTaskToken === null && s2.pendingStart === null &&
+      s2.leaseHeld === false && (B6.acquire - base.acquire) === 0 &&
+      (B6.release - base.release) === 0 && (speakCount() - base.speak) === 0;
+    var ok = configOk && autoImport && timely && clipOk && pending && wsFound &&
+      B6.readyStateAtClose === 1 && B6.connStateAtClose === "connected" &&
+      B6.stateConnectedAtClose && !closeError &&
+      B6.pendingAtDispatchStart === "auto" && B6.pendingAfterProduct === null &&
+      reconnected && pendingAfterReconnect === null && noTask &&
+      d.stopProduct === 1 && d.acquire === 0 && d.release === 0 && d.speak === 0 &&
+      voicesEnvOk && noStart;
+    report("b6-e", {
+      ok: ok, configOk: configOk, autoImportOn: autoImport,
+      timelyOn: timely, clipOk: clipOk, pendingReached: pending,
+      wsFound: wsFound, openCount: B6.openCount,
+      wsUrl: rec.url, readyStateAtClose: B6.readyStateAtClose,
+      connStateAtClose: B6.connStateAtClose,
+      stateConnectedAtClose: B6.stateConnectedAtClose,
+      closeError: closeError,
+      pendingAtDispatchStart: B6.pendingAtDispatchStart,
+      pendingAfterProduct: B6.pendingAfterProduct,
+      pendingAfterReconnect: pendingAfterReconnect,
+      preStates: preNames, postStates: postNames, reconnected: reconnected,
+      syncDoneDelta: d.syncDone,
+      stopDeltaProduct: d.stopProduct, acquireDelta: d.acquire,
+      releaseDelta: d.release, speakDelta: d.speak,
+      voicesReadyOk: vOk, voicesEnvOk: voicesEnvOk,
+      noStartAfterVoices: noStart,
+      tokenNull: !!(s2 && s2.currentTaskToken === null),
+      stopDeltaCleanup: d.stopCleanup, injectedVoices: true
+    });
+    return ok;
+  }
+
+  async function scenarioF() {
+    var prep = await prepareAutoImport();
+    var configOk = prep.configOk;
+    var autoImport = prep.autoImportOn;
+    if (!configOk || !autoImport) {
+      report("b6-f", {
+        ok: false, configOk: configOk, autoImportOn: autoImport,
+        reason: "config-not-ready"
+      });
+      return false;
+    }
+    var timely = await ensureTimelyOn();
+    await sleep(50);
+    var base = snap();
+    var clipOk = await requestClip();
+    var pending = !!st() && st().pendingStart === "auto";
+    if (!clipOk || !pending) {
+      report("b6-f", {
+        ok: false, configOk: configOk, autoImportOn: autoImport,
+        timelyOn: timely, clipOk: clipOk,
+        f1: { pendingReached: pending, method: "real-textarea-input" },
+        f2: { injectedPending: true, method: "L4-inject" },
+        injectedVoices: true
+      });
+      return false;
+    }
+    var textCleared = setTextarea("");
+    var cleared1 = await waitFor(function () {
+      return st() && st().text === "" && st().pendingStart === null;
+    }, 3000, 10);
+    var d1 = diff(base);
+    var vOk = await voicesReady();
+    var voicesEnvOk = vOk && B6.nativeVoiceCount > 0;
+    await sleep(400);
+    var s1 = st();
+    var noStart1 = !!s1 && s1.currentTaskToken === null && s1.pendingStart === null &&
+      s1.leaseHeld === false && d1.acquire === 0 && d1.release === 0 &&
+      (speakCount() - base.speak) === 0;
+
+    B6.injectedPending = true;
+    if (st()) st().pendingStart = "auto";
+    var base2 = snap();
+    await pokeVoices();
+    var cleared2 = await waitFor(function () { return st() && st().pendingStart === null; }, 3000, 20);
+    await sleep(300);
+    var d2 = diff(base2);
+    var s2 = st();
+    var noStart2 = !!s2 && s2.currentTaskToken === null && s2.leaseHeld === false &&
+      d2.acquire === 0 && (speakCount() - base2.speak) === 0;
+
+    var ok = configOk && autoImport && timely && clipOk && pending &&
+      textCleared && cleared1 && voicesEnvOk &&
+      noStart1 && cleared2 && noStart2 && d2.acquire === 0 && d2.speak === 0;
+    report("b6-f", {
+      ok: ok, configOk: configOk, autoImportOn: autoImport,
+      timelyOn: timely, clipOk: clipOk,
+      voicesEnvOk: voicesEnvOk,
+      f1: {
+        method: "real-textarea-input",
+        pendingReached: pending, textClearedReal: textCleared,
+        pendingCleared: cleared1, acquireDelta: d1.acquire,
+        releaseDelta: d1.release, speakDelta: speakCount() - base.speak,
+        noStartAfterVoices: noStart1,
+        voicesReadyOk: vOk, voicesReadyMode: B6.voicesReadyMode,
+        tokenNull: !!(s1 && s1.currentTaskToken === null),
+        textEmpty: !!(s1 && s1.text === "")
+      },
+      f2: {
+        method: "L4-inject", injectedPending: true, guardCleared: cleared2,
+        acquireDelta: d2.acquire, speakDelta: d2.speak,
+        tokenNull: !!(s2 && s2.currentTaskToken === null),
+        pendingStart: s2 ? s2.pendingStart : null
+      },
+      stopDeltaCleanup: d1.stopCleanup + d2.stopCleanup,
+      injectedVoices: true
+    });
+    return ok;
+  }
+
+  async function scenarioEmanual() {
+    var textSet = setTextarea("B6 emanual manual pending sample sentence.");
+    await waitFor(function () { return st() && st().text.length > 0; }, 2000, 20);
+    var base = snap();
+    clickPlay();
+    var pending = await waitFor(function () {
+      return st() && st().pendingStart === "manual";
+    }, 3000, 20);
+    var rec = currentOpenSocket();
+    var wsFound = !!rec && B6.openCount === 1;
+    if (!textSet || !pending || !wsFound) {
+      report("b6-emanual", {
+        ok: false, textSet: textSet, pendingReached: pending,
+        wsFound: wsFound, openCount: B6.openCount,
+        stopDeltaProduct: 0, disconnectStopDelta: 0,
+        acquireDelta: 0, releaseDelta: 0, stopDeltaCleanup: 0,
+        injectedVoices: true
+      });
+      return false;
+    }
+    var stopBeforeClose = B6.stopProduct;
+    var postLen = B6.postStates.length;
+    var closeError = "";
+    try { rec.sock.close(); } catch (e) { closeError = String(e && e.message ? e.message : e); }
+    var reconnected = await waitFor(function () {
+      var tail = B6.postStates.slice(postLen);
+      var has = function (name) {
+        for (var i = 0; i < tail.length; i++) if (tail[i].state === name) return true;
+        return false;
+      };
+      return has("disconnected") && has("connecting") && has("connected");
+    }, 12000, 20);
+    await sleep(200);
+    var disconnectStopDelta = B6.stopProduct - stopBeforeClose;
+    var pendingAfterReconnect = st() ? st().pendingStart : null;
+    var emptyInputSet = setTextarea("");
+    var emptyTextConfirmed = await waitFor(function () {
+      return st() && st().text === "";
+    }, 2000, 20);
+    var pendingAfterEmpty = st() ? st().pendingStart : null;
+    var stopBase = snap();
+    clickStop();
+    var stopCleared = await waitFor(function () { return st() && st().pendingStart === null; }, 2500, 10);
+    await sleep(150);
+    var sd = diff(stopBase);
+    var s = st();
+    var ok = textSet && pending && wsFound && reconnected && !closeError &&
+      B6.pendingAtDispatchStart === "manual" &&
+      B6.pendingAfterProduct === "manual" &&
+      pendingAfterReconnect === "manual" &&
+      emptyInputSet && emptyTextConfirmed &&
+      pendingAfterEmpty === "manual" &&
+      stopCleared && !!s && s.pendingStart === null &&
+      s.currentTaskToken === null && s.leaseHeld === false &&
+      sd.stopProduct === 1 && disconnectStopDelta === 1 &&
+      (B6.acquire - base.acquire) === 0 && (B6.release - base.release) === 0;
+    report("b6-emanual", {
+      ok: ok, textSet: textSet, pendingReached: pending,
+      wsFound: wsFound, openCount: B6.openCount,
+      wsUrl: rec.url, closeError: closeError, reconnected: reconnected,
+      pendingAtDispatchStart: B6.pendingAtDispatchStart,
+      pendingAfterProduct: B6.pendingAfterProduct,
+      pendingAfterReconnect: pendingAfterReconnect,
+      emptyInputSet: emptyInputSet, emptyTextConfirmed: emptyTextConfirmed,
+      pendingAfterEmptyText: pendingAfterEmpty,
+      stopCleared: stopCleared,
+      stopDeltaProduct: sd.stopProduct,
+      disconnectStopDelta: disconnectStopDelta,
+      acquireDelta: B6.acquire - base.acquire,
+      releaseDelta: B6.release - base.release,
+      stopDeltaCleanup: sd.stopCleanup,
+      tokenNull: !!(s && s.currentTaskToken === null),
+      injectedVoices: true
+    });
+    return ok;
+  }
+
+  async function runDone() {
+    try {
+      await report("b6-done", {
+        phase: phase, pageLoadId: pageLoadId, parent: parent, enterOk: true
+      }, 2000);
+    } catch (e) {}
+    try { await ClipRPC.call("test.done", {}); } catch (e) {}
+  }
+
+  async function runPhase() {
+    var ok = false;
+    var reason = "";
+    try {
+      if (phase === "ab") ok = await scenarioAb();
+      else if (phase === "c") ok = await scenarioC();
+      else if (phase === "d") ok = await scenarioD();
+      else if (phase === "e") ok = await scenarioE();
+      else if (phase === "f") ok = await scenarioF();
+      else if (phase === "emanual") ok = await scenarioEmanual();
+    } catch (e) {
+      reason = String(e && e.message ? e.message : e);
+      ok = false;
+      report("fatal", { phase: phase, pageLoadId: pageLoadId, message: reason });
+    }
+    if (phase === "done") { await runDone(); return; }
+    await finishPhase(ok, reason);
+  }
+
+  // ---------------------------------------------------------------
+  // 6. boot chain
+  // ---------------------------------------------------------------
+  function inject(src, cb) {
+    var s = document.createElement("script");
+    s.src = src + "?token=" + token;
+    s.async = false;
+    s.onload = cb;
+    s.onerror = function () {
+      showError("script load failed: " + src);
+      report("fatal", { phase: phase, pageLoadId: pageLoadId, message: "script load failed: " + src });
+    };
+    document.head.appendChild(s);
+  }
+
+  async function afterAppLoaded() {
+    if (B6.wrapperMode !== "proxy") {
+      report("fatal", {
+        phase: phase, pageLoadId: pageLoadId, reason: "ws-proxy",
+        message: "transparent WebSocket capture unavailable: " + (B6.wsError || B6.wrapperMode)
+      });
+      return;
+    }
+    installPostInstrumentation();
+    var connected = await waitFor(function () {
+      return window.ClipRPC && ClipRPC.getState() === ClipRPC.State.CONNECTED;
+    }, 12000, 20);
+    var s = st();
+    var r = rd();
+    var flags = bootFlags(s);
+    var bootClean = !!connected && !!s && !!r && flags.all;
+    if (B6.nativeGetVoices) B6.nativeVoiceCount = B6.nativeGetVoices().length;
+    report("b6-phase-enter", {
+      phase: phase, pageLoadId: pageLoadId, parent: parent,
+      parentAdvanceAck: B6.parentAdvanceAck,
+      rootEntry: B6.isRootEntry, urlStateOk: B6.urlStateOk, hashCleared: B6.hashCleared,
+      tokenPresent: token.length === 64,
+      connected: !!connected, bootClean: bootClean, boot: flags,
+      wrapperMode: B6.wrapperMode, wsProxyOk: B6.wrapperMode === "proxy",
+      voicesBlocked: B6.voicesBlocked,
+      nativeVoiceCount: B6.nativeVoiceCount,
+      connState: s ? s.connState : null
+    });
+    if (!bootClean) {
+      report("fatal", { phase: phase, pageLoadId: pageLoadId, message: "boot state not clean" });
+      return;
+    }
+    B6.ready = true;
+    if (phase === "ab") {
+      var btn = document.getElementById("btnB6Start");
+      if (btn) {
+        btn.hidden = false;
+        btn.disabled = false;
+        try { btn.focus(); } catch (e) {}
+      }
+      report("b6-start-ready", {
+        phase: phase, pageLoadId: pageLoadId,
+        activeElement: document.activeElement ? document.activeElement.id : "",
+        hasFocus: document.hasFocus()
+      });
+      setTimeout(function () {
+        if (!B6.started) {
+          report("b6-start-fail", {
+            phase: phase, pageLoadId: pageLoadId, message: "start gesture timeout"
+          });
+        }
+      }, 10000);
+    } else {
+      B6.running = true;
+      runPhase();
+    }
+  }
+
+  function startOnce(source) {
+    if (!B6.ready || B6.started || phase !== "ab") return;
+    B6.started = true;
+    B6.running = true;
+    report("b6-start-click", {
+      phase: phase, pageLoadId: pageLoadId, source: source || "unknown"
+    });
+    runPhase();
+  }
+
+  async function boot() {
+    logEl = document.getElementById("log");
+    log("dim", "B6 pendingStart gate: phase=" + phase + " pageLoadId=" + pageLoadId);
+    if (!token) {
+      showError("B6: missing or malformed #token fragment");
+      return;
+    }
+    var link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/css/app.css?token=" + token;
+    document.head.appendChild(link);
+
+    var adv = document.getElementById("btnAdvance");
+    if (adv) {
+      adv.hidden = true;
+      adv.disabled = true;
+      adv.addEventListener("click", function (e) {
+        B6.advanceClickTarget = (e.target && e.target.id) ? e.target.id : "";
+        tryAdvance("button");
+      });
+    }
+    var startBtn = document.getElementById("btnB6Start");
+    if (startBtn) {
+      startBtn.hidden = (phase !== "ab");
+      startBtn.disabled = true;
+      startBtn.addEventListener("click", function () { startOnce("mouse-button"); });
+    }
+
+    inject("/js/rpc.js", function () {
+      installRpcInstrumentation();
+      if (B6.urlFatal) {
+        report("fatal", {
+          phase: phase, pageLoadId: pageLoadId, reason: B6.urlFatal,
+          urlStateOk: B6.urlStateOk, hashCleared: B6.hashCleared,
+          tokenPresent: token.length === 64
+        });
+        showError("B6: invalid URL state (" + B6.urlFatal + ")");
+        return;
+      }
+      if (B6.wrapperMode !== "proxy") {
+        report("fatal", {
+          phase: phase, pageLoadId: pageLoadId, reason: "ws-proxy",
+          message: "transparent WebSocket capture unavailable: " + (B6.wsError || B6.wrapperMode)
+        });
+        showError("B6: WebSocket capture unavailable");
+        return;
+      }
+      inject("/js/reader.js", function () {
+        inject("/js/import.js", function () {
+          inject("/js/normalize.js", function () {
+            inject("/js/app.js", function () {
+              afterAppLoaded();
+            });
+          });
+        });
+      });
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+
+  window.addEventListener("DOMContentLoaded", function () {
+    document.body.addEventListener("click", function (e) {
+      if (phase !== "ab" || B6.started) return;
+      if (e.target && e.target.id === "btnB6Start") return;
+      if (e.target && e.target.id === "btnAdvance") return;
+      startOnce("mouse-body-fallback");
+    }, true);
+  });
+
+  window.addEventListener("keydown", function (e) {
+    var isSpace = (e.code === "Space" || e.key === " " || e.keyCode === 32);
+    var isEnter = (e.code === "Enter" || e.key === "Enter" || e.keyCode === 13);
+    if (B6.advanceArmed && (isSpace || isEnter)) {
+      e.preventDefault();
+      B6.advanceClickTarget = "";
+      tryAdvance(isSpace ? "key:Space" : "key:Enter");
+      return;
+    }
+    if (phase === "ab" && !B6.started && isSpace) {
+      e.preventDefault();
+      startOnce("space");
+    }
+  }, true);
+})();
+</script>
+</head>
+<body>
+<header>
+  <h1>ClipRead B6 专项门禁（pendingStart / G1 / G2）</h1>
+  <div id="hint">各阶段整页重载；ab 使用真实启动手势，其余由 runner 推进。voices 空清单为 L4 注入。</div>
+</header>
+<div id="b6Bar"><button id="btnB6Start" hidden disabled>Start B6</button></div>
+<div id="app"></div>
+<div style="padding:0 18px 24px">
+  <div id="log"></div>
+</div>
+<button id="btnAdvance" hidden disabled>Continue</button>
+</body>
+</html>
