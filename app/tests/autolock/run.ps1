@@ -1,28 +1,33 @@
 # ClipRead B1-B9 specialized gate - skeleton smoke driver (ASCII only)
 #
 # Scope: infrastructure only.
-#   1) stage product js/css into this page root
-#   2) launch host --readertest with this page as webRoot
+#   1) stage the page + product js/css into a unique temp webRoot (never the repo)
+#   2) launch host --readertest with that webRoot
 #   3) wait for autolock-boot + test.done, assert host exit and Edge cleanup
-#   4) archive raw artifacts outside the repo
-#   5) remove staged product copies
+#   4) archive raw artifacts under a unique runId directory
+#   5) remove only this run's temp directory contents
 #
 # No B1-B9 scenario is implemented here. No product file is modified.
+# Serial execution is required: Edge profile cleanup is profile-wide.
 $ErrorActionPreference = "Stop"
 
 $pageRoot = $PSScriptRoot
 $appDir   = Split-Path -Parent (Split-Path -Parent $pageRoot)   # ...\app
 $exe      = Join-Path $appDir "build\Release\clipread_host.exe"
-$outDir   = Join-Path $env:TEMP "clipread-autolock-skeleton"
-$stamp    = Get-Date -Format "yyyyMMdd-HHmmss"
-$evidence = Join-Path $env:TEMP ("clipread-autolock-evidence-" + $stamp)
+
+# Unique per run: never delete or overwrite another run's evidence/events.
+$runId    = (Get-Date -Format "yyyyMMdd-HHmmss") + "-" + ([guid]::NewGuid().ToString("N").Substring(0, 8))
+$outDir   = Join-Path $env:TEMP ("clipread-autolock-" + $runId)
+$webRoot  = Join-Path $outDir "web"
+$evidence = Join-Path $outDir "evidence"
 
 if (-not (Test-Path $exe)) {
-  Write-Output "FAIL: host binary not found: $exe (build first)"
-  exit 5
+  # Do not exit early: the run still produces a standardized failure report.
+  Write-Output "WARN: host binary not found: $exe (build first)"
 }
 
 # ---------- 1. preflight: residual Edge on the ClipRead test profile ----------
+# Serial gate execution only: this cleanup is profile-wide, not runId-scoped.
 $residual = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue |
               Where-Object { $_.CommandLine -like '*ClipRead\EdgeProfile*' })
 if ($residual.Count -gt 0) {
@@ -31,30 +36,35 @@ if ($residual.Count -gt 0) {
   Start-Sleep -Seconds 2
 }
 
-# ---------- 2. stage product assets ----------
-New-Item -ItemType Directory (Join-Path $pageRoot "js")  -Force | Out-Null
-New-Item -ItemType Directory (Join-Path $pageRoot "css") -Force | Out-Null
-Copy-Item (Join-Path $appDir "web\js\rpc.js")       (Join-Path $pageRoot "js")  -Force
-Copy-Item (Join-Path $appDir "web\js\reader.js")    (Join-Path $pageRoot "js")  -Force
-Copy-Item (Join-Path $appDir "web\js\import.js")    (Join-Path $pageRoot "js")  -Force
-Copy-Item (Join-Path $appDir "web\js\normalize.js") (Join-Path $pageRoot "js")  -Force
-Copy-Item (Join-Path $appDir "web\js\app.js")       (Join-Path $pageRoot "js")  -Force
-Copy-Item (Join-Path $appDir "web\css\app.css")     (Join-Path $pageRoot "css") -Force
-
-# ---------- 3. launch host --readertest ----------
-if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
-New-Item -ItemType Directory $outDir -Force | Out-Null
 $stdout = Join-Path $outDir "host-stdout.txt"
 $stderr = Join-Path $outDir "host-stderr.txt"
 $eventsPath = Join-Path $outDir "gesture-events.jsonl"
 
 $proc = $null
-$exitCode = -1
+$stdoutTask = $null
+$stderrTask = $null
+$exitCode = $null
+$hostExitConfirmed = $false
+$launchError = $null
+
 try {
-  Write-Output "=== launching host --readertest (autolock skeleton) ==="
+  # ---------- 2. stage page + product assets into this run's temp webRoot ----------
+  New-Item -ItemType Directory $outDir -Force | Out-Null
+  New-Item -ItemType Directory (Join-Path $webRoot "js")  -Force | Out-Null
+  New-Item -ItemType Directory (Join-Path $webRoot "css") -Force | Out-Null
+  Copy-Item (Join-Path $pageRoot "index.html")        (Join-Path $webRoot "index.html") -Force
+  Copy-Item (Join-Path $appDir "web\js\rpc.js")       (Join-Path $webRoot "js")  -Force
+  Copy-Item (Join-Path $appDir "web\js\reader.js")    (Join-Path $webRoot "js")  -Force
+  Copy-Item (Join-Path $appDir "web\js\import.js")    (Join-Path $webRoot "js")  -Force
+  Copy-Item (Join-Path $appDir "web\js\normalize.js") (Join-Path $webRoot "js")  -Force
+  Copy-Item (Join-Path $appDir "web\js\app.js")       (Join-Path $webRoot "js")  -Force
+  Copy-Item (Join-Path $appDir "web\css\app.css")     (Join-Path $webRoot "css") -Force
+
+  # ---------- 3. launch host --readertest ----------
+  Write-Output "=== launching host --readertest (autolock skeleton, run $runId) ==="
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $exe
-  $psi.Arguments = '"' + $pageRoot + '" "' + $outDir + '" --readertest'
+  $psi.Arguments = '"' + $webRoot + '" "' + $outDir + '" --readertest'
   $psi.UseShellExecute = $false
   $psi.RedirectStandardOutput = $true
   $psi.RedirectStandardError = $true
@@ -72,17 +82,29 @@ try {
     try { Stop-Process -Id $proc.Id -Force } catch {}
     Start-Sleep -Seconds 1
     $proc.WaitForExit(10000) | Out-Null
+    if (-not $proc.HasExited) {
+      # Do not read ExitCode while the process may still be alive.
+      $proc.WaitForExit(20000) | Out-Null
+    }
   }
-  if (-not $proc.WaitForExit(30000)) {
-    Write-Output "TIMEOUT: host still alive after kill"
+  if ($proc.HasExited) {
+    $exitCode = $proc.ExitCode
+    $hostExitConfirmed = $true
+  } else {
+    Write-Output "TIMEOUT: host still alive after kill; exit code not confirmed"
   }
-  $exitCode = $proc.ExitCode
-  Set-Content -Path $stdout -Value $stdoutTask.Result -Encoding UTF8
-  Set-Content -Path $stderr -Value $stderrTask.Result -Encoding UTF8
-  Write-Output "host exit code: $exitCode"
+  if ($stdoutTask) { Set-Content -Path $stdout -Value $stdoutTask.Result -Encoding UTF8 }
+  if ($stderrTask) { Set-Content -Path $stderr -Value $stderrTask.Result -Encoding UTF8 }
+  Write-Output ("host exit code: " + $(if ($hostExitConfirmed) { $exitCode } else { "unconfirmed" }))
+}
+catch {
+  $launchError = $_.Exception.Message
+  Write-Output ("ERROR: launch/staging failed: " + $launchError)
 }
 finally {
-  if ($proc -and -not $proc.HasExited) { try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {} }
+  if ($proc -and -not $proc.HasExited) {
+    try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
+  }
 }
 
 # ---------- 4. parse events ----------
@@ -108,6 +130,10 @@ $evBoot = Get-Ev "autolock-boot"
 $evDone = Get-Ev "autolock-done"
 $evFatal = Get-Ev "fatal"
 
+Check "staging/launch completed without exception" `
+  (-not $launchError) `
+  ("launchError=" + $(if ($launchError) { $launchError } else { "none" }))
+
 Check "boot: product chain loaded, host connected, state+reader probes present" `
   ($evBoot -and $evBoot.ok -eq $true -and $evBoot.connected -eq $true -and `
    $evBoot.hasState -eq $true -and $evBoot.hasReader -eq $true -and `
@@ -119,26 +145,33 @@ Check "session completed: autolock-done reported, no fatal" `
   ("done=" + $(if ($evDone) { "yes" } else { "missing" }) +
    " fatal=" + $(if ($evFatal) { ($evFatal | ConvertTo-Json -Compress) } else { "none" }))
 
-Check "host exit code 0" ($exitCode -eq 0) "exitCode=$exitCode"
+Check "host exit confirmed and code 0" `
+  ($hostExitConfirmed -and $exitCode -eq 0) `
+  ("confirmed=" + $hostExitConfirmed + " exitCode=" + $(if ($hostExitConfirmed) { $exitCode } else { "unconfirmed" }))
 
 Start-Sleep -Milliseconds 800
 $profileEdge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" |
                  Where-Object { $_.CommandLine -like '*ClipRead\EdgeProfile*' }).Count
 Check "cleanup: no residual profile Edge processes" ($profileEdge -eq 0) "profileEdge=$profileEdge"
 
-# ---------- 6. archive evidence (outside repo) ----------
+# ---------- 6. archive evidence (outside repo, same runId) ----------
 $pass = @($checks | Where-Object { $_.ok }).Count
 $total = $checks.Count
-$overall = if ($pass -eq $total -and $exitCode -eq 0) { "PASS" } else { "FAIL" }
+$overall = if ($pass -eq $total -and $hostExitConfirmed -and $exitCode -eq 0) { "PASS" } else { "FAIL" }
 
 $report = [pscustomobject]@{
-  stage    = "2B-autolock-skeleton"
-  overall  = $overall
-  exitCode = $exitCode
-  pass     = $pass
-  total    = $total
-  checks   = $checks
-  records  = @($evBoot, $evDone, $evFatal | Where-Object { $_ })
+  stage             = "2B-autolock-skeleton"
+  runId             = $runId
+  overall           = $overall
+  launchError       = $launchError
+  hostExitConfirmed = $hostExitConfirmed
+  exitCode          = $exitCode
+  pass              = $pass
+  total             = $total
+  outDir            = $outDir
+  webRoot           = $webRoot
+  checks            = $checks
+  records           = @($evBoot, $evDone, $evFatal | Where-Object { $_ })
 }
 $report | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outDir "autolock-skeleton-report.json") -Encoding UTF8
 
@@ -149,11 +182,9 @@ foreach ($f in @("gesture-events.jsonl", "host-stdout.txt", "host-stderr.txt",
   if (Test-Path $src) { Copy-Item $src (Join-Path $evidence $f) -Force }
 }
 
-# ---------- 7. remove staged product copies ----------
-Remove-Item (Join-Path $pageRoot "js"), (Join-Path $pageRoot "css") -Recurse -Force -ErrorAction SilentlyContinue
-
 Write-Output ""
+Write-Output ("RUN ID: " + $runId)
 Write-Output ("EVIDENCE: " + $evidence)
-Write-Output ("AUTOLOCK-SKELETON OVERALL: " + $overall + " (checks " + $pass + "/" + $total + ", exit=" + $exitCode + ")")
+Write-Output ("AUTOLOCK-SKELETON OVERALL: " + $overall + " (checks " + $pass + "/" + $total + ", exit=" + $(if ($hostExitConfirmed) { $exitCode } else { "unconfirmed" }) + ")")
 if ($overall -ne "PASS") { exit 5 }
 exit 0
