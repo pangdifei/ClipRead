@@ -1,4 +1,4 @@
-﻿# ClipRead B2 disconnect gate driver (ASCII only)
+# ClipRead B2 disconnect gate driver (ASCII only)
 #
 # Scope: infrastructure only.
 #   1) stage the page + product js/css into a unique temp webRoot (never the repo)

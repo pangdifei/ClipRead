@@ -1,10 +1,11 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ClipRead B2 涓撻」闂ㄧ锛堟柇杩烇級</title>
-<!-- B2 only: A 鎸佺害鏂繛 / B 鏃犱换鍔℃畫鐣?owner / C owner鈮燾urrent / D denial-wait pendingRead銆?     鐪熷疄浜у搧閾?+ 鐪熷疄 WebSocket 閲嶈繛锛汢/C 鐨?owner 棰勭疆灞炰簬 L4 鐘舵€佹敞鍏ワ紝鎶ュ憡涓爣娉ㄣ€?-->
+<title>ClipRead B2 专项门禁（断连）</title>
+<!-- B2 only: A 持约断连 / B 无任务残留 owner / C owner≠current / D denial-wait pendingRead。
+     真实产品链 + 真实 WebSocket 重连；B/C 的 owner 预置属于 L4 状态注入，报告中标注。 -->
 <style nonce="__CLIPREAD_NONCE__">
   body { font-family:"Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#161619; color:#e8e8ea; }
   header { padding:12px 18px; background:#242429; border-bottom:1px solid #333; }
@@ -295,6 +296,16 @@
   }
 
   var running = false;
+
+  function startOnce() {
+    if (running) return;
+    var btn = document.getElementById("btnB2Start");
+    if (btn && btn.disabled) return;
+    running = true;
+    report("b2-start-click", {});
+    runB2();
+  }
+
   async function runB2() {
     try {
       var s = st();
@@ -381,15 +392,6 @@
     document.addEventListener("DOMContentLoaded", boot);
   else boot();
 
-  function startOnce() {
-    if (running) return;
-    var btn = document.getElementById("btnB2Start");
-    if (btn && btn.disabled) return;
-    running = true;
-    report("b2-start-click", {});
-    runB2();
-  }
-
   window.addEventListener("DOMContentLoaded", function () {
     var btn = document.getElementById("btnB2Start");
     if (btn) btn.addEventListener("click", startOnce);
@@ -407,8 +409,8 @@
 </head>
 <body>
 <header>
-  <h1>ClipRead B2 涓撻」闂ㄧ锛堟柇杩烇級</h1>
-  <div id="hint">鐪熷疄浜у搧閾?+ 鐪熷疄 WebSocket 閲嶈繛锛汢/C owner 棰勭疆涓?L4 娉ㄥ叆銆?/div>
+  <h1>ClipRead B2 专项门禁（断连）</h1>
+  <div id="hint">真实产品链 + 真实 WebSocket 重连；B/C owner 预置为 L4 注入。</div>
 </header>
 <div id="b2Bar"><button id="btnB2Start" disabled>Start B2</button></div>
 <div id="app"></div>
@@ -417,5 +419,3 @@
 </div>
 </body>
 </html>
-
-
