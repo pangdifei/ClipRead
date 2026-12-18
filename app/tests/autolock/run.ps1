@@ -231,9 +231,10 @@ Check "boot: product chain loaded, host connected, state+reader probes present" 
    $evBoot.currentTaskToken -eq $false -and $evBoot.pendingRead -eq $false) `
   ($(if ($evBoot) { $evBoot | ConvertTo-Json -Compress } else { "missing" }))
 
-Check "B2 start: real gesture click received, no start failure" `
-  ($evStartClick -and -not $evStartFail) `
+Check "B2 start: real gesture click received (source recorded), no start failure" `
+  ($evStartClick -and -not $evStartFail -and [string]$evStartClick.source -ne "") `
   ("click=" + $(if ($evStartClick) { "yes" } else { "missing" }) +
+   " source=" + $(if ($evStartClick) { [string]$evStartClick.source } else { "" }) +
    " fail=" + $(if ($evStartFail) { ($evStartFail | ConvertTo-Json -Compress) } else { "none" }))
 
 Check "B2-A held task disconnect: one stop, zero release/acquire/speak, owner+token null" `
@@ -245,19 +246,20 @@ Check "B2-A held task disconnect: one stop, zero release/acquire/speak, owner+to
 Check "B2-B no task + stale owner: one stop, zero release, owner cleared" `
   ($evB -and $evB.ok -eq $true -and $evB.stopDelta -eq 1 -and $evB.releaseDelta -eq 0 -and `
    $evB.acquireDelta -eq 0 -and $evB.ownerNull -eq $true -and $evB.tokenNull -eq $true -and `
-   $evB.held -eq $false) `
+   $evB.held -eq $false -and $evB.ghostInactive -eq $true) `
   ($(if ($evB) { $evB | ConvertTo-Json -Compress } else { "missing" }))
 
 Check "B2-C stale owner A != current B: B inactive, A not released, owner cleared" `
   ($evC -and $evC.ok -eq $true -and $evC.stopDelta -eq 1 -and $evC.releaseDelta -eq 0 -and `
    $evC.acquireDelta -eq 0 -and $evC.currentBNull -eq $true -and $evC.bInactive -eq $true -and `
-   $evC.ownerNull -eq $true) `
+   $evC.ownerNull -eq $true -and $evC.aInactive -eq $true) `
   ($(if ($evC) { $evC | ConvertTo-Json -Compress } else { "missing" }))
 
 Check "B2-D denial-wait: pendingRead preserved, reconnect no acquire, one stop" `
   ($evD -and $evD.ok -eq $true -and $evD.denialReached -eq $true -and `
    $evD.pendingReadKept -eq $true -and $evD.stopDelta -eq 1 -and $evD.releaseDelta -eq 0 -and `
-   $evD.acquireDelta -eq 0 -and $evD.speakDelta -eq 0 -and $evD.ownerNull -eq $true -and `
+   $evD.acquireDelta -eq 0 -and $evD.speakDelta -eq 0 -and $evD.syncDelta -ge 1 -and `
+   $evD.syncDoneDelta -ge 1 -and $evD.ownerNull -eq $true -and `
    $evD.tokenNull -eq $true -and $evD.held -eq $false) `
   ($(if ($evD) { $evD | ConvertTo-Json -Compress } else { "missing" }))
 
@@ -318,6 +320,7 @@ Write-Output ("EVIDENCE: " + $evidence)
 Write-Output ("AUTOLOCK-B2 OVERALL: " + $overall + " (checks " + $pass + "/" + $total + ", exit=" + $(if ($hostExitConfirmed) { $exitCode } else { "unconfirmed" }) + ")")
 if ($overall -ne "PASS") { exit 5 }
 exit 0
+
 
 
 

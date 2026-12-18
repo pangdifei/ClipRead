@@ -98,7 +98,7 @@
   // L5b/L5d instrumentation: installed before app.js so product calls are counted.
   function installRpcInstrumentation() {
     var b2 = {
-      acquire: 0, release: 0, sync: 0, stop: 0,
+      acquire: 0, release: 0, sync: 0, syncDone: 0, stop: 0,
       releaseCalls: [], connStates: []
     };
     window.__B2__ = b2;
@@ -109,7 +109,12 @@
         b2.release++;
         b2.releaseCalls.push({ params: params || null });
       } else if (method === "sync") b2.sync++;
-      return origCall.call(ClipRPC, method, params, timeoutMs);
+      var result = origCall.call(ClipRPC, method, params, timeoutMs);
+      if (method === "sync") {
+        // Observe completion without changing the promise returned to the product.
+        result.then(function () { b2.syncDone++; }, function () {});
+      }
+      return result;
     };
     ClipRPC.onStateChange(function (s) { b2.connStates.push(s); });
   }
@@ -130,6 +135,8 @@
       stop: window.__B2__.stop,
       release: window.__B2__.release,
       acquire: window.__B2__.acquire,
+      sync: window.__B2__.sync,
+      syncDone: window.__B2__.syncDone,
       speak: speakCount()
     };
   }
@@ -138,6 +145,8 @@
       stop: window.__B2__.stop - base.stop,
       release: window.__B2__.release - base.release,
       acquire: window.__B2__.acquire - base.acquire,
+      sync: window.__B2__.sync - base.sync,
+      syncDone: window.__B2__.syncDone - base.syncDone,
       speak: speakCount() - base.speak
     };
   }
@@ -148,14 +157,18 @@
   // then CONNECTED; app.js treats CONNECTING as wasConnected && !connected.
   async function reconnect() {
     var before = window.__B2__.connStates.length;
+    var syncBase = window.__B2__.syncDone;
     try { ClipRPC.connect(wsUrl()); } catch (e) { return false; }
     var ok = await waitFor(function () {
       var states = window.__B2__.connStates.slice(before);
       return states.indexOf("connecting") >= 0 &&
              ClipRPC.getState() === ClipRPC.State.CONNECTED;
     }, 8000, 20);
-    await sleep(600);   // allow reconnect sync + no-auto-restore checks to settle
-    return ok;
+    var synced = ok && await waitFor(function () {
+      return window.__B2__.syncDone > syncBase;
+    }, 4000, 20);
+    await sleep(100);   // allow sync response handling to settle
+    return !!(ok && synced);
   }
 
   // Minimal competing connection for denial-wait (B2-D).
@@ -216,6 +229,7 @@
   async function scenarioB() {
     var s = st();
     var ghost = task().createTaskToken("manual");
+    ghost.active = false;              // stale owner: token is no longer a live task
     s.currentTaskToken = null;
     s.leaseOwnerToken = ghost;
     s.leaseHeld = true;
@@ -223,12 +237,13 @@
     var okc = await reconnect();
     var d = diff(base);
     var ok = !!(okc && s.currentTaskToken === null && s.leaseOwnerToken === null &&
-      s.leaseHeld === false && d.stop === 1 && d.release === 0 && d.acquire === 0);
+      s.leaseHeld === false && ghost.active === false &&
+      d.stop === 1 && d.release === 0 && d.acquire === 0);
     report("b2-b", {
       ok: ok, connOk: okc, ownerNull: s.leaseOwnerToken === null,
       tokenNull: s.currentTaskToken === null, held: s.leaseHeld === true,
       stopDelta: d.stop, releaseDelta: d.release, acquireDelta: d.acquire,
-      injectedOwner: true
+      ghostInactive: ghost.active === false, injectedOwner: true
     });
     return ok;
   }
@@ -236,6 +251,7 @@
   async function scenarioC() {
     var s = st();
     var A = task().createTaskToken("manual");
+    A.active = false;                  // stale owner: old task already terminated
     s.leaseHeld = true;
     s.leaseOwnerToken = A;
     var B = task().createTaskToken("manual");
@@ -244,12 +260,13 @@
     var okc = await reconnect();
     var d = diff(base);
     var ok = !!(okc && B.active === false && s.currentTaskToken === null &&
-      s.leaseOwnerToken === null && d.stop === 1 && d.release === 0 && d.acquire === 0);
+      s.leaseOwnerToken === null && A.active === false &&
+      d.stop === 1 && d.release === 0 && d.acquire === 0);
     report("b2-c", {
       ok: ok, connOk: okc, currentBNull: s.currentTaskToken === null,
       bInactive: B.active === false, ownerNull: s.leaseOwnerToken === null,
       stopDelta: d.stop, releaseDelta: d.release, acquireDelta: d.acquire,
-      injectedOwner: true
+      aInactive: A.active === false, injectedOwner: true
     });
     return ok;
   }
@@ -273,13 +290,14 @@
       var kept = !!(s.pendingRead && s.pendingRead.revision === rev);
       var ok = !!(okc && got && kept && s.currentTaskToken === null &&
         s.leaseOwnerToken === null && s.leaseHeld === false &&
+        d.sync >= 1 && d.syncDone >= 1 &&
         d.stop === 1 && d.release === 0 && d.acquire === 0 && d.speak === 0);
       report("b2-d", {
         ok: ok, connOk: okc, denialReached: got, pendingReadKept: kept,
         revisionSame: kept, tokenNull: s.currentTaskToken === null,
         ownerNull: s.leaseOwnerToken === null, held: s.leaseHeld === true,
         stopDelta: d.stop, releaseDelta: d.release, acquireDelta: d.acquire,
-        speakDelta: d.speak
+        speakDelta: d.speak, syncDelta: d.sync, syncDoneDelta: d.syncDone
       });
       return ok;
     } finally {
@@ -297,12 +315,12 @@
 
   var running = false;
 
-  function startOnce() {
+  function startOnce(source) {
     if (running) return;
     var btn = document.getElementById("btnB2Start");
     if (btn && btn.disabled) return;
     running = true;
-    report("b2-start-click", {});
+    report("b2-start-click", { source: source || "unknown" });
     runB2();
   }
 
@@ -394,13 +412,16 @@
 
   window.addEventListener("DOMContentLoaded", function () {
     var btn = document.getElementById("btnB2Start");
-    if (btn) btn.addEventListener("click", startOnce);
-    document.body.addEventListener("click", startOnce, true);
+    if (btn) btn.addEventListener("click", function () { startOnce("mouse-button"); });
+    document.body.addEventListener("click", function (e) {
+      if (e.target && e.target.id === "btnB2Start") return;   // button handler owns this source
+      startOnce("mouse-body-fallback");
+    }, true);
     // Driver sends a real Space; accept it even if focus moved off the button.
     window.addEventListener("keydown", function (e) {
       report("b2-keydown", { key: e.key || "", code: e.code || "" });
       if (e.code === "Space" || e.key === " " || e.keyCode === 32) {
-        if (!running) { e.preventDefault(); startOnce(); }
+        if (!running) { e.preventDefault(); startOnce("space"); }
       }
     }, true);
   });
