@@ -94,7 +94,7 @@
   function installRpcInstrumentation() {
     var b4 = {
       acquire: 0, release: 0, ack: 0, voluntary: 0, stop: 0, cancel: 0,
-      preE: null, leaseHandler: null,
+      preE: null, leaseHandler: null, lastStopSpeak: null,
       holdAck: false, heldAck: null,
       holdAcquire: false, heldAcquire: null, releaseAcquireResponse: null
     };
@@ -157,7 +157,10 @@
     if (r && typeof r.stop === "function") {
       var origStop = r.stop;
       r.stop = function () {
-        if (window.__B4__) window.__B4__.stop++;
+        if (window.__B4__) {
+          window.__B4__.stop++;
+          window.__B4__.lastStopSpeak = speakCount();
+        }
         return origStop.apply(r, arguments);
       };
     }
@@ -258,42 +261,57 @@
     }
     var base = snap();
     B = await openConn("B4-P1");
-    bGrant = await B.call("lease.acquire", { priority: "manual" });
+    window.__B4__.holdAck = true;
+    var bPending = B.call("lease.acquire", { priority: "manual" });
+    var ended = await waitFor(function () { return s.currentTaskToken === null; }, 3000, 10);
+    var ackCaptured = await waitFor(function () { return !!window.__B4__.heldAck; }, 2000, 10);
     preE = window.__B4__.preE;
-    var ended = await waitFor(function () { return s.currentTaskToken === null; }, 3000);
-    var speakAtEnd = speakCount();
+
+    // P2: duplicate preempting with the SAME transaction epoch, while Host is
+    // still PREEMPTING (A has already terminated, ack is held back by L5b).
+    var a0 = window.__B4__.ack, s0 = window.__B4__.stop, v0 = window.__B4__.voluntary;
+    window.__B4__.leaseHandler({ epoch: preE, reason: "preempting" }, 9901);
+    await sleep(150);
+    var p2ok = window.__B4__.ack === a0 && window.__B4__.stop === s0 &&
+               window.__B4__.voluntary === v0;
+    report("b4-p2", {
+      ok: p2ok, ackDelta: window.__B4__.ack - a0, stopDelta: window.__B4__.stop - s0,
+      voluntaryDelta: window.__B4__.voluntary - v0,
+      injectedSameEpoch: preE, injectedEvent: true
+    });
+
+    // Release the held ack only after duplicate-event assertions.
+    if (window.__B4__.heldAck) {
+      var h = window.__B4__.heldAck;
+      window.__B4__.heldAck = null;
+      window.__B4__.holdAck = false;
+      h.send().then(h.resolve, h.reject);
+    }
+    try { bGrant = await bPending; } catch (e) { bGrant = null; }
+
+    // Exact terminal baseline: reader.stop() is entered synchronously after the
+    // token is invalidated inside finishReadTask. No timer can run between them.
+    var speakAtTerminal = window.__B4__.lastStopSpeak;
+    if (speakAtTerminal === null) speakAtTerminal = speakCount();
     await sleep(500);
-    var postEndSpeak = speakCount() - speakAtEnd;
+    var postEndSpeak = speakCount() - speakAtTerminal;
     var d = diff(base);
-    var ok = !!(ended && s.currentTaskToken === null && s.leaseOwnerToken === null &&
-      s.leaseHeld === false && d.stop === 1 && d.ack === 1 && d.voluntary === 0 &&
-      postEndSpeak === 0 && bGrant && bGrant.held === true &&
-      typeof preE === "number" && bGrant.epoch === preE + 1);
+    var ok = !!(ended && ackCaptured && s.currentTaskToken === null &&
+      s.leaseOwnerToken === null && s.leaseHeld === false &&
+      d.stop === 1 && d.ack === 1 && d.voluntary === 0 && postEndSpeak === 0 &&
+      bGrant && bGrant.held === true && typeof preE === "number" &&
+      bGrant.epoch === preE + 1);
     report("b4-p1", {
-      ok: ok, startFailed: false, tokenEnded: ended, tokenNull: s.currentTaskToken === null,
-      ownerNull: s.leaseOwnerToken === null, aHeld: s.leaseHeld === true,
-      stopDelta: d.stop, ackDelta: d.ack, voluntaryDelta: d.voluntary,
-      speakDelta: d.speak, postEndSpeakDelta: postEndSpeak,
+      ok: ok, startFailed: false, tokenEnded: ended, ackCaptured: ackCaptured,
+      tokenNull: s.currentTaskToken === null, ownerNull: s.leaseOwnerToken === null,
+      aHeld: s.leaseHeld === true, stopDelta: d.stop, ackDelta: d.ack,
+      voluntaryDelta: d.voluntary, speakDelta: d.speak,
+      postEndSpeakDelta: postEndSpeak, speakAtTerminal: speakAtTerminal,
       preemptEpoch: preE, bEpoch: bGrant ? bGrant.epoch : null,
       bHeld: !!(bGrant && bGrant.held === true)
     });
     return ok;
   }
-
-  async function scenarioP2() {
-    var a0 = window.__B4__.ack, s0 = window.__B4__.stop;
-    var v0 = window.__B4__.voluntary;
-    window.__B4__.leaseHandler({ epoch: preE, reason: "preempting" }, 9901);
-    await sleep(150);
-    var ok = window.__B4__.ack === a0 && window.__B4__.stop === s0 &&
-             window.__B4__.voluntary === v0;
-    report("b4-p2", {
-      ok: ok, ackDelta: window.__B4__.ack - a0, stopDelta: window.__B4__.stop - s0,
-      voluntaryDelta: window.__B4__.voluntary - v0, injectedEvent: true
-    });
-    return ok;
-  }
-
   async function scenarioP4() {
     var before = await B.call("sync", {});
     var a0 = window.__B4__.ack;
@@ -324,14 +342,17 @@
   }
 
   async function scenarioP6() {
+    var s = st();
+    var epNow = s.leaseEpoch;   // accepted by epoch fencing (>= current), but A is not holder
     var a0 = window.__B4__.ack, s0 = window.__B4__.stop, v0 = window.__B4__.voluntary;
-    window.__B4__.leaseHandler({ epoch: preE + 2, reason: "preempting" }, 9903);
+    window.__B4__.leaseHandler({ epoch: epNow, reason: "preempting" }, 9903);
     await sleep(150);
     var ok = window.__B4__.ack === a0 && window.__B4__.stop === s0 &&
              window.__B4__.voluntary === v0;
     report("b4-p6", {
       ok: ok, ackDelta: window.__B4__.ack - a0, stopDelta: window.__B4__.stop - s0,
-      voluntaryDelta: window.__B4__.voluntary - v0, injectedNonHolder: true
+      voluntaryDelta: window.__B4__.voluntary - v0,
+      injectedEpoch: epNow, leaseEpoch: s.leaseEpoch, injectedNonHolder: true
     });
     return ok;
   }
@@ -344,27 +365,39 @@
     var pending = await waitFor(function () {
       var t = s.currentTaskToken;
       return !!t && t.phase === "pending" && !!window.__B4__.heldAcquire;
-    }, 5000, 50);
+    }, 5000, 10);
+    var T = s.currentTaskToken;
     window.__B4__.holdAcquire = false;
+    var epNow = s.leaseEpoch;   // accepted by epoch fencing, but A is not holder
     var a0 = window.__B4__.ack, s0 = window.__B4__.stop;
-    window.__B4__.leaseHandler({ epoch: preE + 3, reason: "preempting" }, 9904);
+    var v0 = window.__B4__.voluntary, sp0 = speakCount();
+    window.__B4__.leaseHandler({ epoch: epNow, reason: "preempting" }, 9904);
     await sleep(150);
     var noAck = window.__B4__.ack === a0;
     var noStop = window.__B4__.stop === s0;
+    var noVol = window.__B4__.voluntary === v0;
+    var noSpeak = speakCount() === sp0;
     if (window.__B4__.releaseAcquireResponse) window.__B4__.releaseAcquireResponse();
-    await waitFor(function () { return !!s.pendingRead && s.currentTaskToken === null; }, 3000, 20);
+    await waitFor(function () {
+      return !!s.pendingRead && s.currentTaskToken === null;
+    }, 3000, 10);
     var d = diff(base);
-    var ok = !!(pending && noAck && noStop && d.acquire === 1);
+    var ok = !!(pending && T && T.active === false && noAck && noStop && noVol && noSpeak &&
+      s.currentTaskToken === null && s.leaseOwnerToken === null && s.leaseHeld === false &&
+      d.acquire === 1 && d.release === 0 && d.speak === 0 && !!s.pendingRead);
     report("b4-p7", {
       ok: ok, pendingReached: pending, noAck: noAck, noStop: noStop,
-      acquireDelta: d.acquire, pendingRead: !!s.pendingRead, injectedEvent: true
+      noVoluntary: noVol, noSpeak: noSpeak, tokenInactive: !!(T && T.active === false),
+      tokenNull: s.currentTaskToken === null, ownerNull: s.leaseOwnerToken === null,
+      held: s.leaseHeld === true, acquireDelta: d.acquire, releaseDelta: d.release,
+      speakDelta: d.speak, pendingRead: !!s.pendingRead,
+      injectedEpoch: epNow, leaseEpoch: s.leaseEpoch, injectedEvent: true
     });
     var stopEl = document.querySelector('[data-action="stop"]');
     if (stopEl) stopEl.click();
     await sleep(150);
     return ok;
   }
-
   async function scenarioP3Diagnostic() {
     var s = st();
     var out = { scenario: "b4-p3", ev: "report", t: Date.now(), diagnostic: true };
@@ -389,8 +422,8 @@
       window.__B4__.holdAck = true;
       B2 = await openConn("B4-P3-B");
       var b2Pending = B2.call("lease.acquire", { priority: "manual" });
-      var pre2 = window.__B4__.preE;
-      await waitFor(function () { return s.currentTaskToken === null; }, 2000, 20);
+      await waitFor(function () { return s.currentTaskToken === null; }, 2000, 10);
+      var pre2 = window.__B4__.preE;   // read after the new preempting handler ran
       B2.close();                       // B disconnects before ack is sent
       await B2.closed;                  // wait for client close handshake to complete
       await sleep(200);
@@ -444,7 +477,6 @@
         finish();
         return;
       }
-      await scenarioP2();
       await scenarioP4();
       await scenarioP5();
       await scenarioP6();

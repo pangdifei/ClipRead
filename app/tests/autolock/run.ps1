@@ -263,8 +263,9 @@ Check "start: real gesture click received (source recorded), no start failure" `
 if ($isB4) {
   Check "B4-P1 real preemption: A terminates, one ack, zero voluntary, B gets E+1" `
     ($ev4P1 -and $ev4P1.ok -eq $true -and $ev4P1.tokenEnded -eq $true -and `
-     $ev4P1.tokenNull -eq $true -and $ev4P1.ownerNull -eq $true -and `
-     $ev4P1.aHeld -eq $false -and $ev4P1.stopDelta -eq 1 -and $ev4P1.ackDelta -eq 1 -and `
+     $ev4P1.ackCaptured -eq $true -and $ev4P1.tokenNull -eq $true -and `
+     $ev4P1.ownerNull -eq $true -and $ev4P1.aHeld -eq $false -and `
+     $ev4P1.stopDelta -eq 1 -and $ev4P1.ackDelta -eq 1 -and `
      $ev4P1.voluntaryDelta -eq 0 -and $ev4P1.postEndSpeakDelta -eq 0 -and `
      $ev4P1.bHeld -eq $true -and $ev4P1.bEpoch -eq ($ev4P1.preemptEpoch + 1)) `
     ($(if ($ev4P1) { $ev4P1 | ConvertTo-Json -Compress } else { "missing" }))
@@ -284,14 +285,21 @@ if ($isB4) {
      $ev4P5.stopDelta -eq 0 -and $ev4P5.voluntaryDelta -eq 0) `
     ($(if ($ev4P5) { $ev4P5 | ConvertTo-Json -Compress } else { "missing" }))
 
-  Check "B4-P6 non-holder preempting: no-op, no ack/stop/release" `
+  Check "B4-P6 non-holder preempting (current epoch): no-op, no ack/stop/release" `
     ($ev4P6 -and $ev4P6.ok -eq $true -and $ev4P6.ackDelta -eq 0 -and `
-     $ev4P6.stopDelta -eq 0 -and $ev4P6.voluntaryDelta -eq 0) `
+     $ev4P6.stopDelta -eq 0 -and $ev4P6.voluntaryDelta -eq 0 -and `
+     $ev4P6.injectedEpoch -eq $ev4P6.leaseEpoch) `
     ($(if ($ev4P6) { $ev4P6 | ConvertTo-Json -Compress } else { "missing" }))
 
-  Check "B4-P7 preempting during in-flight acquire: no stop/ack" `
+  Check "B4-P7 preempting during in-flight acquire: no stop/ack/speak; late response safe" `
     ($ev4P7 -and $ev4P7.ok -eq $true -and $ev4P7.pendingReached -eq $true -and `
-     $ev4P7.noAck -eq $true -and $ev4P7.noStop -eq $true -and $ev4P7.acquireDelta -eq 1) `
+     $ev4P7.noAck -eq $true -and $ev4P7.noStop -eq $true -and `
+     $ev4P7.noVoluntary -eq $true -and $ev4P7.noSpeak -eq $true -and `
+     $ev4P7.tokenInactive -eq $true -and $ev4P7.tokenNull -eq $true -and `
+     $ev4P7.ownerNull -eq $true -and $ev4P7.held -eq $false -and `
+     $ev4P7.acquireDelta -eq 1 -and $ev4P7.releaseDelta -eq 0 -and `
+     $ev4P7.speakDelta -eq 0 -and $ev4P7.pendingRead -eq $true -and `
+     $ev4P7.injectedEpoch -eq $ev4P7.leaseEpoch) `
     ($(if ($ev4P7) { $ev4P7 | ConvertTo-Json -Compress } else { "missing" }))
 
   Check "B4-P3 diagnostic recorded (dead preNew; no PASS/FAIL)" `
