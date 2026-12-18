@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipRead B1-B9 专项门禁骨架（smoke）</title>
+<!-- 骨架页：只验证产品链加载、Host 连接、证据上报与清理。
+     不包含任何 B1-B9 场景、不注入状态、不创建额外连接、不触发朗读。 -->
+<style nonce="__CLIPREAD_NONCE__">
+  body { font-family:"Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#161619; color:#e8e8ea; }
+  header { padding:12px 18px; background:#242429; border-bottom:1px solid #333; }
+  h1 { font-size:15px; margin:0 0 6px; }
+  #hint { font-size:12px; color:#9ecbff; margin-bottom:6px; }
+  #log { font-family:Consolas,monospace; font-size:11px; height:150px; overflow-y:auto;
+         background:#0f0f12; border:1px solid #333; border-radius:6px; padding:8px;
+         white-space:pre-wrap; margin-top:8px; }
+  .ok { color:#7ede8a; } .bad { color:#ff8f8f; } .dim { color:#8a8a92; } .warn { color:#ffd479; }
+  #app { padding:12px 18px 24px; max-width:900px; }
+</style>
+<script nonce="__CLIPREAD_NONCE__">
+(function () {
+  "use strict";
+
+  var m = /token=([0-9a-f]{64})/.exec(location.hash || "");
+  var token = m ? m[1] : "";
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  window.__CLIPREAD_TOKEN__ = token;
+
+  var logEl = null;
+  function log(cls, text) {
+    if (!logEl) return;
+    var d = document.createElement("div");
+    d.className = cls;
+    d.textContent = text;
+    logEl.appendChild(d);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function report(scenario, fields) {
+    var rec = { scenario: scenario, ev: "report", t: Date.now() };
+    if (fields) for (var k in fields) rec[k] = fields[k];
+    log("dim", "[" + scenario + "] " + (fields ? JSON.stringify(fields) : ""));
+    if (window.ClipRPC) {
+      try { ClipRPC.call("test.event", rec).catch(function () {}); } catch (e) {}
+    }
+  }
+
+  var doneReported = false;
+  function finish() {
+    if (!doneReported) {
+      doneReported = true;
+      report("autolock-done", {});
+    }
+    if (window.ClipRPC) {
+      try { ClipRPC.call("test.done", {}).catch(function () {}); } catch (e) {}
+    }
+  }
+
+  function waitFor(fn, timeoutMs, intervalMs) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function poll() {
+        var ok = false;
+        try { ok = !!fn(); } catch (e) { ok = false; }
+        if (ok) return resolve(true);
+        if (Date.now() - t0 >= timeoutMs) return resolve(false);
+        setTimeout(poll, intervalMs || 50);
+      })();
+    });
+  }
+
+  function inject(src, cb) {
+    var s = document.createElement("script");
+    s.src = src + "?token=" + token;
+    s.async = false;
+    s.onload = cb;
+    s.onerror = function () {
+      report("fatal", { message: "script load failed: " + src });
+      finish();
+    };
+    document.head.appendChild(s);
+  }
+
+  function boot() {
+    logEl = document.getElementById("log");
+    log("dim", "autolock skeleton: loading product chain");
+
+    var link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/css/app.css?token=" + token;
+    document.head.appendChild(link);
+
+    // 产品加载顺序与 index.html 一致：rpc -> reader -> import -> normalize -> app
+    inject("/js/rpc.js", function () {
+      inject("/js/reader.js", function () {
+        inject("/js/import.js", function () {
+          inject("/js/normalize.js", function () {
+            inject("/js/app.js", async function () {
+              var connected = await waitFor(function () {
+                return window.ClipRPC && ClipRPC.getState() === ClipRPC.State.CONNECTED;
+              }, 10000, 50);
+              var state = window.__CLIPREAD_STATE__ || null;
+              var reader = window.__CLIPREAD_READER__ || null;
+              report("autolock-boot", {
+                ok: !!(connected && state && reader),
+                connected: !!connected,
+                connState: state ? state.connState : null,
+                hasState: !!state,
+                hasReader: !!reader,
+                autoLock: state ? state.autoLock === true : null,
+                timelyVoice: state ? state.timelyVoice === true : null,
+                currentTaskToken: state && state.currentTaskToken ? true : false,
+                pendingRead: state && state.pendingRead ? true : false
+              });
+              log(connected ? "ok" : "bad", "autolock-boot connected=" + connected);
+              finish();
+            });
+          });
+        });
+      });
+    });
+  }
+
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+</script>
+</head>
+<body>
+<header>
+  <h1>ClipRead B1-B9 专项门禁骨架（smoke）</h1>
+  <div id="hint">仅验证产品链加载、Host 连接、test.event 上报与进程清理；不执行 B1-B9 场景。</div>
+</header>
+<div id="app"></div>
+<div style="padding:0 18px 24px">
+  <div id="log"></div>
+</div>
+</body>
+</html>
