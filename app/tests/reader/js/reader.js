@@ -1,11 +1,20 @@
 "use strict";
-// ClipRead 语音与句子调度器（Stage 1 部分 4）
+// ClipRead 语音与句子调度器（Stage 1 部分 4 + Stage 2.x AutoLock R1.2 第一批 Reader 契约）
 // 核心架构约束（冻结）：
 //   1. 调度状态全在前端内存（C++ Host 不参与句子级调度）。
 //   2. 每个任务拥有单调递增的 rev（版本代号），utterance 回调闭包携带 (rev, idx)。
 //   3. 旧任务迟到的回调（stale callback）被过滤并标记为 stale，绝不污染新任务。
 //   4. pause/resume 修复：首句 100ms 延迟窗口内的 pause/resume 确保 speak 提交次数=1、onstart=1。
 //   5. onerror 显式状态转移：网络超时/错误立即退出朗读态，允许再次发起。
+// R1.2 Reader 契约（第一批，设计基线 bf743c9）：
+//   6. ownerToken 任务归属：play(text,{ownerToken}) 保存；stop/setText 清空；
+//      自然结束/错误/not-allowed 在清理归属前用创建时捕获的令牌构造 meta。
+//   7. getExecutionRev() 只读暴露当前代次；setState 同步发出
+//      meta={ownerToken,rev,status,reason}，meta.rev 恒等于发出时点 getExecutionRev()。
+//   8. 全部异步入口创建时捕获 rev/三元组 guard，执行前校验；失效操作不 setState、
+//      不发 onStateChange、不提交 speak，仅记 stale 诊断。
+//   9. play() 先 rev++ 作废旧代次再判空句/无语音；失败原因可区分
+//      （empty-text / no-speech），失败也发带 ownerToken 的回调。
 (function (global) {
   var State = {
     IDLE: "idle",
@@ -74,12 +83,19 @@
 
     this.state = State.IDLE;
     this.rev = 0;                     // 单调递增的任务版本号
+    this.ownerToken = null;           // R1.2：当前任务归属（play 设置；stop/setText 清空）
     this.sentences = [];
     this.currentIndex = 0;
     this.pendingTimer = null;         // 100ms 初始延迟定时器
     this.isPendingStart = false;      // 是否正处于 100ms 首句排队窗口
     this.submittedInTask = 0;         // 当前任务已向底层 speak() 提交的次数（每任务清零）
     this.lastError = null;
+
+    // R1.2：可注入 timer（单元测试用假时钟模拟"已入队未执行"的过期回调）
+    // 默认 timer 必须绑定到全局：浏览器（Edge 159 实测）以 Reader 为 this 调用
+    // window.setTimeout 会抛 "Illegal invocation"，导致首句永不提交 speak。
+    this._setTimeout = options.setTimeout || global.setTimeout.bind(global);
+    this._clearTimeout = options.clearTimeout || global.clearTimeout.bind(global);
 
     // 播放配置
     this.voice = options.voice || null;
@@ -128,11 +144,26 @@
     get: function () { return this.rev; }
   });
 
-  Reader.prototype.setState = function (s, err) {
+  // R1.2 §2.2.2：当前执行代次的只读权威暴露（应用层 isCurrentReaderMeta 三重校验用）
+  Reader.prototype.getExecutionRev = function () { return this.rev; };
+
+  // R1.2 §2.2.2：同步发出完整 meta { ownerToken, rev, status, reason }。
+  //   - meta.rev 取发出时点 this.rev（not-allowed 路径为 rev++ 之后的值）。
+  //   - 异步回调必须显式传入创建时捕获的 ownerToken（第 4 参），不得读到新任务令牌；
+  //     同步命令入口未传第 4 参时取当前 this.ownerToken。
+  //   - onStateChange 在同一调用栈同步调用，回调期间 rev 不变。
+  Reader.prototype.setState = function (s, err, reason, ownerToken) {
     this.state = s;
     if (err) this.lastError = err;
     if (typeof this.onStateChange === "function") {
-      try { this.onStateChange(s, err); } catch (e) { console.error(e); }
+      var token = arguments.length >= 4 ? ownerToken : this.ownerToken;
+      var meta = {
+        ownerToken: token === undefined ? null : token,
+        rev: this.rev,
+        status: s,
+        reason: reason || null
+      };
+      try { this.onStateChange(s, err, meta); } catch (e) { console.error(e); }
     }
   };
 
@@ -150,22 +181,28 @@
     if (!this.speech || !this.sentences || this.sentences.length === 0) return;
 
     var self = this;
-    var taskRev = ++this.rev;                   // 作废旧音色任务的全部回调
-    this.retryTaskRev = -1;                     // 新任务重新获得一次瞬态重试额度（F3）
+    ++this.rev;                            // 作废旧音色任务的全部回调
+    this.retryTaskRev = -1;                // 新任务重新获得一次瞬态重试额度（F3）
     this.retryIdx = -1;
     this.clearPendingTimer();
     if (this.speech.cancel) this.speech.cancel();
     this.submittedInTask = 0;                   // 本任务重新计数（pause/resume 重排队依赖）
     this.isPendingStart = true;
     var idx = Math.min(Math.max(this.currentIndex, 0), this.sentences.length - 1);
+    // R1.2：重启 timer 捕获完整三元组（含 leaseEpoch/opToken）——100ms 内
+    // Lease 丢失或新操作互斥由守卫拦截，不只依赖 rev+state（审计收紧项）
+    // 回调顺序（复审退回修正）：① guard ② timer 身份 ③ 才改共享状态 ④ 状态 ⑤ speak
+    var restartGuard = this.captureGuard();
     // 沿用 P0-4：cancel 后延迟 100ms 提交，避免与 cancel 竞争
-    this.pendingTimer = setTimeout(function () {
+    var restartTimerId = this._setTimeout(function () {
+      if (!self.guardValid(restartGuard)) return;
+      if (self.pendingTimer !== restartTimerId) return;
       self.pendingTimer = null;
       self.isPendingStart = false;
-      if (self.rev === taskRev && self.state === State.PLAYING) {
-        self.speakSentence(taskRev, idx);
-      }
+      if (self.state !== State.PLAYING) return;
+      self.speakSentence(restartGuard.taskRev, idx);
     }, 100);
+    this.pendingTimer = restartTimerId;
   };
   Reader.prototype.setRate = function (r) { this.rate = r; };
   Reader.prototype.setPitch = function (p) { this.pitch = p; };
@@ -177,42 +214,79 @@
     this.currentIndex = 0;
   };
 
-  Reader.prototype.play = function () {
-    if (!this.sentences || this.sentences.length === 0) return;
-    if (!this.speech) {
-      this.setState(State.ERROR, "no speechSynthesis available");
-      return;
-    }
+  // R1.2 §2.2.1 / 审计 P0：play(text, { ownerToken }) 冻结接口。
+  // 顺序强制：保存归属 → rev++ 作废旧代次 → 清理 → 重置 → 再判失败。
+  // 失败原因可区分：empty-text / no-speech；成功返回 true，失败返回 false。
+  // 兼容：无参 play()（配合 setText）仍可用，ownerToken 视为 null。
+  Reader.prototype.play = function (text, options) {
+    options = options || {};
 
-    // 新任务：增加版本号，立即作废任何先前的任务与回调
-    var taskRev = ++this.rev;
+    // 1) 先保存本次任务归属（成功/失败回调 meta 都用它）
+    this.ownerToken = ("ownerToken" in options) ? options.ownerToken : null;
+
+    // 2) 立即作废旧代次：旧任务 A 的任何迟到回调从此刻起全部 stale
+    ++this.rev;
     this.retryTaskRev = -1;          // 新任务重新获得一次瞬态重试额度（F3）
     this.retryIdx = -1;
     this.clearPendingTimer();
-    if (this.speech.cancel) this.speech.cancel();
+    if (this.speech && this.speech.cancel) this.speech.cancel();
 
+    // 3) 重置播放状态
     this.currentIndex = 0;
-    this.submittedInTask = 0;         // 新任务：提交计数清零（不能用全局累计值判断）
+    this.submittedInTask = 0;
     this.isPendingStart = true;
-    this.setState(State.PLAYING);
+    this.pauseMode = "";
+
+    // 可选：直接携带权威文本（R1.2 冻结签名）；未传则沿用 setText 结果
+    if (typeof text === "string") {
+      this.sentences = splitSentences(text);
+    }
+
+    // 4) 失败检查在 rev++ 之后：失败也已作废旧代次，且原因可区分
+    var failOwner = this.ownerToken;
+    if (!this.sentences || this.sentences.length === 0) {
+      this.isPendingStart = false;
+      this.setState(State.ERROR, "empty-text", "empty-text");
+      if (this.ownerToken === failOwner) this.ownerToken = null;
+      return false;
+    }
+    if (!this.speech) {
+      this.isPendingStart = false;
+      this.setState(State.ERROR, "no speechSynthesis available", "no-speech");
+      if (this.ownerToken === failOwner) this.ownerToken = null;
+      return false;
+    }
+
+    // 5) 成功起播（ownerToken 为本次传入值）
+    this.setState(State.PLAYING, null, "playing");
 
     var self = this;
+    // R1.2：首句启动 timer 捕获完整三元组（Lease 丢失不得提交 speak）
+    // 回调顺序（复审退回修正）：① guard ② timer 身份 ③ 才改共享状态 ④ 状态 ⑤ speak
+    var startGuard = this.captureGuard();
     // P0-4/P0-3 约束：cancel 后延迟 100ms 提交首句，避免与 cancel 竞争
-    this.pendingTimer = setTimeout(function () {
+    var startTimerId = this._setTimeout(function () {
+      if (!self.guardValid(startGuard)) return;
+      if (self.pendingTimer !== startTimerId) return;
       self.pendingTimer = null;
       self.isPendingStart = false;
-      // 检查版本号是否依然活跃
-      if (self.rev === taskRev && self.state === State.PLAYING) {
-        self.speakSentence(taskRev, 0);
-      }
+      if (self.state !== State.PLAYING) return;
+      self.speakSentence(startGuard.taskRev, 0);
     }, 100);
+    this.pendingTimer = startTimerId;
+    return true;
   };
 
   Reader.prototype.speakSentence = function (taskRev, index) {
     if (this.rev !== taskRev) return;
     if (this.state !== State.PLAYING) return;
+    // R1.2：本代次任务归属在状态发出前捕获（不得读到后续新任务的令牌）
+    var taskOwner = this.ownerToken;
     if (index >= this.sentences.length) {
-      this.setState(State.IDLE);
+      // 自然结束：归属清理前先构造 meta（ownerToken 为本任务非 null 令牌）
+      this.setState(State.IDLE, null, "natural", taskOwner);
+      // 终态后条件清理：仅当同步回调未启动新任务时才清（避免无期限残留/误清新任务）
+      if (this.ownerToken === taskOwner) this.ownerToken = null;
       return;
     }
 
@@ -272,7 +346,8 @@
       // 如果是正常打断（cancel/stop/replace 产生），且版本号匹配，则视为空闲转移
       if (errStr === "interrupted" || errStr === "canceled") {
         if (self.state === State.PLAYING) {
-          self.setState(State.IDLE);
+          self.setState(State.IDLE, null, errStr, taskOwner);
+          if (self.ownerToken === taskOwner) self.ownerToken = null;
         }
         return;
       }
@@ -295,7 +370,7 @@
         if (typeof self.onRetry === "function") {
           try { self.onRetry(taskRev, index); } catch (e) {}
         }
-        setTimeout(function () {
+        self._setTimeout(function () {
           if (!self.guardValid(retryGuard)) return;   // 过期 → 丢弃（不发起）
           if (self.state !== State.PLAYING) return;
           self.speakSentence(retryGuard.taskRev, index);   // 同句重试
@@ -311,8 +386,15 @@
         self.clearPendingTimer();
         self.isPendingStart = false;
         if (self.speech && self.speech.cancel) self.speech.cancel();
+        // meta.rev = 自增后值；ownerToken 用创建时捕获值——
+        // rev++ 与 setState 之间不清理归属（R1.2 实现约束）
+        self.setState(State.ERROR, errStr, "not-allowed", taskOwner);
+        if (self.ownerToken === taskOwner) self.ownerToken = null;
+        return;
       }
-      self.setState(State.ERROR, errStr);
+      // 真实错误：meta 携带本任务归属，归属清理只能在回调之后
+      self.setState(State.ERROR, errStr, "error", taskOwner);
+      if (self.ownerToken === taskOwner) self.ownerToken = null;
     };
 
     this.metrics.speakCalls++;
@@ -331,7 +413,7 @@
     if (this.isPendingStart && this.pendingTimer) {
       this.clearPendingTimer();
       this.isPendingStart = false;
-      this.setState(State.PAUSED);
+      this.setState(State.PAUSED, null, "paused");
       return;
     }
 
@@ -344,9 +426,9 @@
     if (this.speech && this.speech.pause) {
       this.speech.pause();
     }
-    this.setState(State.PAUSED);
+    this.setState(State.PAUSED, null, "paused");
     var self = this;
-    setTimeout(function () {
+    this._setTimeout(function () {
       if (!self.guardValid(guard)) return;     // 三元组失配 → 丢弃（不 cancel、不改 state）
       if (self.state !== State.PAUSED) return;
       if (self.speech && self.speech.paused) {
@@ -370,7 +452,7 @@
     // §8.1：resume 同样 opToken++ 捕获三元组——它会使仍在验证窗口内的
     // pause 回调过期（快速 pause→resume：什么都不发生，朗读自然继续）
     this.opToken++;
-    this.setState(State.PLAYING);
+    this.setState(State.PLAYING, null, "resumed");
     var self = this;
 
     // 如果当前任务从未提交过（即被 pause 拦截在排队窗口中），则重新排队提交当前句。
@@ -383,14 +465,17 @@
       var requeueGuard = this.captureGuard();   // §8.1：100ms 重排队同样三元组守卫
       this.isPendingStart = true;
       this.clearPendingTimer();
-      this.pendingTimer = setTimeout(function () {
+      // 回调顺序（复审退回修正）：① guard ② timer 身份 ③ 才改共享状态 ④ 状态 ⑤ speak
+      var requeueTimerId = this._setTimeout(function () {
+        if (!self.guardValid(requeueGuard)) return;
+        if (self.pendingTimer !== requeueTimerId) return;
         self.pendingTimer = null;
         self.isPendingStart = false;
-        if (!self.guardValid(requeueGuard)) return;
         if (self.state === State.PLAYING) {
           self.speakSentence(requeueGuard.taskRev, requeueIdx);
         }
       }, 100);
+      this.pendingTimer = requeueTimerId;
       return;
     }
 
@@ -403,14 +488,17 @@
       var bpGuard = this.captureGuard();
       this.isPendingStart = true;
       this.clearPendingTimer();
-      this.pendingTimer = setTimeout(function () {
+      // 回调顺序（复审退回修正）：① guard ② timer 身份 ③ 才改共享状态 ④ 状态 ⑤ speak
+      var bpTimerId = this._setTimeout(function () {
+        if (!self.guardValid(bpGuard)) return;
+        if (self.pendingTimer !== bpTimerId) return;
         self.pendingTimer = null;
         self.isPendingStart = false;
-        if (!self.guardValid(bpGuard)) return;
         if (self.state === State.PLAYING) {
           self.speakSentence(bpGuard.taskRev, idx);
         }
       }, 100);
+      this.pendingTimer = bpTimerId;
       return;
     }
 
@@ -431,12 +519,15 @@
     }
     this.currentIndex = 0;
     this.submittedInTask = 0;
-    this.setState(State.IDLE);
+    this.pauseMode = "";
+    // R1.2：先清理归属再发 IDLE——meta.ownerToken 必须为 null
+    this.ownerToken = null;
+    this.setState(State.IDLE, null, "stopped");
   };
 
   Reader.prototype.clearPendingTimer = function () {
     if (this.pendingTimer) {
-      clearTimeout(this.pendingTimer);
+      this._clearTimeout(this.pendingTimer);
       this.pendingTimer = null;
     }
   };
