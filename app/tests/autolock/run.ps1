@@ -9,6 +9,10 @@
 #
 # Only B2 scenarios (A/B/C/D) are implemented here. No product file is modified.
 # Serial execution is required: Edge profile cleanup is profile-wide.
+param(
+  [ValidateSet("b2", "b3")]
+  [string]$Suite = "b2"
+)
 $ErrorActionPreference = "Stop"
 
 $pageRoot = $PSScriptRoot
@@ -20,6 +24,14 @@ $runId    = (Get-Date -Format "yyyyMMdd-HHmmss") + "-" + ([guid]::NewGuid().ToSt
 $outDir   = Join-Path $env:TEMP ("clipread-autolock-" + $runId)
 $webRoot  = Join-Path $outDir "web"
 $evidence = Join-Path $outDir "evidence"
+
+$isB3        = ($Suite -eq "b3")
+$pageFile    = if ($isB3) { "b3.html" } else { "index.html" }
+$startReady  = if ($isB3) { "b3-start-ready" } else { "b2-start-ready" }
+$startClick  = if ($isB3) { "b3-start-click" } else { "b2-start-click" }
+$doneMarker  = if ($isB3) { "b3-done" } else { "b2-done" }
+$stageName   = if ($isB3) { "2B-autolock-B3" } else { "2B-autolock-B2" }
+$reportName  = if ($isB3) { "autolock-b3-report.json" } else { "autolock-b2-report.json" }
 
 if (-not (Test-Path $exe)) {
   # Do not exit early: the run still produces a standardized failure report.
@@ -122,7 +134,7 @@ try {
   New-Item -ItemType Directory $outDir -Force | Out-Null
   New-Item -ItemType Directory (Join-Path $webRoot "js")  -Force | Out-Null
   New-Item -ItemType Directory (Join-Path $webRoot "css") -Force | Out-Null
-  Copy-Item (Join-Path $pageRoot "index.html")        (Join-Path $webRoot "index.html") -Force
+  Copy-Item (Join-Path $pageRoot $pageFile)        (Join-Path $webRoot "index.html") -Force
   Copy-Item (Join-Path $appDir "web\js\rpc.js")       (Join-Path $webRoot "js")  -Force
   Copy-Item (Join-Path $appDir "web\js\reader.js")    (Join-Path $webRoot "js")  -Force
   Copy-Item (Join-Path $appDir "web\js\import.js")    (Join-Path $webRoot "js")  -Force
@@ -131,7 +143,7 @@ try {
   Copy-Item (Join-Path $appDir "web\css\app.css")     (Join-Path $webRoot "css") -Force
 
   # ---------- 3. launch host --readertest ----------
-  Write-Output "=== launching host --readertest (B2 gate, run $runId) ==="
+  Write-Output ("=== launching host --readertest (AUTOLOCK-" + $Suite.ToUpper() + " gate, run " + $runId + ") ===")
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $exe
   $psi.Arguments = '"' + $webRoot + '" "' + $outDir + '" --readertest'
@@ -145,14 +157,14 @@ try {
 
   # B2 needs a real user gesture for the focused start button.
   $readyDeadline = (Get-Date).AddSeconds(20)
-  while (-not $proc.HasExited -and (Get-Date) -lt $readyDeadline -and -not (Test-Marker "b2-start-ready")) {
+  while (-not $proc.HasExited -and (Get-Date) -lt $readyDeadline -and -not (Test-Marker $startReady)) {
     Start-Sleep -Milliseconds 100
   }
-  if (Test-Marker "b2-start-ready") {
+  if (Test-Marker $startReady) {
     for ($k = 0; $k -lt 15; $k++) {
-      if (Test-Marker "b2-start-click") { break }
+      if (Test-Marker $startClick) { break }
       $sentKey = Send-StartSpace
-      if (-not (Test-Marker "b2-start-click")) { $sentClick = Send-StartClick } else { $sentClick = $false }
+      if (-not (Test-Marker $startClick)) { $sentClick = Send-StartClick } else { $sentClick = $false }
       Write-Output ("start attempt " + ($k + 1) + ": key=" + $sentKey + " click=" + $sentClick)
       Start-Sleep -Milliseconds 400
     }
@@ -212,14 +224,17 @@ function Check($name, $ok, $detail) {
 }
 
 $evBoot = Get-Ev "autolock-boot"
-$evDone = Get-Ev "b2-done"
+$evDone = Get-Ev $doneMarker
 $evFatal = Get-Ev "fatal"
-$evStartClick = Get-Ev "b2-start-click"
+$evStartClick = Get-Ev $startClick
 $evStartFail = Get-Ev "b2-start-fail"
 $evA = Get-Ev "b2-a"
 $evB = Get-Ev "b2-b"
 $evC = Get-Ev "b2-c"
 $evD = Get-Ev "b2-d"
+$evP = Get-Ev "b3-p"
+$evR = Get-Ev "b3-r"
+$evS = Get-Ev "b3-s"
 
 Check "staging/launch completed without exception" `
   (-not $launchError) `
@@ -231,42 +246,75 @@ Check "boot: product chain loaded, host connected, state+reader probes present" 
    $evBoot.currentTaskToken -eq $false -and $evBoot.pendingRead -eq $false) `
   ($(if ($evBoot) { $evBoot | ConvertTo-Json -Compress } else { "missing" }))
 
-Check "B2 start: real gesture click received (source recorded), no start failure" `
+Check "start: real gesture click received (source recorded), no start failure" `
   ($evStartClick -and -not $evStartFail -and [string]$evStartClick.source -ne "") `
   ("click=" + $(if ($evStartClick) { "yes" } else { "missing" }) +
    " source=" + $(if ($evStartClick) { [string]$evStartClick.source } else { "" }) +
    " fail=" + $(if ($evStartFail) { ($evStartFail | ConvertTo-Json -Compress) } else { "none" }))
 
-Check "B2-A held task disconnect: one stop, zero release/acquire/speak, owner+token null" `
-  ($evA -and $evA.ok -eq $true -and $evA.stopDelta -eq 1 -and $evA.releaseDelta -eq 0 -and `
-   $evA.acquireDelta -eq 0 -and $evA.speakDelta -eq 0 -and $evA.ownerNull -eq $true -and `
-   $evA.tokenNull -eq $true -and $evA.tokenInactive -eq $true -and $evA.held -eq $false) `
-  ($(if ($evA) { $evA | ConvertTo-Json -Compress } else { "missing" }))
+if ($isB3) {
+  Check "B3-P pending timely-off: late grant returned, one stop, no speak, autoLock kept" `
+    ($evP -and $evP.ok -eq $true -and $evP.pendingReached -eq $true -and `
+     $evP.toggledOff -eq $true -and $evP.tokenEnded -eq $true -and `
+     $evP.acquireDelta -eq 1 -and $evP.releaseDelta -eq 1 -and $evP.stopDelta -eq 1 -and `
+     $evP.speakDelta -eq 0 -and $evP.tokenNull -eq $true -and $evP.ownerNull -eq $true -and `
+     $evP.held -eq $false -and $evP.autoLock -eq $true) `
+    ($(if ($evP) { $evP | ConvertTo-Json -Compress } else { "missing" }))
 
-Check "B2-B no task + stale owner: one stop, zero release, owner cleared" `
-  ($evB -and $evB.ok -eq $true -and $evB.stopDelta -eq 1 -and $evB.releaseDelta -eq 0 -and `
-   $evB.acquireDelta -eq 0 -and $evB.ownerNull -eq $true -and $evB.tokenNull -eq $true -and `
-   $evB.held -eq $false -and $evB.ghostInactive -eq $true) `
-  ($(if ($evB) { $evB | ConvertTo-Json -Compress } else { "missing" }))
+  Check "B3-R playing timely-off: one release, one stop, no new speak, autoLock kept" `
+    ($evR -and $evR.ok -eq $true -and $evR.startFailed -eq $false -and `
+     $evR.toggledOff -eq $true -and $evR.tokenEnded -eq $true -and `
+     $evR.releaseDelta -eq 1 -and $evR.stopDelta -eq 1 -and $evR.speakDelta -eq 0 -and `
+     $evR.tokenNull -eq $true -and $evR.ownerNull -eq $true -and `
+     $evR.held -eq $false -and $evR.autoLock -eq $true) `
+    ($(if ($evR) { $evR | ConvertTo-Json -Compress } else { "missing" }))
 
-Check "B2-C stale owner A != current B: B inactive, A not released, owner cleared" `
-  ($evC -and $evC.ok -eq $true -and $evC.stopDelta -eq 1 -and $evC.releaseDelta -eq 0 -and `
-   $evC.acquireDelta -eq 0 -and $evC.currentBNull -eq $true -and $evC.bInactive -eq $true -and `
-   $evC.ownerNull -eq $true -and $evC.aInactive -eq $true) `
-  ($(if ($evC) { $evC | ConvertTo-Json -Compress } else { "missing" }))
+  Check "B3-S paused timely-off: pause timer inert, one release/stop, no speak" `
+    ($evS -and $evS.ok -eq $true -and $evS.startFailed -eq $false -and `
+     $evS.pausedReached -eq $true -and $evS.toggledOff -eq $true -and `
+     $evS.tokenEnded -eq $true -and $evS.releaseDelta -eq 1 -and $evS.stopDelta -eq 1 -and `
+     $evS.cancelDelta -eq 1 -and $evS.speakDelta -eq 0 -and `
+     $evS.tokenNull -eq $true -and $evS.ownerNull -eq $true -and `
+     $evS.held -eq $false -and $evS.autoLock -eq $true) `
+    ($(if ($evS) { $evS | ConvertTo-Json -Compress } else { "missing" }))
 
-Check "B2-D denial-wait: pendingRead preserved, reconnect no acquire, one stop" `
-  ($evD -and $evD.ok -eq $true -and $evD.denialReached -eq $true -and `
-   $evD.pendingReadKept -eq $true -and $evD.stopDelta -eq 1 -and $evD.releaseDelta -eq 0 -and `
-   $evD.acquireDelta -eq 0 -and $evD.speakDelta -eq 0 -and $evD.syncDelta -ge 1 -and `
-   $evD.syncDoneDelta -ge 1 -and $evD.ownerNull -eq $true -and `
-   $evD.tokenNull -eq $true -and $evD.held -eq $false) `
-  ($(if ($evD) { $evD | ConvertTo-Json -Compress } else { "missing" }))
+  Check "session completed: b3-done reported, no fatal" `
+    ($evDone -and -not $evFatal) `
+    ("done=" + $(if ($evDone) { "yes" } else { "missing" }) +
+     " fatal=" + $(if ($evFatal) { ($evFatal | ConvertTo-Json -Compress) } else { "none" }))
+}
+else {
+  Check "B2-A held task disconnect: one stop, zero release/acquire/speak, owner+token null" `
+    ($evA -and $evA.ok -eq $true -and $evA.stopDelta -eq 1 -and $evA.releaseDelta -eq 0 -and `
+     $evA.acquireDelta -eq 0 -and $evA.speakDelta -eq 0 -and $evA.ownerNull -eq $true -and `
+     $evA.tokenNull -eq $true -and $evA.tokenInactive -eq $true -and $evA.held -eq $false) `
+    ($(if ($evA) { $evA | ConvertTo-Json -Compress } else { "missing" }))
 
-Check "session completed: b2-done reported, no fatal" `
-  ($evDone -and -not $evFatal) `
-  ("done=" + $(if ($evDone) { "yes" } else { "missing" }) +
-   " fatal=" + $(if ($evFatal) { ($evFatal | ConvertTo-Json -Compress) } else { "none" }))
+  Check "B2-B no task + stale owner: one stop, zero release, owner cleared" `
+    ($evB -and $evB.ok -eq $true -and $evB.stopDelta -eq 1 -and $evB.releaseDelta -eq 0 -and `
+     $evB.acquireDelta -eq 0 -and $evB.ownerNull -eq $true -and $evB.tokenNull -eq $true -and `
+     $evB.held -eq $false -and $evB.ghostInactive -eq $true) `
+    ($(if ($evB) { $evB | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "B2-C stale owner A != current B: B inactive, A not released, owner cleared" `
+    ($evC -and $evC.ok -eq $true -and $evC.stopDelta -eq 1 -and $evC.releaseDelta -eq 0 -and `
+     $evC.acquireDelta -eq 0 -and $evC.currentBNull -eq $true -and $evC.bInactive -eq $true -and `
+     $evC.ownerNull -eq $true -and $evC.aInactive -eq $true) `
+    ($(if ($evC) { $evC | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "B2-D denial-wait: pendingRead preserved, reconnect no acquire, one stop" `
+    ($evD -and $evD.ok -eq $true -and $evD.denialReached -eq $true -and `
+     $evD.pendingReadKept -eq $true -and $evD.stopDelta -eq 1 -and $evD.releaseDelta -eq 0 -and `
+     $evD.acquireDelta -eq 0 -and $evD.speakDelta -eq 0 -and $evD.syncDelta -ge 1 -and `
+     $evD.syncDoneDelta -ge 1 -and $evD.ownerNull -eq $true -and `
+     $evD.tokenNull -eq $true -and $evD.held -eq $false) `
+    ($(if ($evD) { $evD | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "session completed: b2-done reported, no fatal" `
+    ($evDone -and -not $evFatal) `
+    ("done=" + $(if ($evDone) { "yes" } else { "missing" }) +
+     " fatal=" + $(if ($evFatal) { ($evFatal | ConvertTo-Json -Compress) } else { "none" }))
+}
 
 Check "host exit confirmed and code 0" `
   ($hostExitConfirmed -and $exitCode -eq 0) `
@@ -277,12 +325,19 @@ $profileEdge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" |
                  Where-Object { $_.CommandLine -like '*ClipRead\EdgeProfile*' }).Count
 Check "cleanup: no residual profile Edge processes" ($profileEdge -eq 0) "profileEdge=$profileEdge"
 
-# Host-side secondary evidence: reconnect closes the holder socket, so Host revokes.
+# Host-side secondary evidence:
+#   B2: reconnect closes the holder socket -> LEASE_REVOKE disconnected.
+#   B3: timely-off releases the held lease -> LEASE_REVOKE voluntary.
 $hostLog = Join-Path $outDir "host.log"
 if (Test-Path $hostLog) {
   $logLines = @(Get-Content $hostLog -Encoding UTF8)
-  $discRevoke = @($logLines | Where-Object { $_ -match 'LEASE_REVOKE .*reason=disconnected$' }).Count
-  Check "host log: disconnect revoked the holder lease" ($discRevoke -ge 1) "LEASE_REVOKE disconnected=$discRevoke"
+  if ($isB3) {
+    $volRevoke = @($logLines | Where-Object { $_ -match 'LEASE_REVOKE .*reason=voluntary$' }).Count
+    Check "host log: timely-off released a held lease" ($volRevoke -ge 1) "LEASE_REVOKE voluntary=$volRevoke"
+  } else {
+    $discRevoke = @($logLines | Where-Object { $_ -match 'LEASE_REVOKE .*reason=disconnected$' }).Count
+    Check "host log: disconnect revoked the holder lease" ($discRevoke -ge 1) "LEASE_REVOKE disconnected=$discRevoke"
+  }
 }
 
 # ---------- 6. archive evidence (outside repo, same runId) ----------
@@ -291,7 +346,7 @@ $total = $checks.Count
 $overall = if ($pass -eq $total -and $hostExitConfirmed -and $exitCode -eq 0) { "PASS" } else { "FAIL" }
 
 $report = [pscustomobject]@{
-  stage             = "2B-autolock-B2"
+  stage             = $stageName
   runId             = $runId
   overall           = $overall
   launchError       = $launchError
@@ -302,14 +357,15 @@ $report = [pscustomobject]@{
   outDir            = $outDir
   webRoot           = $webRoot
   checks            = $checks
-  records           = @($evBoot, $evStartClick, $evStartFail, $evA, $evB, $evC, $evD,
+  records           = @($evBoot, $evStartClick, $evStartFail,
+                        $evA, $evB, $evC, $evD, $evP, $evR, $evS,
                         $evDone, $evFatal | Where-Object { $_ })
 }
-$report | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outDir "autolock-b2-report.json") -Encoding UTF8
+$report | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outDir $reportName) -Encoding UTF8
 
 New-Item -ItemType Directory $evidence -Force | Out-Null
 foreach ($f in @("gesture-events.jsonl", "host-stdout.txt", "host-stderr.txt",
-                 "host.log", "autolock-b2-report.json")) {
+                 "host.log", $reportName)) {
   $src = Join-Path $outDir $f
   if (Test-Path $src) { Copy-Item $src (Join-Path $evidence $f) -Force }
 }
@@ -317,10 +373,6 @@ foreach ($f in @("gesture-events.jsonl", "host-stdout.txt", "host-stderr.txt",
 Write-Output ""
 Write-Output ("RUN ID: " + $runId)
 Write-Output ("EVIDENCE: " + $evidence)
-Write-Output ("AUTOLOCK-B2 OVERALL: " + $overall + " (checks " + $pass + "/" + $total + ", exit=" + $(if ($hostExitConfirmed) { $exitCode } else { "unconfirmed" }) + ")")
+Write-Output ("AUTOLOCK-" + $Suite.ToUpper() + " OVERALL: " + $overall + " (checks " + $pass + "/" + $total + ", exit=" + $(if ($hostExitConfirmed) { $exitCode } else { "unconfirmed" }) + ")")
 if ($overall -ne "PASS") { exit 5 }
 exit 0
-
-
-
-

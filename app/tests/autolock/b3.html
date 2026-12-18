@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipRead B3 专项门禁（timely-off）</title>
+<!-- B3 only: P pending / R playing / S paused 三阶段 timely-off。
+     pending 场景用 L5b 延迟客户端 acquire 响应（Host 已真实授予）；autoLock=true 为 L4 预置。 -->
+<style nonce="__CLIPREAD_NONCE__">
+  body { font-family:"Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#161619; color:#e8e8ea; }
+  header { padding:12px 18px; background:#242429; border-bottom:1px solid #333; }
+  h1 { font-size:15px; margin:0 0 6px; }
+  #hint { font-size:12px; color:#9ecbff; margin-bottom:6px; }
+  #log { font-family:Consolas,monospace; font-size:11px; height:150px; overflow-y:auto;
+         background:#0f0f12; border:1px solid #333; border-radius:6px; padding:8px;
+         white-space:pre-wrap; margin-top:8px; }
+  .ok { color:#7ede8a; } .bad { color:#ff8f8f; } .dim { color:#8a8a92; } .warn { color:#ffd479; }
+  #app { padding:12px 18px 24px; max-width:900px; }
+  #b3Bar { padding:12px 18px 0; }
+  #btnB3Start { font-size:15px; padding:10px 22px; background:#2f6fed; color:#fff;
+                border:0; border-radius:6px; cursor:pointer; }
+  #btnB3Start:disabled { background:#333; color:#777; }
+</style>
+<script nonce="__CLIPREAD_NONCE__">
+(function () {
+  "use strict";
+
+  var m = /token=([0-9a-f]{64})/.exec(location.hash || "");
+  var token = m ? m[1] : "";
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  window.__CLIPREAD_TOKEN__ = token;
+
+  var logEl = null;
+  function log(cls, text) {
+    if (!logEl) return;
+    var d = document.createElement("div");
+    d.className = cls;
+    d.textContent = text;
+    logEl.appendChild(d);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function report(scenario, fields) {
+    var rec = { scenario: scenario, ev: "report", t: Date.now() };
+    if (fields) for (var k in fields) rec[k] = fields[k];
+    log(fields && fields.ok === false ? "bad" : "dim",
+        "[" + scenario + "] " + (fields ? JSON.stringify(fields) : ""));
+    if (window.ClipRPC) {
+      try { ClipRPC.call("test.event", rec).catch(function () {}); } catch (e) {}
+    }
+  }
+  var doneReported = false;
+  function finish() {
+    if (!doneReported) {
+      doneReported = true;
+      report("b3-done", {});
+    }
+    if (window.ClipRPC) {
+      try { ClipRPC.call("test.done", {}).catch(function () {}); } catch (e) {}
+    }
+  }
+  function waitFor(fn, timeoutMs, intervalMs) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function poll() {
+        var ok = false;
+        try { ok = !!fn(); } catch (e) { ok = false; }
+        if (ok) return resolve(true);
+        if (Date.now() - t0 >= timeoutMs) return resolve(false);
+        setTimeout(poll, intervalMs || 50);
+      })();
+    });
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function inject(src, cb) {
+    var s = document.createElement("script");
+    s.src = src + "?token=" + token;
+    s.async = false;
+    s.onload = cb;
+    s.onerror = function () {
+      report("fatal", { message: "script load failed: " + src });
+      finish();
+    };
+    document.head.appendChild(s);
+  }
+
+  function st() { return window.__CLIPREAD_STATE__ || null; }
+  function rd() { return window.__CLIPREAD_READER__ || null; }
+  function task() { return window.__CLIPREAD_TASK__ || null; }
+  function speakCount() {
+    var r = rd();
+    return r && r.metrics ? r.metrics.speakCalls : 0;
+  }
+
+  function installRpcInstrumentation() {
+    var b3 = {
+      acquire: 0, release: 0, stop: 0, cancel: 0,
+      holdAcquire: false, heldAcquire: null, releaseAcquireResponse: null
+    };
+    window.__B3__ = b3;
+    var origCall = ClipRPC.call;
+    ClipRPC.call = function (method, params, timeoutMs) {
+      if (method === "lease.acquire") {
+        b3.acquire++;
+        var p = origCall.call(ClipRPC, method, params, timeoutMs);
+        if (b3.holdAcquire) {
+          return new Promise(function (res, rej) {
+            p.then(function (v) {
+              b3.heldAcquire = v;
+              b3.releaseAcquireResponse = function () { res(v); };
+            }, rej);
+          });
+        }
+        return p;
+      }
+      if (method === "lease.release") b3.release++;
+      return origCall.call(ClipRPC, method, params, timeoutMs);
+    };
+  }
+
+  function installReaderInstrumentation() {
+    var r = rd();
+    if (r && typeof r.stop === "function") {
+      var origStop = r.stop;
+      r.stop = function () {
+        if (window.__B3__) window.__B3__.stop++;
+        return origStop.apply(r, arguments);
+      };
+    }
+    var sp = window.speechSynthesis;
+    if (sp && typeof sp.cancel === "function") {
+      var origCancel = sp.cancel;
+      sp.cancel = function () {
+        if (window.__B3__) window.__B3__.cancel++;
+        return origCancel.call(sp);
+      };
+    }
+  }
+
+  function snap() {
+    return {
+      acquire: window.__B3__.acquire,
+      release: window.__B3__.release,
+      stop: window.__B3__.stop,
+      cancel: window.__B3__.cancel,
+      speak: speakCount()
+    };
+  }
+  function diff(base) {
+    return {
+      acquire: window.__B3__.acquire - base.acquire,
+      release: window.__B3__.release - base.release,
+      stop: window.__B3__.stop - base.stop,
+      cancel: window.__B3__.cancel - base.cancel,
+      speak: speakCount() - base.speak
+    };
+  }
+
+  // L1 DOM: set ON first, then a real click toggles ON -> OFF through product handlers.
+  function timelyOff() {
+    var chk = document.getElementById("chkTimely");
+    var s = st();
+    if (!chk || !s) return false;
+    chk.checked = true;
+    s.timelyVoice = true;
+    chk.click();
+    return s.timelyVoice === false && chk.checked === false;
+  }
+
+  async function scenarioP() {
+    var s = st();
+    s.autoLock = true;                 // L4: only verifying timely-off does not mutate it
+    s.text = "B3 pending timely off scenario text. ";
+    s.textRevision = (s.textRevision || 0) + 1;
+    var base = snap();
+    window.__B3__.holdAcquire = true;
+    task().startRead("manual");
+    var pending = await waitFor(function () {
+      var t = s.currentTaskToken;
+      return !!t && t.phase === "pending" && !!window.__B3__.heldAcquire;
+    }, 6000, 50);
+    window.__B3__.holdAcquire = false;
+    var toggled = pending && timelyOff();
+    var tokenEnded = toggled && await waitFor(function () {
+      return s.currentTaskToken === null;
+    }, 3000, 20);
+    if (window.__B3__.releaseAcquireResponse) window.__B3__.releaseAcquireResponse();
+    await sleep(300);
+    var d = diff(base);
+    var ok = !!(pending && toggled && tokenEnded && s.currentTaskToken === null &&
+      s.leaseOwnerToken === null && s.leaseHeld === false && s.autoLock === true &&
+      d.acquire === 1 && d.release === 1 && d.stop === 1 && d.speak === 0);
+    report("b3-p", {
+      ok: ok, pendingReached: pending, toggledOff: toggled, tokenEnded: tokenEnded,
+      tokenNull: s.currentTaskToken === null, ownerNull: s.leaseOwnerToken === null,
+      held: s.leaseHeld === true, autoLock: s.autoLock === true,
+      acquireDelta: d.acquire, releaseDelta: d.release, stopDelta: d.stop,
+      speakDelta: d.speak, injectedAutoLock: true, delayedClientResponse: true
+    });
+    return ok;
+  }
+
+  async function startPlaying(label) {
+    var s = st();
+    s.text = "B3 " + label + " timely off scenario text. ";
+    s.textRevision = (s.textRevision || 0) + 1;
+    task().startRead("manual");
+    var playing = await waitFor(function () {
+      var t = s.currentTaskToken;
+      return !!t && t.phase === "playing" && s.leaseHeld === true &&
+             s.readerState === "playing";
+    }, 6000, 50);
+    return playing;
+  }
+
+  async function scenarioR() {
+    var s = st();
+    var playing = await startPlaying("playing");
+    if (!playing) {
+      report("b3-r", { ok: false, startFailed: true, readerState: s.readerState });
+      return false;
+    }
+    var base = snap();
+    var toggled = timelyOff();
+    var ended = toggled && await waitFor(function () { return s.currentTaskToken === null; }, 3000, 20);
+    await sleep(500);
+    var d = diff(base);
+    var ok = !!(playing && toggled && ended && s.currentTaskToken === null &&
+      s.leaseOwnerToken === null && s.leaseHeld === false && s.autoLock === true &&
+      d.release === 1 && d.stop === 1 && d.speak === 0);
+    report("b3-r", {
+      ok: ok, startFailed: false, toggledOff: toggled, tokenEnded: ended,
+      tokenNull: s.currentTaskToken === null, ownerNull: s.leaseOwnerToken === null,
+      held: s.leaseHeld === true, autoLock: s.autoLock === true,
+      releaseDelta: d.release, stopDelta: d.stop, cancelDelta: d.cancel,
+      speakDelta: d.speak
+    });
+    return ok;
+  }
+
+  async function scenarioS() {
+    var s = st();
+    var playing = await startPlaying("paused");
+    if (!playing) {
+      report("b3-s", { ok: false, startFailed: true, readerState: s.readerState });
+      return false;
+    }
+    var pauseEl = document.querySelector('[data-action="pause"]');
+    if (pauseEl) pauseEl.click();
+    var paused = await waitFor(function () {
+      var t = s.currentTaskToken;
+      return !!t && t.phase === "paused" && s.readerState === "paused";
+    }, 3000, 20);
+    var base = snap();
+    var toggled = paused && timelyOff();
+    var ended = toggled && await waitFor(function () { return s.currentTaskToken === null; }, 3000, 20);
+    await sleep(400);   // covers the Reader 200ms pause validation window
+    var d = diff(base);
+    var ok = !!(playing && paused && toggled && ended && s.currentTaskToken === null &&
+      s.leaseOwnerToken === null && s.leaseHeld === false && s.autoLock === true &&
+      d.release === 1 && d.stop === 1 && d.cancel === 1 && d.speak === 0);
+    report("b3-s", {
+      ok: ok, startFailed: false, pausedReached: paused, toggledOff: toggled,
+      tokenEnded: ended, tokenNull: s.currentTaskToken === null,
+      ownerNull: s.leaseOwnerToken === null, held: s.leaseHeld === true,
+      autoLock: s.autoLock === true, releaseDelta: d.release,
+      stopDelta: d.stop, cancelDelta: d.cancel, speakDelta: d.speak
+    });
+    return ok;
+  }
+
+  var running = false;
+  function startOnce(source) {
+    if (running) return;
+    var btn = document.getElementById("btnB3Start");
+    if (btn && btn.disabled) return;
+    running = true;
+    report("b3-start-click", { source: source || "unknown" });
+    runPlayback();
+  }
+
+  async function runPlayback() {
+    try {
+      await scenarioR();
+      await scenarioS();
+    } catch (e) {
+      report("fatal", { message: String(e && e.message ? e.message : e) });
+    }
+    finish();
+  }
+
+  async function boot() {
+    logEl = document.getElementById("log");
+    log("dim", "B3 timely-off gate: loading product chain");
+    var link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/css/app.css?token=" + token;
+    document.head.appendChild(link);
+
+    inject("/js/rpc.js", function () {
+      installRpcInstrumentation();
+      inject("/js/reader.js", function () {
+        inject("/js/import.js", function () {
+          inject("/js/normalize.js", function () {
+            inject("/js/app.js", async function () {
+              installReaderInstrumentation();
+              var connected = await waitFor(function () {
+                return window.ClipRPC && ClipRPC.getState() === ClipRPC.State.CONNECTED;
+              }, 10000, 50);
+              var s = st();
+              var r = rd();
+              report("autolock-boot", {
+                ok: !!(connected && s && r), connected: !!connected,
+                connState: s ? s.connState : null, hasState: !!s, hasReader: !!r,
+                currentTaskToken: s && s.currentTaskToken ? true : false,
+                pendingRead: s && s.pendingRead ? true : false
+              });
+              if (!connected || !s || !r) { finish(); return; }
+
+              await scenarioP();
+
+              var btn = document.getElementById("btnB3Start");
+              if (btn) { btn.disabled = false; btn.focus(); }
+              report("b3-start-ready", {
+                activeElement: document.activeElement ? document.activeElement.id : "",
+                hasFocus: document.hasFocus()
+              });
+              setTimeout(function () {
+                if (!running) {
+                  report("b3-start-timeout", { hasFocus: document.hasFocus() });
+                  finish();
+                }
+              }, 10000);
+              log("ok", "B3 P done; waiting for Space/click for R/S");
+            });
+          });
+        });
+      });
+    });
+  }
+
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+
+  window.addEventListener("DOMContentLoaded", function () {
+    var btn = document.getElementById("btnB3Start");
+    if (btn) btn.addEventListener("click", function () { startOnce("mouse-button"); });
+    document.body.addEventListener("click", function (e) {
+      if (e.target && e.target.id === "btnB3Start") return;
+      startOnce("mouse-body-fallback");
+    }, true);
+    window.addEventListener("keydown", function (e) {
+      report("b3-keydown", { key: e.key || "", code: e.code || "" });
+      if (e.code === "Space" || e.key === " " || e.keyCode === 32) {
+        if (!running) { e.preventDefault(); startOnce("space"); }
+      }
+    }, true);
+  });
+})();
+</script>
+</head>
+<body>
+<header>
+  <h1>ClipRead B3 专项门禁（timely-off）</h1>
+  <div id="hint">P pending 自动执行；R/S 需要真实手势启动。autoLock=true 为 L4 预置。</div>
+</header>
+<div id="b3Bar"><button id="btnB3Start" disabled>Start B3 R/S</button></div>
+<div id="app"></div>
+<div style="padding:0 18px 24px">
+  <div id="log"></div>
+</div>
+</body>
+</html>
