@@ -265,7 +265,7 @@ if ($isB4) {
     ($ev4P1 -and $ev4P1.ok -eq $true -and $ev4P1.tokenEnded -eq $true -and `
      $ev4P1.tokenNull -eq $true -and $ev4P1.ownerNull -eq $true -and `
      $ev4P1.aHeld -eq $false -and $ev4P1.stopDelta -eq 1 -and $ev4P1.ackDelta -eq 1 -and `
-     $ev4P1.voluntaryDelta -eq 0 -and $ev4P1.speakDelta -eq 0 -and `
+     $ev4P1.voluntaryDelta -eq 0 -and $ev4P1.postEndSpeakDelta -eq 0 -and `
      $ev4P1.bHeld -eq $true -and $ev4P1.bEpoch -eq ($ev4P1.preemptEpoch + 1)) `
     ($(if ($ev4P1) { $ev4P1 | ConvertTo-Json -Compress } else { "missing" }))
 
