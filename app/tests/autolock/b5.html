@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipRead B5 专项门禁（归属清理）</title>
+<!-- B5: A 真实 Stop 按归属释放；B held=false 零 release；C 陈旧 owner 断连不清他人；
+     D 直接 finish 证明 owner!=token 时不清理。B/C/D 为 L4 注入，报告中标注。 -->
+<style nonce="__CLIPREAD_NONCE__">
+  body { font-family:"Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#161619; color:#e8e8ea; }
+  header { padding:12px 18px; background:#242429; border-bottom:1px solid #333; }
+  h1 { font-size:15px; margin:0 0 6px; }
+  #hint { font-size:12px; color:#9ecbff; margin-bottom:6px; }
+  #log { font-family:Consolas,monospace; font-size:11px; height:150px; overflow-y:auto;
+         background:#0f0f12; border:1px solid #333; border-radius:6px; padding:8px;
+         white-space:pre-wrap; margin-top:8px; }
+  .ok { color:#7ede8a; } .bad { color:#ff8f8f; } .dim { color:#8a8a92; } .warn { color:#ffd479; }
+  #app { padding:12px 18px 24px; max-width:900px; }
+  #b5Bar { padding:12px 18px 0; }
+  #btnB5Start { font-size:15px; padding:10px 22px; background:#2f6fed; color:#fff;
+                border:0; border-radius:6px; cursor:pointer; }
+  #btnB5Start:disabled { background:#333; color:#777; }
+</style>
+<script nonce="__CLIPREAD_NONCE__">
+(function () {
+  "use strict";
+
+  var m = /token=([0-9a-f]{64})/.exec(location.hash || "");
+  var token = m ? m[1] : "";
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  window.__CLIPREAD_TOKEN__ = token;
+
+  var logEl = null;
+  function log(cls, text) {
+    if (!logEl) return;
+    var d = document.createElement("div");
+    d.className = cls;
+    d.textContent = text;
+    logEl.appendChild(d);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function report(scenario, fields) {
+    var rec = { scenario: scenario, ev: "report", t: Date.now() };
+    if (fields) for (var k in fields) rec[k] = fields[k];
+    log(fields && fields.ok === false ? "bad" : "dim",
+        "[" + scenario + "] " + (fields ? JSON.stringify(fields) : ""));
+    if (window.ClipRPC) {
+      try { ClipRPC.call("test.event", rec).catch(function () {}); } catch (e) {}
+    }
+  }
+  var doneReported = false;
+  function finish() {
+    if (!doneReported) {
+      doneReported = true;
+      report("b5-done", {});
+    }
+    if (window.ClipRPC) {
+      try { ClipRPC.call("test.done", {}).catch(function () {}); } catch (e) {}
+    }
+  }
+  function waitFor(fn, timeoutMs, intervalMs) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function poll() {
+        var ok = false;
+        try { ok = !!fn(); } catch (e) { ok = false; }
+        if (ok) return resolve(true);
+        if (Date.now() - t0 >= timeoutMs) return resolve(false);
+        setTimeout(poll, intervalMs || 20);
+      })();
+    });
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function inject(src, cb) {
+    var s = document.createElement("script");
+    s.src = src + "?token=" + token;
+    s.async = false;
+    s.onload = cb;
+    s.onerror = function () {
+      report("fatal", { message: "script load failed: " + src });
+      finish();
+    };
+    document.head.appendChild(s);
+  }
+
+  function st() { return window.__CLIPREAD_STATE__ || null; }
+  function rd() { return window.__CLIPREAD_READER__ || null; }
+  function task() { return window.__CLIPREAD_TASK__ || null; }
+  function speakCount() {
+    var r = rd();
+    return r && r.metrics ? r.metrics.speakCalls : 0;
+  }
+
+  function installRpcInstrumentation() {
+    var b5 = {
+      acquire: 0, release: 0, stop: 0, cancel: 0,
+      releaseCalls: [], connStates: [], lastStopSpeak: null
+    };
+    window.__B5__ = b5;
+    var origCall = ClipRPC.call;
+    ClipRPC.call = function (method, params, timeoutMs) {
+      if (method === "lease.acquire") b5.acquire++;
+      else if (method === "lease.release") {
+        b5.release++;
+        b5.releaseCalls.push({ params: params || null });
+      }
+      return origCall.call(ClipRPC, method, params, timeoutMs);
+    };
+    ClipRPC.onStateChange(function (s) { b5.connStates.push(s); });
+  }
+
+  function installReaderInstrumentation() {
+    var r = rd();
+    if (r && typeof r.stop === "function") {
+      var origStop = r.stop;
+      r.stop = function () {
+        if (window.__B5__) {
+          window.__B5__.stop++;
+          window.__B5__.lastStopSpeak = speakCount();
+        }
+        return origStop.apply(r, arguments);
+      };
+    }
+    var sp = window.speechSynthesis;
+    if (sp && typeof sp.cancel === "function") {
+      var origCancel = sp.cancel;
+      sp.cancel = function () {
+        if (window.__B5__) window.__B5__.cancel++;
+        return origCancel.call(sp);
+      };
+    }
+  }
+
+  function snap() {
+    return {
+      acquire: window.__B5__.acquire,
+      release: window.__B5__.release,
+      stop: window.__B5__.stop,
+      speak: speakCount()
+    };
+  }
+  function diff(base) {
+    return {
+      acquire: window.__B5__.acquire - base.acquire,
+      release: window.__B5__.release - base.release,
+      stop: window.__B5__.stop - base.stop,
+      speak: speakCount() - base.speak
+    };
+  }
+
+  function wsUrl() { return "ws://" + location.host + "/ws?token=" + token; }
+  async function reconnect() {
+    var before = window.__B5__.connStates.length;
+    try { ClipRPC.connect(wsUrl()); } catch (e) { return false; }
+    var ok = await waitFor(function () {
+      var states = window.__B5__.connStates.slice(before);
+      return states.indexOf("connecting") >= 0 &&
+             ClipRPC.getState() === ClipRPC.State.CONNECTED;
+    }, 8000, 20);
+    await sleep(150);
+    return ok;
+  }
+
+  function stopClick() {
+    var el = document.querySelector('[data-action="stop"]');
+    if (el) el.click();
+  }
+
+  async function scenarioA() {
+    var s = st();
+    s.text = "B5 ownership cleanup scenario text. ";
+    s.textRevision = (s.textRevision || 0) + 1;
+    task().startRead("manual");
+    var playing = await waitFor(function () {
+      var t = s.currentTaskToken;
+      return !!t && t.phase === "playing" && s.leaseHeld === true &&
+             s.readerState === "playing";
+    }, 6000, 20);
+    if (!playing) {
+      report("b5-a", { ok: false, startFailed: true, readerState: s.readerState });
+      return false;
+    }
+    var base = snap();
+    var T = s.currentTaskToken;
+    stopClick();
+    var ended = await waitFor(function () { return s.currentTaskToken === null; }, 3000, 10);
+    var speakAtTerminal = window.__B5__.lastStopSpeak;
+    if (speakAtTerminal === null) speakAtTerminal = speakCount();
+    await sleep(500);
+    var postEndSpeak = speakCount() - speakAtTerminal;
+    var d = diff(base);
+    var rel = window.__B5__.releaseCalls.slice(-d.release);
+    var voluntary = rel.length === d.release && rel.every(function (c) {
+      return c.params && c.params.reason !== "preempt_ack";
+    });
+    var ok = !!(ended && T && T.active === false && s.currentTaskToken === null &&
+      s.leaseOwnerToken === null && s.leaseHeld === false &&
+      d.stop === 1 && d.release === 1 && voluntary && postEndSpeak === 0);
+    report("b5-a", {
+      ok: ok, startFailed: false, tokenInactive: !!(T && T.active === false),
+      tokenNull: s.currentTaskToken === null, ownerNull: s.leaseOwnerToken === null,
+      held: s.leaseHeld === true, stopDelta: d.stop, releaseDelta: d.release,
+      voluntaryRelease: voluntary, postEndSpeakDelta: postEndSpeak
+    });
+    return ok;
+  }
+
+  async function scenarioB() {
+    var s = st();
+    var T = task().createTaskToken("manual");
+    s.currentTaskToken = T;
+    s.leaseOwnerToken = T;
+    s.leaseHeld = false;               // L4: owner matches, no lease held
+    var base = snap();
+    stopClick();
+    var ended = await waitFor(function () { return s.currentTaskToken === null; }, 3000, 10);
+    var d = diff(base);
+    var ok = !!(ended && T.active === false && s.currentTaskToken === null &&
+      s.leaseOwnerToken === null && s.leaseHeld === false &&
+      d.stop === 1 && d.release === 0);
+    report("b5-b", {
+      ok: ok, tokenInactive: T.active === false, tokenNull: s.currentTaskToken === null,
+      ownerNull: s.leaseOwnerToken === null, held: s.leaseHeld === true,
+      stopDelta: d.stop, releaseDelta: d.release, injectedOwner: true, injectedHeld: false
+    });
+    return ok;
+  }
+
+  async function scenarioC() {
+    var s = st();
+    var A = task().createTaskToken("manual");
+    A.active = false;
+    var B = task().createTaskToken("manual");
+    s.currentTaskToken = B;
+    s.leaseOwnerToken = A;
+    s.leaseHeld = true;
+    var base = snap();
+    var connOk = await reconnect();
+    var d = diff(base);
+    var ok = !!(connOk && B.active === false && s.currentTaskToken === null &&
+      s.leaseOwnerToken === null && s.leaseHeld === false && A.active === false &&
+      d.stop === 1 && d.release === 0 && d.acquire === 0);
+    report("b5-c", {
+      ok: ok, connOk: connOk, bInactive: B.active === false,
+      tokenNull: s.currentTaskToken === null, ownerNull: s.leaseOwnerToken === null,
+      aInactive: A.active === false, held: s.leaseHeld === true,
+      stopDelta: d.stop, releaseDelta: d.release, acquireDelta: d.acquire,
+      injectedOwner: true, injectedHeld: true
+    });
+    return ok;
+  }
+
+  async function scenarioD() {
+    var s = st();
+    var A = task().createTaskToken("manual");
+    A.active = false;
+    var B = task().createTaskToken("manual");
+    s.currentTaskToken = B;
+    s.leaseOwnerToken = A;
+    s.leaseHeld = true;
+    var base = snap();
+    task().finishReadTask(B, "manual-stop");
+    await sleep(150);
+    var d = diff(base);
+    var ok = !!(B.active === false && s.currentTaskToken === null &&
+      s.leaseOwnerToken === A && A.active === false &&
+      d.stop === 1 && d.release === 0);
+    report("b5-d", {
+      ok: ok, bInactive: B.active === false, tokenNull: s.currentTaskToken === null,
+      ownerPreserved: s.leaseOwnerToken === A, aInactive: A.active === false,
+      stopDelta: d.stop, releaseDelta: d.release,
+      injectedOwner: true, injectedHeld: true
+    });
+    // L4 cleanup so a later scenario/exit is not polluted.
+    s.leaseOwnerToken = null;
+    s.leaseHeld = false;
+    return ok;
+  }
+
+  var running = false;
+  function startOnce(source) {
+    if (running) return;
+    var btn = document.getElementById("btnB5Start");
+    if (btn && btn.disabled) return;
+    running = true;
+    report("b5-start-click", { source: source || "unknown" });
+    runScenarios();
+  }
+
+  async function runScenarios() {
+    try {
+      var a = await scenarioA();
+      if (!a) {
+        report("fatal", { message: "B5-A did not reach playing" });
+        finish();
+        return;
+      }
+      await scenarioB();
+      await scenarioC();
+      await scenarioD();
+    } catch (e) {
+      report("fatal", { message: String(e && e.message ? e.message : e) });
+    }
+    finish();
+  }
+
+  async function boot() {
+    logEl = document.getElementById("log");
+    log("dim", "B5 ownership gate: loading product chain");
+    var link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/css/app.css?token=" + token;
+    document.head.appendChild(link);
+
+    inject("/js/rpc.js", function () {
+      installRpcInstrumentation();
+      inject("/js/reader.js", function () {
+        inject("/js/import.js", function () {
+          inject("/js/normalize.js", function () {
+            inject("/js/app.js", async function () {
+              installReaderInstrumentation();
+              var connected = await waitFor(function () {
+                return window.ClipRPC && ClipRPC.getState() === ClipRPC.State.CONNECTED;
+              }, 10000, 20);
+              var s = st();
+              var r = rd();
+              report("autolock-boot", {
+                ok: !!(connected && s && r), connected: !!connected,
+                connState: s ? s.connState : null, hasState: !!s, hasReader: !!r,
+                currentTaskToken: s && s.currentTaskToken ? true : false,
+                pendingRead: s && s.pendingRead ? true : false
+              });
+              var btn = document.getElementById("btnB5Start");
+              if (btn) { btn.disabled = false; btn.focus(); }
+              report("b5-start-ready", {
+                activeElement: document.activeElement ? document.activeElement.id : "",
+                hasFocus: document.hasFocus()
+              });
+              setTimeout(function () {
+                if (!running) {
+                  report("b5-start-timeout", { hasFocus: document.hasFocus() });
+                  finish();
+                }
+              }, 10000);
+              log(connected ? "ok" : "bad", "B5 gate ready; waiting for Space/click");
+            });
+          });
+        });
+      });
+    });
+  }
+
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+
+  window.addEventListener("DOMContentLoaded", function () {
+    var btn = document.getElementById("btnB5Start");
+    if (btn) btn.addEventListener("click", function () { startOnce("mouse-button"); });
+    document.body.addEventListener("click", function (e) {
+      if (e.target && e.target.id === "btnB5Start") return;
+      startOnce("mouse-body-fallback");
+    }, true);
+    window.addEventListener("keydown", function (e) {
+      report("b5-keydown", { key: e.key || "", code: e.code || "" });
+      if (e.code === "Space" || e.key === " " || e.keyCode === 32) {
+        if (!running) { e.preventDefault(); startOnce("space"); }
+      }
+    }, true);
+  });
+})();
+</script>
+</head>
+<body>
+<header>
+  <h1>ClipRead B5 专项门禁（归属清理）</h1>
+  <div id="hint">A 真实 Stop；B/C/D 为 L4 注入，报告标注。</div>
+</header>
+<div id="b5Bar"><button id="btnB5Start" disabled>Start B5</button></div>
+<div id="app"></div>
+<div style="padding:0 18px 24px">
+  <div id="log"></div>
+</div>
+</body>
+</html>

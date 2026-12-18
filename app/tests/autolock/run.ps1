@@ -1,16 +1,16 @@
-# ClipRead B2 disconnect gate driver (ASCII only)
+# ClipRead B2-B5 specialized gate driver (ASCII only)
 #
-# Scope: infrastructure only.
+# Scope: test infrastructure only.
 #   1) stage the page + product js/css into a unique temp webRoot (never the repo)
 #   2) launch host --readertest with that webRoot
-#   3) wait for autolock-boot + test.done, assert host exit and Edge cleanup
-#   4) archive raw artifacts under a unique runId directory
-#   5) remove only this run's temp directory contents
+#   3) wait for the suite start marker, inject a real gesture, wait for test.done
+#   4) assert the suite-specific checks, archive raw artifacts under a unique runId
+#   5) never delete another run's evidence
 #
-# Only B2 scenarios (A/B/C/D) are implemented here. No product file is modified.
-# Serial execution is required: Edge profile cleanup is profile-wide.
+# No product file is modified. Serial execution is required: Edge profile cleanup
+# is profile-wide, not runId-scoped.
 param(
-  [ValidateSet("b2", "b3", "b4")]
+  [ValidateSet("b2", "b3", "b4", "b5")]
   [string]$Suite = "b2"
 )
 $ErrorActionPreference = "Stop"
@@ -27,19 +27,20 @@ $evidence = Join-Path $outDir "evidence"
 
 $isB3        = ($Suite -eq "b3")
 $isB4        = ($Suite -eq "b4")
-$pageFile    = if ($isB4) { "b4.html" } elseif ($isB3) { "b3.html" } else { "index.html" }
-$startReady  = if ($isB4) { "b4-start-ready" } elseif ($isB3) { "b3-start-ready" } else { "b2-start-ready" }
-$startClick  = if ($isB4) { "b4-start-click" } elseif ($isB3) { "b3-start-click" } else { "b2-start-click" }
-$doneMarker  = if ($isB4) { "b4-done" } elseif ($isB3) { "b3-done" } else { "b2-done" }
-$stageName   = if ($isB4) { "2B-autolock-B4" } elseif ($isB3) { "2B-autolock-B3" } else { "2B-autolock-B2" }
-$reportName  = if ($isB4) { "autolock-b4-report.json" } elseif ($isB3) { "autolock-b3-report.json" } else { "autolock-b2-report.json" }
+$isB5        = ($Suite -eq "b5")
+$pageFile    = if ($isB5) { "b5.html" } elseif ($isB4) { "b4.html" } elseif ($isB3) { "b3.html" } else { "index.html" }
+$startReady  = if ($isB5) { "b5-start-ready" } elseif ($isB4) { "b4-start-ready" } elseif ($isB3) { "b3-start-ready" } else { "b2-start-ready" }
+$startClick  = if ($isB5) { "b5-start-click" } elseif ($isB4) { "b4-start-click" } elseif ($isB3) { "b3-start-click" } else { "b2-start-click" }
+$doneMarker  = if ($isB5) { "b5-done" } elseif ($isB4) { "b4-done" } elseif ($isB3) { "b3-done" } else { "b2-done" }
+$stageName   = if ($isB5) { "2B-autolock-B5" } elseif ($isB4) { "2B-autolock-B4" } elseif ($isB3) { "2B-autolock-B3" } else { "2B-autolock-B2" }
+$reportName  = if ($isB5) { "autolock-b5-report.json" } elseif ($isB4) { "autolock-b4-report.json" } elseif ($isB3) { "autolock-b3-report.json" } else { "autolock-b2-report.json" }
 
 if (-not (Test-Path $exe)) {
   # Do not exit early: the run still produces a standardized failure report.
   Write-Output "WARN: host binary not found: $exe (build first)"
 }
 
-# ---------- 0. win32 helper: real Space key for the B2 start button ----------
+# ---------- 0. win32 helper: real gesture for the start button ----------
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -76,13 +77,13 @@ function Send-StartSpace {
   $tidFg = [B2Win]::GetWindowThreadProcessId($fg, [ref]$pidFg)
   $tidCur = [B2Win]::GetCurrentThreadId()
   [void][B2Win]::AttachThreadInput($tidCur, $tidFg, $true)
-  [void][B2Win]::ShowWindow($hwnd, 9)   # SW_RESTORE
+  [void][B2Win]::ShowWindow($hwnd, 9)
   try { [void][B2Win]::SetForegroundWindow($hwnd) }
   finally { [void][B2Win]::AttachThreadInput($tidCur, $tidFg, $false) }
   Start-Sleep -Milliseconds 150
-  [B2Win]::keybd_event(0x20, 0x39, 0, [UIntPtr]::Zero)   # Space down
+  [B2Win]::keybd_event(0x20, 0x39, 0, [UIntPtr]::Zero)
   Start-Sleep -Milliseconds 60
-  [B2Win]::keybd_event(0x20, 0x39, 2, [UIntPtr]::Zero)   # Space up
+  [B2Win]::keybd_event(0x20, 0x39, 2, [UIntPtr]::Zero)
   return $true
 }
 
@@ -98,9 +99,9 @@ function Send-StartClick {
   $y = [int](($r.Top + $r.Bottom) / 2)
   [void][B2Win]::SetCursorPos($x, $y)
   Start-Sleep -Milliseconds 60
-  [B2Win]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)   # LEFTDOWN
+  [B2Win]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
   Start-Sleep -Milliseconds 40
-  [B2Win]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)   # LEFTUP
+  [B2Win]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
   return $true
 }
 
@@ -110,7 +111,6 @@ function Test-Marker([string]$marker) {
 }
 
 # ---------- 1. preflight: residual Edge on the ClipRead test profile ----------
-# Serial gate execution only: this cleanup is profile-wide, not runId-scoped.
 $residual = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue |
               Where-Object { $_.CommandLine -like '*ClipRead\EdgeProfile*' })
 if ($residual.Count -gt 0) {
@@ -152,11 +152,10 @@ try {
   $psi.RedirectStandardOutput = $true
   $psi.RedirectStandardError = $true
   $proc = [System.Diagnostics.Process]::Start($psi)
-  # Drain pipes immediately: host logLine() blocks if the redirected pipe fills.
   $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
   $stderrTask = $proc.StandardError.ReadToEndAsync()
 
-  # B2 needs a real user gesture for the focused start button.
+  # Real gesture for the suite start button.
   $readyDeadline = (Get-Date).AddSeconds(20)
   while (-not $proc.HasExited -and (Get-Date) -lt $readyDeadline -and -not (Test-Marker $startReady)) {
     Start-Sleep -Milliseconds 100
@@ -180,10 +179,7 @@ try {
     try { Stop-Process -Id $proc.Id -Force } catch {}
     Start-Sleep -Seconds 1
     $proc.WaitForExit(10000) | Out-Null
-    if (-not $proc.HasExited) {
-      # Do not read ExitCode while the process may still be alive.
-      $proc.WaitForExit(20000) | Out-Null
-    }
+    if (-not $proc.HasExited) { $proc.WaitForExit(20000) | Out-Null }
   }
   if ($proc.HasExited) {
     $exitCode = $proc.ExitCode
@@ -243,6 +239,10 @@ $ev4P4 = Get-Ev "b4-p4"
 $ev4P5 = Get-Ev "b4-p5"
 $ev4P6 = Get-Ev "b4-p6"
 $ev4P7 = Get-Ev "b4-p7"
+$ev5A = Get-Ev "b5-a"
+$ev5B = Get-Ev "b5-b"
+$ev5C = Get-Ev "b5-c"
+$ev5D = Get-Ev "b5-d"
 
 Check "staging/launch completed without exception" `
   (-not $launchError) `
@@ -260,7 +260,40 @@ Check "start: real gesture click received (source recorded), no start failure" `
    " source=" + $(if ($evStartClick) { [string]$evStartClick.source } else { "" }) +
    " fail=" + $(if ($evStartFail) { ($evStartFail | ConvertTo-Json -Compress) } else { "none" }))
 
-if ($isB4) {
+if ($isB5) {
+  Check "B5-A real Stop: owner===token held=true releases once and clears owner" `
+    ($ev5A -and $ev5A.ok -eq $true -and $ev5A.tokenInactive -eq $true -and `
+     $ev5A.tokenNull -eq $true -and $ev5A.ownerNull -eq $true -and `
+     $ev5A.held -eq $false -and $ev5A.stopDelta -eq 1 -and $ev5A.releaseDelta -eq 1 -and `
+     $ev5A.voluntaryRelease -eq $true -and $ev5A.postEndSpeakDelta -eq 0) `
+    ($(if ($ev5A) { $ev5A | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "B5-B owner===token held=false: zero release, owner cleared" `
+    ($ev5B -and $ev5B.ok -eq $true -and $ev5B.tokenInactive -eq $true -and `
+     $ev5B.tokenNull -eq $true -and $ev5B.ownerNull -eq $true -and `
+     $ev5B.held -eq $false -and $ev5B.stopDelta -eq 1 -and $ev5B.releaseDelta -eq 0) `
+    ($(if ($ev5B) { $ev5B | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "B5-C stale owner A != current B: B terminated, A not released, owner cleared" `
+    ($ev5C -and $ev5C.ok -eq $true -and $ev5C.connOk -eq $true -and `
+     $ev5C.bInactive -eq $true -and $ev5C.tokenNull -eq $true -and `
+     $ev5C.ownerNull -eq $true -and $ev5C.aInactive -eq $true -and `
+     $ev5C.held -eq $false -and $ev5C.stopDelta -eq 1 -and `
+     $ev5C.releaseDelta -eq 0 -and $ev5C.acquireDelta -eq 0) `
+    ($(if ($ev5C) { $ev5C | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "B5-D finish with owner!=token: owner preserved, zero release" `
+    ($ev5D -and $ev5D.ok -eq $true -and $ev5D.bInactive -eq $true -and `
+     $ev5D.tokenNull -eq $true -and $ev5D.ownerPreserved -eq $true -and `
+     $ev5D.aInactive -eq $true -and $ev5D.stopDelta -eq 1 -and $ev5D.releaseDelta -eq 0) `
+    ($(if ($ev5D) { $ev5D | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "session completed: b5-done reported, no fatal" `
+    ($evDone -and -not $evFatal) `
+    ("done=" + $(if ($evDone) { "yes" } else { "missing" }) +
+     " fatal=" + $(if ($evFatal) { ($evFatal | ConvertTo-Json -Compress) } else { "none" }))
+}
+elseif ($isB4) {
   Check "B4-P1 real preemption: A terminates, one ack, zero voluntary, B gets E+1" `
     ($ev4P1 -and $ev4P1.ok -eq $true -and $ev4P1.tokenEnded -eq $true -and `
      $ev4P1.ackCaptured -eq $true -and $ev4P1.tokenNull -eq $true -and `
@@ -385,13 +418,14 @@ $profileEdge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" |
                  Where-Object { $_.CommandLine -like '*ClipRead\EdgeProfile*' }).Count
 Check "cleanup: no residual profile Edge processes" ($profileEdge -eq 0) "profileEdge=$profileEdge"
 
-# Host-side secondary evidence:
-#   B2: reconnect closes the holder socket -> LEASE_REVOKE disconnected.
-#   B3: timely-off releases the held lease -> LEASE_REVOKE voluntary.
+# Host-side secondary evidence.
 $hostLog = Join-Path $outDir "host.log"
 if (Test-Path $hostLog) {
   $logLines = @(Get-Content $hostLog -Encoding UTF8)
-  if ($isB4) {
+  if ($isB5) {
+    $volRevoke = @($logLines | Where-Object { $_ -match 'LEASE_REVOKE .*reason=voluntary$' }).Count
+    Check "host log: ownership Stop released the lease" ($volRevoke -ge 1) "LEASE_REVOKE voluntary=$volRevoke"
+  } elseif ($isB4) {
     $preempt = @($logLines | Where-Object { $_ -match 'LEASE_PREEMPT ' }).Count
     $grants = @($logLines | Where-Object { $_ -match 'LEASE_GRANT ' }).Count
     Check "host log: preemption and handover recorded" ($preempt -ge 1 -and $grants -ge 2) `
@@ -413,7 +447,7 @@ $overall = if ($pass -eq $total -and $hostExitConfirmed -and $exitCode -eq 0) { 
 $records = @()
 foreach ($rec in @($evBoot, $evStartClick, $evStartFail, $evA, $evB, $evC, $evD,
                   $evP, $evR, $evS, $ev4P1, $ev4P2, $ev4P3, $ev4P4, $ev4P5, $ev4P6, $ev4P7,
-                  $evDone, $evFatal)) {
+                  $ev5A, $ev5B, $ev5C, $ev5D, $evDone, $evFatal)) {
   if ($rec) { $records += $rec }
 }
 
