@@ -272,6 +272,7 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
         r.set("autoImport", mj::Value::makeBool(cfg.autoImport));       // 自动导入开关（默认 true）
         r.set("stripMarkdown", mj::Value::makeBool(cfg.stripMarkdown)); // Markdown 符号过滤（默认 false）
         r.set("stripUrls", mj::Value::makeBool(cfg.stripUrls));         // URL 过滤（默认 false）
+        r.set("autoLock", mj::Value::makeBool(cfg.autoLock));           // 读完当前段再接收（默认 false）
         resp.set("result", r);
         return resp;
     }
@@ -280,7 +281,8 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
         const mj::Value* p = req.find("params");
         if (!p) return rpcError(idv, -32602, "params required");
         AppConfig cfg;
-        configLoad(cfg);
+        const bool cfgLoaded = configLoad(cfg);         // 失败时不推断旧状态
+        const bool autoImportBefore = cfg.autoImport;   // testMode 诊断：切换时点
         cfg.voiceURI = p->getString("voiceURI", cfg.voiceURI);
         double rate = p->getNumber("rate", cfg.rate);
         if (rate >= 0.5 && rate <= 2.0) cfg.rate = rate;   // 合理范围钳制
@@ -315,8 +317,18 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
             if (sm && sm->type == mj::Value::Bool) cfg.stripMarkdown = sm->boolean;
             const mj::Value* su = p->find("stripUrls");
             if (su && su->type == mj::Value::Bool) cfg.stripUrls = su->boolean;
+            const mj::Value* al = p->find("autoLock");
+            if (al && al->type == mj::Value::Bool) cfg.autoLock = al->boolean;
         }
         bool ok = configSave(cfg);
+        const DWORD configTick = (ok && g_app.testMode) ? GetTickCount() : 0;
+        if (ok && cfgLoaded && g_app.testMode && cfg.autoImport != autoImportBefore) {
+            // 仅 testMode：记录 autoImport 实际保存成功后的切换时点（与
+            // CLIP_MSG.message_time / process_tick 同一 GetTickCount 时钟域）
+            serverLog(std::string("CLIP_CONFIG autoImport=") +
+                      (cfg.autoImport ? "1" : "0") +
+                      " tick=" + std::to_string(configTick));
+        }
         mj::Value r = mj::Value::makeObject();
         r.set("ok", mj::Value::makeBool(ok));
         resp.set("result", r);

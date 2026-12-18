@@ -14,6 +14,10 @@
     connected: false,
     text: "",
     readerState: "idle",       // idle | playing | paused | error
+    // C 批：Reader 故障运行态（独立于 taskToken / AutoLock；仅停止失败时进入）
+    readerFault: null,         // null | { where, message, taskId, phase, readerStateAtFault, recoveryAttempts, at }
+    lastReaderStopError: null, // 仅诊断：最近一次 Reader 停止异常快照
+    readerFaultDiscardCount: 0,// 仅诊断：故障期间被丢弃的自动广播数
     errorKey: "",            // 错误文案 key（渲染经 t()，语言切换后自动跟随）
     errorArg: "",
     sentenceIndex: 0,
@@ -60,6 +64,9 @@
     // Stage 2.x 增强：autoLock 开关（读完当前段再接收），bool 默认 false；
     // 朗读期间忽略新剪裁内容，不排队、不覆盖，当前段结束或主动停止后解锁。
     autoLock: false,
+    // C 批 AutoLock 诊断（仅内部/测试；不持久化、不进 RPC、不参与业务判断）
+    autoLockDiscardCount: 0,
+    autoLockLastDiscard: null, // null | { reason, phase, taskId }（丢弃瞬间快照）
     // ---- Stage 2.3 §6：TTS Owner Lease（Host 权威，页面仅缓存）----
     // ---- Stage 2.3 §9.1 通道 A：连接三态（rpc.js 是状态所有者）----
     connState: "disconnected",  // ClipRPC.State 原值：disconnected/connecting/connected
@@ -76,12 +83,13 @@
     leaseRequestToken: null  // 在途 Lease 申请的任务归属记录
   };
 
-  // Stage 2.x：主窗口三开关的用户操作标记（仅运行时，不进配置）——用户在
+  // Stage 2.x：主窗口四开关的用户操作标记（仅运行时，不进配置）——用户在
   // config.get 返回前已切换的字段，异步恢复时不得用旧值覆盖（防竞态回滚）。
   var textOptionTouched = {
     autoImport: false,
     stripMarkdown: false,
-    stripUrls: false
+    stripUrls: false,
+    autoLock: false
   };
 
   // ---------------------------------------------------------------
@@ -121,6 +129,7 @@
       impNoConn: "导入失败：未连接 Host",
       // 2026-12 需求：输入规模状态栏（字符计数 / 朗读时长预估 / 超限提示）
       impTooLong: "文本过长，未导入",
+      impReaderFault: "朗读器未就绪，未导入",
       countFmt: "{0} / {1} 字符",
       eta: "约 {0} 分钟",
       etaHint: "预计朗读时间仅供参考，实际取决于语音和语速。",
@@ -143,6 +152,8 @@
       stripMarkdownNote: "移除 Markdown 标记（标题、强调、链接语法等），保留文字。",
       stripUrlsLabel: "过滤 URL",
       stripUrlsNote: "删除 http(s):// 与 www. 开头的网址，保留周围正文与标点。",
+      autoLockLabel: "读完当前段再接收",
+      autoLockNote: "朗读或暂停期间，新复制的剪贴板内容不会替换当前文本；手动导入、粘贴、拖放不受影响。",
       basicCleanNote: "基础字符净化始终开启（BOM、零宽字符、控制字符）。",
       save: "保存",
       cancel: "取消",
@@ -184,6 +195,7 @@
       impBusy: "Clipboard busy — try again",
       impTruncated: "Text too long — imported truncated ({n} chars)",
       impNoConn: "Import failed: not connected to Host",
+      impReaderFault: "Reader unavailable. Text was not imported.",
       // 2026-12 input-scale status bar (char count / ETA / over-limit)
       impTooLong: "Text too long — not imported",
       countFmt: "{0} / {1} chars",
@@ -208,6 +220,8 @@
       stripMarkdownNote: "Remove Markdown markers (headings, emphasis, link syntax) while keeping the text.",
       stripUrlsLabel: "Filter URLs",
       stripUrlsNote: "Remove http(s):// and www. URLs while keeping surrounding text and punctuation.",
+      autoLockLabel: "Finish current passage first",
+      autoLockNote: "While reading or paused, newly copied clipboard text won't replace the current text. Manual import, paste, and drop still work.",
       basicCleanNote: "Basic character cleanup is always on (BOM, zero-width characters, control characters).",
       save: "Save",
       cancel: "Cancel",
@@ -445,7 +459,7 @@
       '      <div id="inputOver" class="input-over"></div>' +
       '      <div id="inputHint" class="input-hint"></div>' +
       '    </div>' +
-      // Stage 2.x：主窗口「文本自动处理」三开关平铺（自动导入 / Markdown / URL）
+      // Stage 2.x：主窗口「文本自动处理」四开关平铺（自动导入 / Markdown / URL / autoLock）
       '    <div id="textAuto" class="text-auto">' +
       '      <div class="text-auto-title">' + t("textAutoTitle") + '</div>' +
       '      <div class="text-auto-options">' +
@@ -460,6 +474,10 @@
       '        <label class="text-auto-switch" for="chkStripUrls" title="' + esc(t("stripUrlsNote")) + '">' +
       '          <input id="chkStripUrls" class="settings-switch" type="checkbox" data-textopt="stripUrls">' +
       '          <span>' + t("stripUrlsLabel") + '</span>' +
+      '        </label>' +
+      '        <label class="text-auto-switch" for="chkAutoLock" title="' + esc(t("autoLockNote")) + '">' +
+      '          <input id="chkAutoLock" class="settings-switch" type="checkbox" data-textopt="autoLock">' +
+      '          <span>' + t("autoLockLabel") + '</span>' +
       '        </label>' +
       '      </div>' +
       '      <p class="settings-note">' + t("basicCleanNote") + '</p>' +
@@ -563,13 +581,15 @@
       if (reqText.value !== want) reqText.value = want;
     }
 
-    // 主窗口「文本自动处理」三开关：以 state 为唯一显示来源（严格恢复值）
+    // 主窗口「文本自动处理」四开关：以 state 为唯一显示来源（严格恢复值）
     var autoEl = document.getElementById("inpAutoImport");
     if (autoEl) autoEl.checked = state.autoImport === true;
     var mdEl = document.getElementById("chkStripMarkdown");
     if (mdEl) mdEl.checked = state.stripMarkdown === true;
     var urlEl = document.getElementById("chkStripUrls");
     if (urlEl) urlEl.checked = state.stripUrls === true;
+    var lockEl = document.getElementById("chkAutoLock");
+    if (lockEl) lockEl.checked = state.autoLock === true;
 
     renderImportFeedback();
     updateInputStatus();
@@ -784,6 +804,7 @@
     if (raw === "被占用，请重试" || raw === "剪贴板被占用") return ["impBusy", null];
     if (raw === "导入失败：未连接 Host") return ["impNoConn", null];
     if (raw === "文本过长，未导入") return ["impTooLong", null];
+    if (raw === "朗读器未就绪，未导入") return ["impReaderFault", null];
     return null;
   }
 
@@ -1017,7 +1038,7 @@
     if (state.currentTaskToken)
       finishReadTask(state.currentTaskToken, "lease-lost");   // ③ 失效 + 按原因停 Reader
     else if (wasSpeaking)
-      reader.stop();                  //    无 token 兜底（保持原「朗读中才 stop」行为）
+      safeReaderStop("loseLease:no-task");   // 无 token 兜底（失败只登记故障）
     state.leaseOwnerToken = null;     // ④ 出口保证：Lease 整体丢失出口无条件清零归属
                                       //    （owner≠current token 的陈旧归属也不残留）
     if (wasSpeaking) {                // ⑤ 反馈必须在 finish 之后：finish 的 stop 会发
@@ -1056,6 +1077,196 @@
     var t = state.currentTaskToken;
     return state.autoLock === true && !!t && t.active === true &&
       (t.phase === "pending" || t.phase === "playing" || t.phase === "paused");
+  }
+
+  // ---------------------------------------------------------------
+  // C 批：自动广播丢弃门 / Reader 故障态 / 替换事务
+  // ---------------------------------------------------------------
+
+  // 起播共享守卫（startRead 与替换事务共用；顺序固定）
+  function readStartBlocked() {
+    if (state.readerFault) return "reader-fault";
+    if (!state.text) return "empty-text";
+    if (textOverLimit()) return "over-limit";
+    if (window.speechSynthesis && !state.voices.length) return "no-voices";
+    return "";
+  }
+
+  // 自动交付统一丢弃门（manualRid 豁免）；故障门优先于 AutoLock 门。
+  // 返回 true = 已完全丢弃（无任何业务状态变更；lastEventSeq 已由调用方推进）。
+  function discardLockedAutoDelivery(manualRid) {
+    if (manualRid !== null) return false;
+    if (state.readerFault) {
+      state.readerFaultDiscardCount += 1;
+      return true;
+    }
+    if (!isAutoLocked()) return false;
+    var t = state.currentTaskToken;
+    state.autoLockDiscardCount += 1;
+    state.autoLockLastDiscard = {
+      reason: "autoLock",
+      phase: t ? t.phase : null,
+      taskId: t ? t.id : 0
+    };
+    return true;
+  }
+
+  // 只登记故障：不碰 token、不碰 Lease、不调用 finishReadTask（终止由调用栈负责）
+  function enterReaderFault(where, err) {
+    var tok = state.currentTaskToken;
+    var msg = String((err && err.message) || err || "");
+    state.lastReaderStopError = {
+      where: where, message: msg,
+      taskId: tok ? tok.id : 0, at: Date.now()
+    };
+    if (!state.readerFault) {
+      state.readerFault = {
+        where: where, message: msg,
+        taskId: tok ? tok.id : 0,
+        phase: tok ? tok.phase : null,
+        readerStateAtFault: state.readerState,
+        recoveryAttempts: 0, at: Date.now()
+      };
+    } else {
+      state.readerFault.recoveryAttempts += 1;
+      state.readerFault.where = where;
+      state.readerFault.message = msg;
+    }
+    updateView();
+  }
+
+  // 停止并确认 IDLE：仅此函数负责 stop 的异常判定（返回 true/false）
+  function safeReaderStop(where) {
+    try {
+      reader.stop();
+    } catch (e) {
+      if (state.readerState !== "idle") {
+        enterReaderFault(where, e);
+        return false;
+      }
+      state.lastReaderStopError = {
+        where: where, message: String((e && e.message) || e || ""),
+        taskId: state.currentTaskToken ? state.currentTaskToken.id : 0, at: Date.now()
+      };
+      return true;                       // 实际已 idle：记录诊断，不进入故障
+    }
+    if (state.readerState !== "idle") {
+      enterReaderFault(where, "state-not-idle:" + state.readerState);
+      return false;
+    }
+    return true;
+  }
+
+  // 显式恢复唯一出口（仅用户动作调用；自动广播/重连/voices 不触发）
+  function ensureReaderHealthy() {
+    if (!state.readerFault) return true;
+    if (!safeReaderStop("recovery")) return false;
+    state.readerFault = null;
+    if (state.errorKey === "errSpeechDown") {   // 恢复后清除故障提示，不残留错误
+      state.errorKey = "";
+      state.errorArg = "";
+    }
+    return true;
+  }
+
+  // acquire 成功后注入文本；失败不得继续 play（内部 stop 的异常只在此处理一次）
+  function prepareReaderText(text, myToken) {
+    try {
+      reader.setText(text);
+    } catch (e) {
+      if (state.readerState !== "idle") {
+        enterReaderFault("setText", e);
+        finishReadTask(myToken, "reader-fault");
+      } else {
+        state.lastReaderStopError = {
+          where: "setText", message: String((e && e.message) || e || ""),
+          taskId: myToken ? myToken.id : 0, at: Date.now()
+        };
+        finishReadTask(myToken, "start-failed");
+      }
+      return false;
+    }
+    if (state.readerState !== "idle") {
+      enterReaderFault("setText", "state-not-idle:" + state.readerState);
+      finishReadTask(myToken, "reader-fault");
+      return false;
+    }
+    return true;
+  }
+
+  // 起播；play 抛异常/非 idle → 故障 + 终止 B；返回 false 的既有 ERROR 回调路径不变
+  function startReaderPlay(myToken) {
+    try {
+      reader.play(undefined, { ownerToken: myToken });
+      return true;
+    } catch (e) {
+      if (state.readerState !== "idle") {
+        enterReaderFault("play", e);
+        finishReadTask(myToken, "reader-fault");
+      } else {
+        state.lastReaderStopError = {
+          where: "play", message: String((e && e.message) || e || ""),
+          taskId: myToken ? myToken.id : 0, at: Date.now()
+        };
+        finishReadTask(myToken, "start-failed");
+      }
+      return false;
+    }
+  }
+
+  // A→B 交接失败时，仅清理确实属于 A 的 Lease 归属（不碰他人归属）
+  function releasePrevOnHandoverFailure(prev) {
+    if (!prev) return;
+    if (state.leaseRequestToken === prev) state.leaseRequestToken = null;
+    if (state.leaseOwnerToken === prev) {
+      state.leaseOwnerToken = null;
+      releaseIfHeld();                   // held=false → 早退零 RPC（与 finish 规则 4 同构）
+    }
+  }
+
+  // 文本替换事务：Path A（可建 B）/ Path B（不能建 B）/ 不自动起播（paste/drop、timely 关）
+  function applyTextReplacement(text, source) {
+    if (!text) return;                                   // 无效替换（兜底）
+    if (charCount(text) > limitChars()) return;          // 无效替换（兜底）
+    var cur = state.currentTaskToken;
+    var replaceReason = (source === "clipboard-auto") ? "auto-replace" : "manual-replace";
+    state.text = text;
+    state.textRevision += 1;
+    state.overLimitChars = 0;
+    var canAutoStart = (source === "clipboard-auto" || source === "manual-import") &&
+      state.timelyVoice === true;
+    if (canAutoStart) {
+      // 新文本取代旧补读意图（与原自动交付路径一致）
+      state.pendingRead = null;
+      state.leasePending = false;
+    }
+    if (!canAutoStart) {
+      // Paste/Drop 或及时语音关：终止旧任务、不自动起播、清除自动路径意图
+      if (cur) finishReadTask(cur, replaceReason);
+      else safeReaderStop("replace:no-task");
+      state.pendingRead = null;
+      state.leasePending = false;
+      state.pendingStart = null;
+      updateView();
+      return;
+    }
+    var blocked = readStartBlocked();
+    if (blocked === "no-voices") {
+      // Path B：先终止 A（finish 规则 5 会清 auto pendingStart），再挂新起播意图
+      if (cur) finishReadTask(cur, replaceReason);
+      else safeReaderStop("replace:no-task");
+      startRead("auto", source);
+      updateView();
+      return;
+    }
+    if (blocked) {
+      // reader-fault / empty-text / over-limit：调用方已做健康与有效性校验；
+      // 到这里属于防御分支——不写任务，保持现状
+      updateView();
+      return;
+    }
+    startRead("auto", source);                           // Path A：冻结交接顺序
+    updateView();
   }
 
   // Reader meta.reason → 终止原因（§3.1 枚举）；未识别 reason 按状态兜底
@@ -1116,7 +1327,8 @@
       state.leaseOwnerToken = null;                         //    先清归属——Q5 裁定：
       releaseIfHeld();                                      //    归属清理与 RPC 解耦；held=false
     }                                                       //    时早退零 RPC，也不残留陈旧归属
-    if (FINISH_NEEDS_STOP[reason]) reader.stop();           // 6. 由原因决定（null-owner IDLE → 被动同步）
+    if (FINISH_NEEDS_STOP[reason])
+      safeReaderStop("finish:" + reason);                   // 6. 由原因决定（失败只登记故障，不递归终止）
     return true;
   }
 
@@ -1125,9 +1337,8 @@
   // 经 refreshVoices 按当前语言+锁定音色解析再起播（绝不用浏览器默认语音）
   // Stage 2.3 §6.3：起播前必须取得 Lease（manual=抢占 / auto=被拒挂 pending）
   function startRead(kind, origin) {
-    if (!state.text) return;
-    if (textOverLimit()) return;   // 文本自身超限（降限场景）→ 保留但不起播（§2.5）
-    if (window.speechSynthesis && !state.voices.length) {
+    var blocked = readStartBlocked();   // C 批：共享守卫（reader-fault 优先）
+    if (blocked === "no-voices") {
       // 第二批 A 已知边界：语音清单等待阶段仅挂 pendingStart，尚不建任务
       // token → 该阶段没有 AutoLock 锁定语义、不占 Lease、不参与交接；消费
       // pendingStart 时（refreshVoices）才创建 token。pendingStart 的 token
@@ -1136,6 +1347,7 @@
       showVoiceHint("hintVoicesPending", "list");
       return;
     }
+    if (blocked) return;                // reader-fault / empty-text / over-limit
     var myIntent = ++state.readIntent;
     var myStop = state.readStopGen;
     // ---- 第二批 A §2.3 交接顺序：先建 B → 指向 B → 失效 A → 作废 A 异步
@@ -1151,7 +1363,14 @@
     // Reader、不触碰 Lease：其同步 IDLE 回调 ownerToken=null → 应用层被动分支
     // 仅同步 UI（不终止 B、不释放 Lease）；Lease 释放只发生在 finishReadTask
     // 且 leaseOwnerToken===token 时，而 A 已失效 → 任何路径都放不了约
-    if (prevToken) reader.stop();
+    if (prevToken && !safeReaderStop("startRead:prev")) {
+      // C 批：A 的 Reader 未能确认停止 → 不申请 B 的 Lease、不 play B；
+      // 终止 B 一次（reader-fault 不在 NEEDS_STOP，不会二次 stop），
+      // 只清理确认属于 A 的 Lease 归属，进入故障门控。
+      finishReadTask(myToken, "reader-fault");
+      releasePrevOnHandoverFailure(prevToken);
+      return;
+    }
     if (prevToken && state.leaseHeld && state.leaseOwnerToken === prevToken) {
       state.leaseOwnerToken = myToken;    // 同会话 Lease 归属随任务移交（幂等命中由下方响应确认）
     }
@@ -1212,7 +1431,13 @@
       state.leaseHeld = false;
       state.leasePending = false;
       state.leaseOwnerToken = myToken;
-      reader.setText(state.text);      // §8.2：Read 前取最新权威文本（编辑在此收敛）
+      if (!prepareReaderText(state.text, myToken)) {
+        // setText 失败：不得继续 play。prepare 已按实际状态终止 token；
+        // 本次 acquire 已获授但尚未标记 held → 补一次归还，避免 Host 侧泄漏。
+        state.leaseHeld = true;
+        releaseIfHeld();
+        return;
+      }
       if (!reader.sentences.length) {
         state.leaseHeld = true;
         releaseIfHeld();               // 空句子（纯空白）→ 不占约
@@ -1220,7 +1445,7 @@
         return;
       }
       state.leaseHeld = true;
-      reader.play(undefined, { ownerToken: myToken });   // E1：产品路径携带 ownerToken
+      startReaderPlay(myToken);         // C 批：play 异常/非 idle → 故障 + 终止 B
     });
   }
 
@@ -1365,6 +1590,12 @@
   function onAction(action) {
     if (action === "play") {
       if (!state.text || textOverLimit()) return;   // 空文本 / 文本超限 → 不起播
+      if (!ensureReaderHealthy()) {                 // C 批：故障未恢复 → 不起播
+        state.errorKey = "errSpeechDown";
+        state.errorArg = "";
+        updateView();
+        return;
+      }
       state.pendingRead = null;   // 手动朗读覆盖补读语义（§4.1-4）：文本已被读，旧 pending 作废
       state.leasePending = false;
       startRead("manual");
@@ -1373,6 +1604,11 @@
     } else if (action === "resume") {
       reader.resume();
     } else if (action === "stop") {
+      if (state.readerFault && !ensureReaderHealthy()) {
+        // C 批：故障未解除前不伪装停止成功；再次点击 Stop 仍是恢复尝试
+        updateView();
+        return;
+      }
       state.readStopGen++;        // 作废在途 acquire（§6.3：Stop → 取消 pending + 归还 Lease）
       // 第二批 B（Q1/Q2，D2 裁定无条件清理）：Stop 是「停止朗读 + 取消待启动」的
       // 语义入口——pendingRead / leasePending / pendingStart（含 "manual"，修复
@@ -1383,7 +1619,7 @@
       // 第二批 A：终止走唯一入口（按 leaseOwnerToken 归属释放 + 按原因停 Reader），
       // 不依赖 Reader 的 IDLE 回调完成应用层终止
       if (state.currentTaskToken) finishReadTask(state.currentTaskToken, "manual-stop");
-      else reader.stop();         // 无 token 兜底（防御）
+      else safeReaderStop("stop:no-task");   // 无 token 兜底（失败只登记故障）
     } else if (action === "import") {
       triggerImport();
     } else if (action === "uilang") {
@@ -1597,7 +1833,14 @@
   // 选区替换管线——统一入口净化（candidate 合成与阶段三检查都在入口内，D29）
   // → 程序写入 + 恢复光标 → 显式调用与 input 同一的 commitText（同一实现）
   // ---------------------------------------------------------------
-  function insertFromIncoming(ta, raw) {
+  function insertFromIncoming(ta, raw, source) {
+    // C 批：Reader 故障未恢复前不得改写文本（避免“新文本 + 旧朗读”）
+    if (!ensureReaderHealthy()) {
+      state.errorKey = "errSpeechDown";
+      state.errorArg = "";
+      updateView();
+      return { ok: false, reason: "reader-fault" };
+    }
     var prefix = ta.value.slice(0, ta.selectionStart);
     var suffix = ta.value.slice(ta.selectionEnd);
     var r = processIncomingText(raw, {
@@ -1613,10 +1856,13 @@
       }
       return r;
     }
+    // 无意义替换：净化结果与当前权威文本相同 → 不改文本、不终止任务、不 stop
+    if (r.candidate === state.text) return r;
     ta.value = r.candidate;                 // 按选区替换写入（D26，非追加）
     // 光标落在净化后插入文本之后（selectionStart 与 slice 同为 UTF-16 下标）
     ta.selectionStart = ta.selectionEnd = prefix.length + r.text.length;
-    commitText(r.candidate);                // 与 input 事件同一状态同步函数
+    // C 批：写入成功后走替换事务（Q1：终止旧任务 + stop，不自动起播）
+    applyTextReplacement(r.candidate, source || "manual-paste");
     return r;
   }
 
@@ -1628,7 +1874,7 @@
     if (!ta || ta.id !== "requestText") return;
     e.preventDefault();                     // 方案 A：恒拦截（D19）
     var pasted = (e.clipboardData && e.clipboardData.getData("text/plain")) || "";
-    insertFromIncoming(ta, pasted);
+    insertFromIncoming(ta, pasted, "manual-paste");
   });
 
   // Stage 2+ §6.2 Drop（D14/D27）：dragover 不 preventDefault 则浏览器不触发
@@ -1659,17 +1905,18 @@
     if (dropHasFiles(dt)) return;
     var dropped = (dt && dt.getData("text/plain")) || "";
     if (dropped === "") return;             // 分支3：无文件且无文本 → 拒绝
-    insertFromIncoming(ta, dropped);         // 分支2：同 paste 管线（D26 选区替换）
+    insertFromIncoming(ta, dropped, "manual-drop");   // 分支2：同 paste 管线（D26 选区替换）
   });
 
   document.addEventListener("change", function (e) {
     var t = e.target;
     if (!t) return;
 
-    // Stage 2.x：主窗口「文本自动处理」三开关（独立持久化，合并式只写本字段；
+    // Stage 2.x：主窗口「文本自动处理」四开关（独立持久化，合并式只写本字段；
     // 切换只影响之后的输入，不改写已在编辑框/朗读中的当前文本）
     var optKey = t.getAttribute ? t.getAttribute("data-textopt") : null;
-    if (optKey === "autoImport" || optKey === "stripMarkdown" || optKey === "stripUrls") {
+    if (optKey === "autoImport" || optKey === "stripMarkdown" ||
+        optKey === "stripUrls" || optKey === "autoLock") {
       textOptionTouched[optKey] = true;   // 防 config.get 迟到响应覆盖用户刚做的选择
       state[optKey] = (t.checked === true);
       saveTextOption(optKey, state[optKey]);
@@ -1693,7 +1940,7 @@
         // ② 再做自动路径清理（token 情形由 finish 规则5 承担，此处覆盖无 token
         // 情形，幂等）；state.autoLock 全程不碰（裁定：不修改 autoLock）。
         if (state.currentTaskToken) finishReadTask(state.currentTaskToken, "timely-off");
-        else reader.stop();        // 无 token 兜底
+        else safeReaderStop("timely-off:no-task");   // 无 token 兜底（失败只登记故障）
         state.readStopGen++;
         state.pendingRead = null;
         state.leasePending = false;
@@ -1750,7 +1997,7 @@
           finishReadTask(state.currentTaskToken, "disconnect");   // ① 先失效 token
         state.readStopGen++;         // ② 作废在途 acquire（L324 顺序）
         if (!hadTask)
-          reader.stop();             // ③ 仅无任务时兜底停——与①按入口状态互斥，单次 stop
+          safeReaderStop("disconnect:no-task");   // ③ 仅无任务时兜底停（失败只登记故障）
         state.leaseOwnerToken = null; // ④ 出口保证：归属无条件清零（含无 token 情形）
         // B6/G1：断连结束本次连接生命周期——auto 起播意图不得跨重连存活；
         // manual 为用户显式意图，暂保留（B6 裁定）。
@@ -1806,6 +2053,9 @@
             state.stripMarkdown = !!(cfg && cfg.stripMarkdown === true);
           if (!textOptionTouched.stripUrls)
             state.stripUrls = !!(cfg && cfg.stripUrls === true);
+          // Stage 2.x autoLock：严格恢复——仅字面 true 开启；缺失/类型不符/失败 → false
+          if (!textOptionTouched.autoLock)
+            state.autoLock = !!(cfg && cfg.autoLock === true);
         }).catch(function () {}).then(function () {
           // 无论成败都标记配置已加载，解锁语言推导（E7：失败则按默认中文）
           state.configLoaded = true;
@@ -1826,6 +2076,12 @@
     // 产品页经 index.html 加载链必有 import.js，产品路径不走该分支。
     ClipRPC.on("clipboard.changed", function (data, seq) {
       if (typeof seq === "number" && seq > state.lastEventSeq) state.lastEventSeq = seq;
+      // C 批：manualRid 必须先于丢弃门与 tooLong 计算（手动定向交付豁免锁）
+      var manualRid = (data && imp && typeof data.requestId === "number")
+        ? data.requestId : null;
+      // C1：自动交付统一丢弃门——故障优先，其次 AutoLock；先于 tooLong/净化，
+      // 覆盖正常广播、超长、重复文本与 sync 补发（不可恢复丢弃，序号已推进）
+      if (discardLockedAutoDelivery(manualRid)) return;
       // 超限拒绝（自动导入路径，2026-12 需求）：只记被拒规模，不碰文本——
       // 状态栏转超限态，原 state.text 保留（Host 侧已按配置上限拒绝正文）
       if (data && data.tooLong) {
@@ -1834,10 +2090,15 @@
         return;
       }
       if (!data || typeof data.text !== "string" || data.text === "") return;
+      // C 批手动定向交付：Reader 故障未恢复前不写文本，按 reader-fault 结束请求
+      if (manualRid !== null && !ensureReaderHealthy()) {
+        imp.onResponse(manualRid, { ok: false, reason: "reader-fault" });
+        updateView();
+        return;
+      }
       // Stage 2+ §6.2：定向交付（带 requestId）与自动广播（无 requestId）都在
       // 内容比较/记账之前汇合于统一入口净化；比较与记账一律按净化后（D13）。
       // 失败路径：手动 → imp.onResponse 结束 requestId（D18）；广播 → 不写反馈行。
-      var manualRid = (imp && typeof data.requestId === "number") ? data.requestId : null;
       var r = processIncomingText(data.text, {
         stripMarkdown: state.stripMarkdown, stripUrls: state.stripUrls,
         prefix: "", suffix: ""
@@ -1847,7 +2108,6 @@
         return;
       }
       var text = r.text;                   // 净化后文本（唯一交付值，显示==朗读）
-      var apply = true;
       if (manualRid !== null) {
         // 显式导入交付（定向、带 requestId）→ 导入状态机：请求关联、
         // importOrder 顺序、幂等记账（Stage 2.3 §4.2 裁定 3/4）。
@@ -1860,28 +2120,18 @@
           truncated: !!data.truncated
         }, state.text);
         if (!d || !d.accept) return;      // 防御：非本页 requestId / 重复交付
-        apply = !!d.apply;                // 内容相同 → 不增版本、不重复朗读
-      } else if (text === state.text) {
-        // 自动导入广播（无 requestId；Stage 1 路径 + 裁定 D 页面侧内容比较，
-        // D13：按净化后比较——原文 A≠B 但净化后相同 → 视为无变化不交付）。
-        // 不得走 imp.onDelivery——它按 requestId 记账，无请求的广播会被
-        // not-issued 拒绝，导致产品页（必加载 import.js）自动导入失效。
-        apply = false;
-      }
-      state.overLimitChars = 0;           // 正文交付到达 → 解除超限提示
-      if (apply) {
-        state.text = text;
-        state.textRevision++;             // §5.1：内容变化才递增
-        reader.setText(text);             // 内部 stop()：立即替换旧朗读任务（taskRev++）
-        state.sentenceCount = reader.sentences.length;
-        state.sentenceIndex = 0;
-        // §4：ON → 按 [AR] 自动朗读；OFF → 只更新文本框（默认关）
-        if (state.timelyVoice === true) {
-          state.pendingRead = null;       // 新 revision 取代旧 pending（只补读最新）
-          startRead("auto");
+        state.overLimitChars = 0;         // 正文交付到达 → 解除超限提示
+        if (!d.apply) {                   // 内容相同/迟到请求：只记账，不触碰任务
+          updateView();
+          return;
         }
+        applyTextReplacement(text, "manual-import");
+        return;
       }
-      updateView();                       // 反馈行/文本/句数一并刷新（含记账-only 交付）
+      // 自动广播：D13 按净化后比较；相同文本 → 不交付（不进 imp.onDelivery）
+      state.overLimitChars = 0;
+      if (text === state.text) { updateView(); return; }
+      applyTextReplacement(text, "clipboard-auto");
     });
 
     // lease.changed：与 clipboard.changed 共用 Host 单调事件序号（lastEventSeq
@@ -1907,7 +2157,7 @@
           if (state.currentTaskToken)
             finishReadTask(state.currentTaskToken, "lease-lost");   // ② 统一终止入口
           else
-            reader.stop();                        //    防御兜底（保持原无条件 stop 行为）
+            safeReaderStop("preempting:no-task"); //    防御兜底（失败只登记故障）
           state.leaseOwnerToken = null;           // ③ 出口保证：归属无条件清零（owner≠token
                                                   //    的陈旧归属也不残留）
           state.readStopGen++;                    // ④ 作废在途 acquire（不得再 adopted）

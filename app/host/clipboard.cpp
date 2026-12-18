@@ -93,18 +93,38 @@ bool clipboardReadText(std::string& outText, size_t maxBytes) {
 // ---------------------------------------------------------------------------
 // 剪贴板事件处理
 // ---------------------------------------------------------------------------
-static void handleClipboardUpdate() {
+static void handleClipboardUpdate(DWORD messageTime) {
     // Stage 2 autoImport gate（设计 §2.2，D3/D7）：先配置、后剪贴板。
     //   关闭 → 零剪贴板读取、零状态变更、零事件（隐私：不碰系统剪贴板）；
     //   文件级解析失败 → 单点 fail-closed（只收紧本路径；configLoad 返回
     //   语义与其调用方一律不变，D7 作用域限定）。
     // 配置现读在锁外做文件 I/O（与原上限判定同位）。
+    // testMode 诊断：记录消息入队时间、处理时点、处理时系统剪贴板序列与配置状态；
+    // 不记录正文/前缀，不改变生产路径。
     AppConfig limCfg;
-    if (!configLoad(limCfg)) {
+    bool cfgOk = configLoad(limCfg);
+    // 诊断时点：配置快照已取得、即将执行 autoImport gate。clipboard_seq 同点采集。
+    DWORD processTick = 0;
+    DWORD clipSeqAtProcess = 0;
+    if (g_app.testMode) {
+        processTick = GetTickCount();
+        clipSeqAtProcess = GetClipboardSequenceNumber();
+    }
+    if (g_app.testMode) {
+        serverLog(std::string("CLIP_MSG message_time=") + std::to_string(messageTime) +
+                  " process_tick=" + std::to_string(processTick) +
+                  " clipboard_seq_at_process=" + std::to_string(clipSeqAtProcess) +
+                  " autoImport=" + (cfgOk ? (limCfg.autoImport ? "1" : "0") : "err"));
+    }
+    if (!cfgOk) {
         serverLog("CLIP_UPDATE config-error gate=fail-closed");
+        if (g_app.testMode) serverLog("CLIP_RESULT result=config-error");
         return;
     }
-    if (!limCfg.autoImport) return;   // 关：等效无监听（D3 语义 gate）
+    if (!limCfg.autoImport) {
+        if (g_app.testMode) serverLog("CLIP_RESULT result=skip");
+        return;   // 关：等效无监听（D3 语义 gate）
+    }
 
     // autoImport 观测点（设计 §2.1.1）：gate 通过后、首次触碰剪贴板前计数；
     // 仅 testMode 写日志（产品模式零日志，验收 12）。
@@ -118,6 +138,7 @@ static void handleClipboardUpdate() {
     if (!clipboardReadText(text, 1024 * 1024)) {
         // 读取失败、被占用、非纯文本或外部清空：
         // 铁律：不动作，不清空已有阅读状态，不触发错误
+        if (g_app.testMode) serverLog("CLIP_RESULT result=read-fail autoImport=1");
         return;
     }
 
@@ -130,34 +151,44 @@ static void handleClipboardUpdate() {
     size_t chars = utf8Length(text);   // 码点数（超限判定与事件上报共用）
     // limCfg 已在 gate 处现读（含 maxInputChars 上限），此处复用
 
+    bool duplicate = false;
     {
         std::lock_guard<std::mutex> lk(g_app.clipMu);
         // 如果与前次完全相同，避免风暴中的重复广播
         if (g_app.clipHasText && g_app.clipText == text) {
-            return;
-        }
-        g_app.clipText = text;
-        g_app.clipHasText = true;
-        // Stage 2.3：事件序号统一进全局单调空间（页面 lastEventSeq 对账依赖单一
-        // 计数器）；clipSeq 仅作 sync 剪贴板预览序号，取值 ⊂ 全局事件序号。
-        seq = nextEventSeq();
-        g_app.clipSeq = seq;
-
-        // 单次输入上限（2026-12 需求，自动导入路径；2026-12 UI 整理后为可配置值）：
-        // 超限 → 只上报规模、不带正文；页面据此显示超限提示且不替换文本（绝不截断）。
-        if (chars > static_cast<size_t>(limCfg.maxInputChars)) {
-            tooLong = true;
-            serverLog("CLIP_UPDATE too-long chars=" + std::to_string(chars) +
-                      " limit=" + std::to_string(limCfg.maxInputChars) +
-                      " seq=" + std::to_string(seq));
+            duplicate = true;
         } else {
-            // 为 WS 广播安全准备数据（传输帧防御，见 kMaxBroadcastText）。
-            // 截断必须保持 UTF-8 序列完整：半个汉字会让浏览器以 1007 关闭连接
-            //（preview 同理——80 字节对中文几乎必然落在字符中间）。
-            textToSend = utf8SafeTruncate(text, kMaxBroadcastText);
-            isTruncated = (textToSend.size() != text.size());
-            preview = utf8SafeTruncate(text, 80);
+            g_app.clipText = text;
+            g_app.clipHasText = true;
+            // Stage 2.3：事件序号统一进全局单调空间（页面 lastEventSeq 对账依赖单一
+            // 计数器）；clipSeq 仅作 sync 剪贴板预览序号，取值 ⊂ 全局事件序号。
+            seq = nextEventSeq();
+            g_app.clipSeq = seq;
+
+            // 单次输入上限（2026-12 需求，自动导入路径；2026-12 UI 整理后为可配置值）：
+            // 超限 → 只上报规模、不带正文；页面据此显示超限提示且不替换文本（绝不截断）。
+            if (chars > static_cast<size_t>(limCfg.maxInputChars)) {
+                tooLong = true;
+                serverLog("CLIP_UPDATE too-long chars=" + std::to_string(chars) +
+                          " limit=" + std::to_string(limCfg.maxInputChars) +
+                          " seq=" + std::to_string(seq));
+            } else {
+                // 为 WS 广播安全准备数据（传输帧防御，见 kMaxBroadcastText）。
+                // 截断必须保持 UTF-8 序列完整：半个汉字会让浏览器以 1007 关闭连接
+                //（preview 同理——80 字节对中文几乎必然落在字符中间）。
+                textToSend = utf8SafeTruncate(text, kMaxBroadcastText);
+                isTruncated = (textToSend.size() != text.size());
+                preview = utf8SafeTruncate(text, 80);
+            }
         }
+    }
+    if (duplicate) {
+        if (g_app.testMode) serverLog("CLIP_RESULT result=duplicate autoImport=1");
+        return;
+    }
+    if (g_app.testMode) {
+        serverLog(std::string("CLIP_RESULT result=") + (tooLong ? "tooLong" : "read") +
+                  " autoImport=1 event_seq=" + std::to_string(seq));
     }
 
     // 推送事件 { event: "clipboard.changed", seq, data }
@@ -182,7 +213,7 @@ static void handleClipboardUpdate() {
 static LRESULT CALLBACK ClipWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CLIPBOARDUPDATE:
-            handleClipboardUpdate();
+            handleClipboardUpdate(static_cast<DWORD>(GetMessageTime()));
             return 0;
         case WM_DESTROY:
             RemoveClipboardFormatListener(hwnd);

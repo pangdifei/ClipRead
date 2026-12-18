@@ -26,6 +26,9 @@ struct AppConfig {
     // 基础字符净化固定开启，不提供配置字段。
     bool stripMarkdown = false;
     bool stripUrls = false;
+    // Stage 2.x autoLock（读完当前段再接收）：bool 默认 false；严格恢复——
+    // 仅字面 true 开启，缺失/类型不符/解析失败 → false。
+    bool autoLock = false;
     // 窗口位置（宿主启动/关闭时读写）
     bool hasWindow = false;
     int  winLeft   = 100;
