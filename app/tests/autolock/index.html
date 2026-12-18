@@ -1,11 +1,10 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ClipRead B1-B9 专项门禁骨架（smoke）</title>
-<!-- 骨架页：只验证产品链加载、Host 连接、证据上报与清理。
-     不包含任何 B1-B9 场景、不注入状态、不创建额外连接、不触发朗读。 -->
+<title>ClipRead B2 涓撻」闂ㄧ锛堟柇杩烇級</title>
+<!-- B2 only: A 鎸佺害鏂繛 / B 鏃犱换鍔℃畫鐣?owner / C owner鈮燾urrent / D denial-wait pendingRead銆?     鐪熷疄浜у搧閾?+ 鐪熷疄 WebSocket 閲嶈繛锛汢/C 鐨?owner 棰勭疆灞炰簬 L4 鐘舵€佹敞鍏ワ紝鎶ュ憡涓爣娉ㄣ€?-->
 <style nonce="__CLIPREAD_NONCE__">
   body { font-family:"Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#161619; color:#e8e8ea; }
   header { padding:12px 18px; background:#242429; border-bottom:1px solid #333; }
@@ -16,6 +15,10 @@
          white-space:pre-wrap; margin-top:8px; }
   .ok { color:#7ede8a; } .bad { color:#ff8f8f; } .dim { color:#8a8a92; } .warn { color:#ffd479; }
   #app { padding:12px 18px 24px; max-width:900px; }
+  #b2Bar { padding:12px 18px 0; }
+  #btnB2Start { font-size:15px; padding:10px 22px; background:#2f6fed; color:#fff;
+                border:0; border-radius:6px; cursor:pointer; }
+  #btnB2Start:disabled { background:#333; color:#777; }
 </style>
 <script nonce="__CLIPREAD_NONCE__">
 (function () {
@@ -39,7 +42,8 @@
   function report(scenario, fields) {
     var rec = { scenario: scenario, ev: "report", t: Date.now() };
     if (fields) for (var k in fields) rec[k] = fields[k];
-    log("dim", "[" + scenario + "] " + (fields ? JSON.stringify(fields) : ""));
+    log(fields && fields.ok === false ? "bad" : "dim",
+        "[" + scenario + "] " + (fields ? JSON.stringify(fields) : ""));
     if (window.ClipRPC) {
       try { ClipRPC.call("test.event", rec).catch(function () {}); } catch (e) {}
     }
@@ -49,7 +53,7 @@
   function finish() {
     if (!doneReported) {
       doneReported = true;
-      report("autolock-done", {});
+      report("b2-done", {});
     }
     if (window.ClipRPC) {
       try { ClipRPC.call("test.done", {}).catch(function () {}); } catch (e) {}
@@ -68,6 +72,7 @@
       })();
     });
   }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
   function inject(src, cb) {
     var s = document.createElement("script");
@@ -81,39 +86,290 @@
     document.head.appendChild(s);
   }
 
+  function st() { return window.__CLIPREAD_STATE__ || null; }
+  function rd() { return window.__CLIPREAD_READER__ || null; }
+  function task() { return window.__CLIPREAD_TASK__ || null; }
+  function speakCount() {
+    var r = rd();
+    return r && r.metrics ? r.metrics.speakCalls : 0;
+  }
+
+  // L5b/L5d instrumentation: installed before app.js so product calls are counted.
+  function installRpcInstrumentation() {
+    var b2 = {
+      acquire: 0, release: 0, sync: 0, stop: 0,
+      releaseCalls: [], connStates: []
+    };
+    window.__B2__ = b2;
+    var origCall = ClipRPC.call;
+    ClipRPC.call = function (method, params, timeoutMs) {
+      if (method === "lease.acquire") b2.acquire++;
+      else if (method === "lease.release") {
+        b2.release++;
+        b2.releaseCalls.push({ params: params || null });
+      } else if (method === "sync") b2.sync++;
+      return origCall.call(ClipRPC, method, params, timeoutMs);
+    };
+    ClipRPC.onStateChange(function (s) { b2.connStates.push(s); });
+  }
+
+  // L5a instrumentation: count product reader.stop calls after app construction.
+  function installReaderInstrumentation() {
+    var r = rd();
+    if (!r || typeof r.stop !== "function") return;
+    var origStop = r.stop;
+    r.stop = function () {
+      if (window.__B2__) window.__B2__.stop++;
+      return origStop.apply(r, arguments);
+    };
+  }
+
+  function snap() {
+    return {
+      stop: window.__B2__.stop,
+      release: window.__B2__.release,
+      acquire: window.__B2__.acquire,
+      speak: speakCount()
+    };
+  }
+  function diff(base) {
+    return {
+      stop: window.__B2__.stop - base.stop,
+      release: window.__B2__.release - base.release,
+      acquire: window.__B2__.acquire - base.acquire,
+      speak: speakCount() - base.speak
+    };
+  }
+
+  function wsUrl() { return "ws://" + location.host + "/ws?token=" + token; }
+
+  // Real connection rebuild: rpc.js detaches the old socket and emits CONNECTING
+  // then CONNECTED; app.js treats CONNECTING as wasConnected && !connected.
+  async function reconnect() {
+    var before = window.__B2__.connStates.length;
+    try { ClipRPC.connect(wsUrl()); } catch (e) { return false; }
+    var ok = await waitFor(function () {
+      var states = window.__B2__.connStates.slice(before);
+      return states.indexOf("connecting") >= 0 &&
+             ClipRPC.getState() === ClipRPC.State.CONNECTED;
+    }, 8000, 20);
+    await sleep(600);   // allow reconnect sync + no-auto-restore checks to settle
+    return ok;
+  }
+
+  // Minimal competing connection for denial-wait (B2-D).
+  function openConn(name) {
+    return new Promise(function (resolve, reject) {
+      var ws = new WebSocket(wsUrl());
+      var id = 0, pending = {};
+      var c = {
+        call: function (method, params, timeoutMs) {
+          return new Promise(function (rs, rj) {
+            if (ws.readyState !== WebSocket.OPEN) return rj(new Error(name + ": ws not open"));
+            var my = ++id;
+            var to = setTimeout(function () {
+              if (pending[my]) { delete pending[my]; rj(new Error(name + ": " + method + " timeout")); }
+            }, timeoutMs || 5000);
+            pending[my] = { rs: rs, rj: rj, to: to };
+            ws.send(JSON.stringify({ id: my, method: method, params: params || {} }));
+          });
+        },
+        close: function () { try { ws.close(); } catch (e) {} }
+      };
+      ws.onopen = function () { resolve(c); };
+      ws.onerror = function () { reject(new Error(name + ": ws error")); };
+      ws.onmessage = function (ev) {
+        var msg;
+        try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        if (msg.id === undefined || msg.id === null) return;
+        var p = pending[msg.id];
+        if (!p) return;
+        delete pending[msg.id];
+        clearTimeout(p.to);
+        if (msg.error) p.rj(new Error(msg.error.message || "rpc error"));
+        else p.rs(msg.result);
+      };
+    });
+  }
+
+  async function scenarioA() {
+    var s = st();
+    var t = s.currentTaskToken;
+    var base = snap();
+    var okc = await reconnect();
+    var d = diff(base);
+    var ok = !!(okc && t && t.active === false && s.currentTaskToken === null &&
+      s.leaseOwnerToken === null && s.leaseHeld === false &&
+      d.stop === 1 && d.release === 0 && d.acquire === 0 && d.speak === 0 &&
+      s.readerState === "idle" && s.pendingRead === null);
+    report("b2-a", {
+      ok: ok, connOk: okc, tokenNull: s.currentTaskToken === null,
+      tokenInactive: !!t && t.active === false, ownerNull: s.leaseOwnerToken === null,
+      held: s.leaseHeld === true, stopDelta: d.stop, releaseDelta: d.release,
+      acquireDelta: d.acquire, speakDelta: d.speak, readerState: s.readerState,
+      pendingRead: s.pendingRead ? true : false
+    });
+    return ok;
+  }
+
+  async function scenarioB() {
+    var s = st();
+    var ghost = task().createTaskToken("manual");
+    s.currentTaskToken = null;
+    s.leaseOwnerToken = ghost;
+    s.leaseHeld = true;
+    var base = snap();
+    var okc = await reconnect();
+    var d = diff(base);
+    var ok = !!(okc && s.currentTaskToken === null && s.leaseOwnerToken === null &&
+      s.leaseHeld === false && d.stop === 1 && d.release === 0 && d.acquire === 0);
+    report("b2-b", {
+      ok: ok, connOk: okc, ownerNull: s.leaseOwnerToken === null,
+      tokenNull: s.currentTaskToken === null, held: s.leaseHeld === true,
+      stopDelta: d.stop, releaseDelta: d.release, acquireDelta: d.acquire,
+      injectedOwner: true
+    });
+    return ok;
+  }
+
+  async function scenarioC() {
+    var s = st();
+    var A = task().createTaskToken("manual");
+    s.leaseHeld = true;
+    s.leaseOwnerToken = A;
+    var B = task().createTaskToken("manual");
+    s.currentTaskToken = B;
+    var base = snap();
+    var okc = await reconnect();
+    var d = diff(base);
+    var ok = !!(okc && B.active === false && s.currentTaskToken === null &&
+      s.leaseOwnerToken === null && d.stop === 1 && d.release === 0 && d.acquire === 0);
+    report("b2-c", {
+      ok: ok, connOk: okc, currentBNull: s.currentTaskToken === null,
+      bInactive: B.active === false, ownerNull: s.leaseOwnerToken === null,
+      stopDelta: d.stop, releaseDelta: d.release, acquireDelta: d.acquire,
+      injectedOwner: true
+    });
+    return ok;
+  }
+
+  async function scenarioD() {
+    var s = st();
+    var comp = null;
+    var grant = null;
+    try {
+      comp = await openConn("B2COMP");
+      grant = await comp.call("lease.acquire", { priority: "manual" });
+      s.pendingRead = null;
+      task().startRead("auto");
+      var got = await waitFor(function () {
+        return !!s.pendingRead && s.currentTaskToken === null;
+      }, 5000, 50);
+      var rev = s.pendingRead ? s.pendingRead.revision : null;
+      var base = snap();
+      var okc = await reconnect();
+      var d = diff(base);
+      var kept = !!(s.pendingRead && s.pendingRead.revision === rev);
+      var ok = !!(okc && got && kept && s.currentTaskToken === null &&
+        s.leaseOwnerToken === null && s.leaseHeld === false &&
+        d.stop === 1 && d.release === 0 && d.acquire === 0 && d.speak === 0);
+      report("b2-d", {
+        ok: ok, connOk: okc, denialReached: got, pendingReadKept: kept,
+        revisionSame: kept, tokenNull: s.currentTaskToken === null,
+        ownerNull: s.leaseOwnerToken === null, held: s.leaseHeld === true,
+        stopDelta: d.stop, releaseDelta: d.release, acquireDelta: d.acquire,
+        speakDelta: d.speak
+      });
+      return ok;
+    } finally {
+      if (comp && grant && grant.held === true) {
+        try { await comp.call("lease.release", { epoch: grant.epoch, reason: "voluntary" }); } catch (e) {}
+      }
+      if (comp) comp.close();
+      // Cleanup pendingRead after reporting (not part of D assertions).
+      try {
+        var stopEl = document.querySelector('[data-action="stop"]');
+        if (stopEl) stopEl.click();
+      } catch (e) {}
+    }
+  }
+
+  var running = false;
+  async function runB2() {
+    try {
+      var s = st();
+      s.text = "B2 disconnect scenario text. ";
+      s.textRevision = (s.textRevision || 0) + 1;
+      task().startRead("manual");
+      var playing = await waitFor(function () {
+        var t = s.currentTaskToken;
+        return !!t && t.phase === "playing" && s.leaseHeld === true &&
+               s.readerState === "playing";
+      }, 6000, 50);
+      if (!playing) {
+        report("b2-start-fail", {
+          currentToken: !!s.currentTaskToken, held: s.leaseHeld === true,
+          readerState: s.readerState, errorKey: s.errorKey || ""
+        });
+        finish();
+        return;
+      }
+      await scenarioA();
+      await scenarioB();
+      await scenarioC();
+      await scenarioD();
+    } catch (e) {
+      report("fatal", { message: String(e && e.message ? e.message : e) });
+    }
+    finish();
+  }
+
   function boot() {
     logEl = document.getElementById("log");
-    log("dim", "autolock skeleton: loading product chain");
+    log("dim", "B2 autolock gate: loading product chain");
 
     var link = document.createElement("link");
     link.rel = "stylesheet";
     link.href = "/css/app.css?token=" + token;
     document.head.appendChild(link);
 
-    // 产品加载顺序与 index.html 一致：rpc -> reader -> import -> normalize -> app
     inject("/js/rpc.js", function () {
+      installRpcInstrumentation();
       inject("/js/reader.js", function () {
         inject("/js/import.js", function () {
           inject("/js/normalize.js", function () {
             inject("/js/app.js", async function () {
+              installReaderInstrumentation();
               var connected = await waitFor(function () {
                 return window.ClipRPC && ClipRPC.getState() === ClipRPC.State.CONNECTED;
               }, 10000, 50);
-              var state = window.__CLIPREAD_STATE__ || null;
-              var reader = window.__CLIPREAD_READER__ || null;
+              var s = st();
+              var r = rd();
               report("autolock-boot", {
-                ok: !!(connected && state && reader),
+                ok: !!(connected && s && r),
                 connected: !!connected,
-                connState: state ? state.connState : null,
-                hasState: !!state,
-                hasReader: !!reader,
-                autoLock: state ? state.autoLock === true : null,
-                timelyVoice: state ? state.timelyVoice === true : null,
-                currentTaskToken: state && state.currentTaskToken ? true : false,
-                pendingRead: state && state.pendingRead ? true : false
+                connState: s ? s.connState : null,
+                hasState: !!s,
+                hasReader: !!r,
+                currentTaskToken: s && s.currentTaskToken ? true : false,
+                pendingRead: s && s.pendingRead ? true : false
               });
-              log(connected ? "ok" : "bad", "autolock-boot connected=" + connected);
-              finish();
+              var btn = document.getElementById("btnB2Start");
+              if (btn) {
+                btn.disabled = false;
+                btn.focus();
+              }
+              report("b2-start-ready", {
+                activeElement: document.activeElement ? document.activeElement.id : "",
+                hasFocus: document.hasFocus()
+              });
+              setTimeout(function () {
+                if (!running) {
+                  report("b2-start-timeout", { hasFocus: document.hasFocus() });
+                  finish();
+                }
+              }, 10000);
+              log(connected ? "ok" : "bad", "B2 gate ready; waiting for Space/click");
             });
           });
         });
@@ -124,17 +380,42 @@
   if (document.readyState === "loading")
     document.addEventListener("DOMContentLoaded", boot);
   else boot();
+
+  function startOnce() {
+    if (running) return;
+    var btn = document.getElementById("btnB2Start");
+    if (btn && btn.disabled) return;
+    running = true;
+    report("b2-start-click", {});
+    runB2();
+  }
+
+  window.addEventListener("DOMContentLoaded", function () {
+    var btn = document.getElementById("btnB2Start");
+    if (btn) btn.addEventListener("click", startOnce);
+    document.body.addEventListener("click", startOnce, true);
+    // Driver sends a real Space; accept it even if focus moved off the button.
+    window.addEventListener("keydown", function (e) {
+      report("b2-keydown", { key: e.key || "", code: e.code || "" });
+      if (e.code === "Space" || e.key === " " || e.keyCode === 32) {
+        if (!running) { e.preventDefault(); startOnce(); }
+      }
+    }, true);
+  });
 })();
 </script>
 </head>
 <body>
 <header>
-  <h1>ClipRead B1-B9 专项门禁骨架（smoke）</h1>
-  <div id="hint">仅验证产品链加载、Host 连接、test.event 上报与进程清理；不执行 B1-B9 场景。</div>
+  <h1>ClipRead B2 涓撻」闂ㄧ锛堟柇杩烇級</h1>
+  <div id="hint">鐪熷疄浜у搧閾?+ 鐪熷疄 WebSocket 閲嶈繛锛汢/C owner 棰勭疆涓?L4 娉ㄥ叆銆?/div>
 </header>
+<div id="b2Bar"><button id="btnB2Start" disabled>Start B2</button></div>
 <div id="app"></div>
 <div style="padding:0 18px 24px">
   <div id="log"></div>
 </div>
 </body>
 </html>
+
+

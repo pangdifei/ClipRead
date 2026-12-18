@@ -1,4 +1,4 @@
-# ClipRead B1-B9 specialized gate - skeleton smoke driver (ASCII only)
+﻿# ClipRead B2 disconnect gate driver (ASCII only)
 #
 # Scope: infrastructure only.
 #   1) stage the page + product js/css into a unique temp webRoot (never the repo)
@@ -7,7 +7,7 @@
 #   4) archive raw artifacts under a unique runId directory
 #   5) remove only this run's temp directory contents
 #
-# No B1-B9 scenario is implemented here. No product file is modified.
+# Only B2 scenarios (A/B/C/D) are implemented here. No product file is modified.
 # Serial execution is required: Edge profile cleanup is profile-wide.
 $ErrorActionPreference = "Stop"
 
@@ -24,6 +24,76 @@ $evidence = Join-Path $outDir "evidence"
 if (-not (Test-Path $exe)) {
   # Do not exit early: the run still produces a standardized failure report.
   Write-Output "WARN: host binary not found: $exe (build first)"
+}
+
+# ---------- 0. win32 helper: real Space key for the B2 start button ----------
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class B2Win {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+}
+"@
+
+function Find-EdgeHwnd {
+  $procs = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue |
+             Where-Object { $_.CommandLine -like '*ClipRead\EdgeProfile*' })
+  foreach ($pr in $procs) {
+    $gp = Get-Process -Id $pr.ProcessId -ErrorAction SilentlyContinue
+    if ($gp -and $gp.MainWindowHandle -ne [IntPtr]::Zero) { return $gp.MainWindowHandle }
+  }
+  return [IntPtr]::Zero
+}
+
+function Send-StartSpace {
+  $hwnd = Find-EdgeHwnd
+  if ($hwnd -eq [IntPtr]::Zero) { return $false }
+  $fg = [B2Win]::GetForegroundWindow()
+  $pidFg = 0
+  $tidFg = [B2Win]::GetWindowThreadProcessId($fg, [ref]$pidFg)
+  $tidCur = [B2Win]::GetCurrentThreadId()
+  [void][B2Win]::AttachThreadInput($tidCur, $tidFg, $true)
+  [void][B2Win]::ShowWindow($hwnd, 9)   # SW_RESTORE
+  try { [void][B2Win]::SetForegroundWindow($hwnd) }
+  finally { [void][B2Win]::AttachThreadInput($tidCur, $tidFg, $false) }
+  Start-Sleep -Milliseconds 150
+  [B2Win]::keybd_event(0x20, 0x39, 0, [UIntPtr]::Zero)   # Space down
+  Start-Sleep -Milliseconds 60
+  [B2Win]::keybd_event(0x20, 0x39, 2, [UIntPtr]::Zero)   # Space up
+  return $true
+}
+
+function Send-StartClick {
+  $hwnd = Find-EdgeHwnd
+  if ($hwnd -eq [IntPtr]::Zero) { return $false }
+  [void][B2Win]::ShowWindow($hwnd, 9)
+  try { [void][B2Win]::SetForegroundWindow($hwnd) } catch {}
+  Start-Sleep -Milliseconds 150
+  $r = New-Object B2Win+RECT
+  if (-not [B2Win]::GetWindowRect($hwnd, [ref]$r)) { return $false }
+  $x = [int](($r.Left + $r.Right) / 2)
+  $y = [int](($r.Top + $r.Bottom) / 2)
+  [void][B2Win]::SetCursorPos($x, $y)
+  Start-Sleep -Milliseconds 60
+  [B2Win]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)   # LEFTDOWN
+  Start-Sleep -Milliseconds 40
+  [B2Win]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)   # LEFTUP
+  return $true
+}
+
+function Test-Marker([string]$marker) {
+  if (-not (Test-Path $eventsPath)) { return $false }
+  return [bool](Select-String -Path $eventsPath -Pattern ('"scenario":"' + $marker + '"') -Quiet -ErrorAction SilentlyContinue)
 }
 
 # ---------- 1. preflight: residual Edge on the ClipRead test profile ----------
@@ -61,7 +131,7 @@ try {
   Copy-Item (Join-Path $appDir "web\css\app.css")     (Join-Path $webRoot "css") -Force
 
   # ---------- 3. launch host --readertest ----------
-  Write-Output "=== launching host --readertest (autolock skeleton, run $runId) ==="
+  Write-Output "=== launching host --readertest (B2 gate, run $runId) ==="
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $exe
   $psi.Arguments = '"' + $webRoot + '" "' + $outDir + '" --readertest'
@@ -72,6 +142,21 @@ try {
   # Drain pipes immediately: host logLine() blocks if the redirected pipe fills.
   $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
   $stderrTask = $proc.StandardError.ReadToEndAsync()
+
+  # B2 needs a real user gesture for the focused start button.
+  $readyDeadline = (Get-Date).AddSeconds(20)
+  while (-not $proc.HasExited -and (Get-Date) -lt $readyDeadline -and -not (Test-Marker "b2-start-ready")) {
+    Start-Sleep -Milliseconds 100
+  }
+  if (Test-Marker "b2-start-ready") {
+    for ($k = 0; $k -lt 15; $k++) {
+      if (Test-Marker "b2-start-click") { break }
+      $sentKey = Send-StartSpace
+      if (-not (Test-Marker "b2-start-click")) { $sentClick = Send-StartClick } else { $sentClick = $false }
+      Write-Output ("start attempt " + ($k + 1) + ": key=" + $sentKey + " click=" + $sentClick)
+      Start-Sleep -Milliseconds 400
+    }
+  }
 
   $deadline = (Get-Date).AddSeconds(60)
   while (-not $proc.HasExited -and (Get-Date) -lt $deadline) {
@@ -127,8 +212,14 @@ function Check($name, $ok, $detail) {
 }
 
 $evBoot = Get-Ev "autolock-boot"
-$evDone = Get-Ev "autolock-done"
+$evDone = Get-Ev "b2-done"
 $evFatal = Get-Ev "fatal"
+$evStartClick = Get-Ev "b2-start-click"
+$evStartFail = Get-Ev "b2-start-fail"
+$evA = Get-Ev "b2-a"
+$evB = Get-Ev "b2-b"
+$evC = Get-Ev "b2-c"
+$evD = Get-Ev "b2-d"
 
 Check "staging/launch completed without exception" `
   (-not $launchError) `
@@ -140,7 +231,37 @@ Check "boot: product chain loaded, host connected, state+reader probes present" 
    $evBoot.currentTaskToken -eq $false -and $evBoot.pendingRead -eq $false) `
   ($(if ($evBoot) { $evBoot | ConvertTo-Json -Compress } else { "missing" }))
 
-Check "session completed: autolock-done reported, no fatal" `
+Check "B2 start: real gesture click received, no start failure" `
+  ($evStartClick -and -not $evStartFail) `
+  ("click=" + $(if ($evStartClick) { "yes" } else { "missing" }) +
+   " fail=" + $(if ($evStartFail) { ($evStartFail | ConvertTo-Json -Compress) } else { "none" }))
+
+Check "B2-A held task disconnect: one stop, zero release/acquire/speak, owner+token null" `
+  ($evA -and $evA.ok -eq $true -and $evA.stopDelta -eq 1 -and $evA.releaseDelta -eq 0 -and `
+   $evA.acquireDelta -eq 0 -and $evA.speakDelta -eq 0 -and $evA.ownerNull -eq $true -and `
+   $evA.tokenNull -eq $true -and $evA.tokenInactive -eq $true -and $evA.held -eq $false) `
+  ($(if ($evA) { $evA | ConvertTo-Json -Compress } else { "missing" }))
+
+Check "B2-B no task + stale owner: one stop, zero release, owner cleared" `
+  ($evB -and $evB.ok -eq $true -and $evB.stopDelta -eq 1 -and $evB.releaseDelta -eq 0 -and `
+   $evB.acquireDelta -eq 0 -and $evB.ownerNull -eq $true -and $evB.tokenNull -eq $true -and `
+   $evB.held -eq $false) `
+  ($(if ($evB) { $evB | ConvertTo-Json -Compress } else { "missing" }))
+
+Check "B2-C stale owner A != current B: B inactive, A not released, owner cleared" `
+  ($evC -and $evC.ok -eq $true -and $evC.stopDelta -eq 1 -and $evC.releaseDelta -eq 0 -and `
+   $evC.acquireDelta -eq 0 -and $evC.currentBNull -eq $true -and $evC.bInactive -eq $true -and `
+   $evC.ownerNull -eq $true) `
+  ($(if ($evC) { $evC | ConvertTo-Json -Compress } else { "missing" }))
+
+Check "B2-D denial-wait: pendingRead preserved, reconnect no acquire, one stop" `
+  ($evD -and $evD.ok -eq $true -and $evD.denialReached -eq $true -and `
+   $evD.pendingReadKept -eq $true -and $evD.stopDelta -eq 1 -and $evD.releaseDelta -eq 0 -and `
+   $evD.acquireDelta -eq 0 -and $evD.speakDelta -eq 0 -and $evD.ownerNull -eq $true -and `
+   $evD.tokenNull -eq $true -and $evD.held -eq $false) `
+  ($(if ($evD) { $evD | ConvertTo-Json -Compress } else { "missing" }))
+
+Check "session completed: b2-done reported, no fatal" `
   ($evDone -and -not $evFatal) `
   ("done=" + $(if ($evDone) { "yes" } else { "missing" }) +
    " fatal=" + $(if ($evFatal) { ($evFatal | ConvertTo-Json -Compress) } else { "none" }))
@@ -154,13 +275,21 @@ $profileEdge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" |
                  Where-Object { $_.CommandLine -like '*ClipRead\EdgeProfile*' }).Count
 Check "cleanup: no residual profile Edge processes" ($profileEdge -eq 0) "profileEdge=$profileEdge"
 
+# Host-side secondary evidence: reconnect closes the holder socket, so Host revokes.
+$hostLog = Join-Path $outDir "host.log"
+if (Test-Path $hostLog) {
+  $logLines = @(Get-Content $hostLog -Encoding UTF8)
+  $discRevoke = @($logLines | Where-Object { $_ -match 'LEASE_REVOKE .*reason=disconnected$' }).Count
+  Check "host log: disconnect revoked the holder lease" ($discRevoke -ge 1) "LEASE_REVOKE disconnected=$discRevoke"
+}
+
 # ---------- 6. archive evidence (outside repo, same runId) ----------
 $pass = @($checks | Where-Object { $_.ok }).Count
 $total = $checks.Count
 $overall = if ($pass -eq $total -and $hostExitConfirmed -and $exitCode -eq 0) { "PASS" } else { "FAIL" }
 
 $report = [pscustomobject]@{
-  stage             = "2B-autolock-skeleton"
+  stage             = "2B-autolock-B2"
   runId             = $runId
   overall           = $overall
   launchError       = $launchError
@@ -171,13 +300,14 @@ $report = [pscustomobject]@{
   outDir            = $outDir
   webRoot           = $webRoot
   checks            = $checks
-  records           = @($evBoot, $evDone, $evFatal | Where-Object { $_ })
+  records           = @($evBoot, $evStartClick, $evStartFail, $evA, $evB, $evC, $evD,
+                        $evDone, $evFatal | Where-Object { $_ })
 }
-$report | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outDir "autolock-skeleton-report.json") -Encoding UTF8
+$report | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outDir "autolock-b2-report.json") -Encoding UTF8
 
 New-Item -ItemType Directory $evidence -Force | Out-Null
 foreach ($f in @("gesture-events.jsonl", "host-stdout.txt", "host-stderr.txt",
-                 "host.log", "autolock-skeleton-report.json")) {
+                 "host.log", "autolock-b2-report.json")) {
   $src = Join-Path $outDir $f
   if (Test-Path $src) { Copy-Item $src (Join-Path $evidence $f) -Force }
 }
@@ -185,6 +315,9 @@ foreach ($f in @("gesture-events.jsonl", "host-stdout.txt", "host-stderr.txt",
 Write-Output ""
 Write-Output ("RUN ID: " + $runId)
 Write-Output ("EVIDENCE: " + $evidence)
-Write-Output ("AUTOLOCK-SKELETON OVERALL: " + $overall + " (checks " + $pass + "/" + $total + ", exit=" + $(if ($hostExitConfirmed) { $exitCode } else { "unconfirmed" }) + ")")
+Write-Output ("AUTOLOCK-B2 OVERALL: " + $overall + " (checks " + $pass + "/" + $total + ", exit=" + $(if ($hostExitConfirmed) { $exitCode } else { "unconfirmed" }) + ")")
 if ($overall -ne "PASS") { exit 5 }
 exit 0
+
+
+
