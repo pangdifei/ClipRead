@@ -345,13 +345,15 @@
     var s = st();
     var epNow = s.leaseEpoch;   // accepted by epoch fencing (>= current), but A is not holder
     var a0 = window.__B4__.ack, s0 = window.__B4__.stop, v0 = window.__B4__.voluntary;
+    var r0 = window.__B4__.release;
     window.__B4__.leaseHandler({ epoch: epNow, reason: "preempting" }, 9903);
     await sleep(150);
+    var releaseDelta = window.__B4__.release - r0;
     var ok = window.__B4__.ack === a0 && window.__B4__.stop === s0 &&
-             window.__B4__.voluntary === v0;
+             window.__B4__.voluntary === v0 && releaseDelta === 0;
     report("b4-p6", {
       ok: ok, ackDelta: window.__B4__.ack - a0, stopDelta: window.__B4__.stop - s0,
-      voluntaryDelta: window.__B4__.voluntary - v0,
+      voluntaryDelta: window.__B4__.voluntary - v0, releaseDelta: releaseDelta,
       injectedEpoch: epNow, leaseEpoch: s.leaseEpoch, injectedNonHolder: true
     });
     return ok;

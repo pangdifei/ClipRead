@@ -288,6 +288,7 @@ if ($isB4) {
   Check "B4-P6 non-holder preempting (current epoch): no-op, no ack/stop/release" `
     ($ev4P6 -and $ev4P6.ok -eq $true -and $ev4P6.ackDelta -eq 0 -and `
      $ev4P6.stopDelta -eq 0 -and $ev4P6.voluntaryDelta -eq 0 -and `
+     $ev4P6.releaseDelta -eq 0 -and `
      $ev4P6.injectedEpoch -eq $ev4P6.leaseEpoch) `
     ($(if ($ev4P6) { $ev4P6 | ConvertTo-Json -Compress } else { "missing" }))
 
