@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipRead B4 专项门禁（preempting）</title>
+<!-- B4: 真实抢占 P1；重复/旧事件 P2/P4/P5/P6/P7；P3 dead-preNew 仅诊断，不计 PASS/FAIL。 -->
+<style nonce="__CLIPREAD_NONCE__">
+  body { font-family:"Segoe UI","Microsoft YaHei",sans-serif; margin:0; background:#161619; color:#e8e8ea; }
+  header { padding:12px 18px; background:#242429; border-bottom:1px solid #333; }
+  h1 { font-size:15px; margin:0 0 6px; }
+  #hint { font-size:12px; color:#9ecbff; margin-bottom:6px; }
+  #log { font-family:Consolas,monospace; font-size:11px; height:150px; overflow-y:auto;
+         background:#0f0f12; border:1px solid #333; border-radius:6px; padding:8px;
+         white-space:pre-wrap; margin-top:8px; }
+  .ok { color:#7ede8a; } .bad { color:#ff8f8f; } .dim { color:#8a8a92; } .warn { color:#ffd479; }
+  #app { padding:12px 18px 24px; max-width:900px; }
+  #b4Bar { padding:12px 18px 0; }
+  #btnB4Start { font-size:15px; padding:10px 22px; background:#2f6fed; color:#fff;
+                border:0; border-radius:6px; cursor:pointer; }
+  #btnB4Start:disabled { background:#333; color:#777; }
+</style>
+<script nonce="__CLIPREAD_NONCE__">
+(function () {
+  "use strict";
+
+  var m = /token=([0-9a-f]{64})/.exec(location.hash || "");
+  var token = m ? m[1] : "";
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  window.__CLIPREAD_TOKEN__ = token;
+
+  var logEl = null;
+  function log(cls, text) {
+    if (!logEl) return;
+    var d = document.createElement("div");
+    d.className = cls;
+    d.textContent = text;
+    logEl.appendChild(d);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function report(scenario, fields) {
+    var rec = { scenario: scenario, ev: "report", t: Date.now() };
+    if (fields) for (var k in fields) rec[k] = fields[k];
+    log(fields && fields.ok === false ? "bad" : "dim",
+        "[" + scenario + "] " + (fields ? JSON.stringify(fields) : ""));
+    if (window.ClipRPC) {
+      try { ClipRPC.call("test.event", rec).catch(function () {}); } catch (e) {}
+    }
+  }
+  var doneReported = false;
+  function finish() {
+    if (!doneReported) {
+      doneReported = true;
+      report("b4-done", {});
+    }
+    if (window.ClipRPC) {
+      try { ClipRPC.call("test.done", {}).catch(function () {}); } catch (e) {}
+    }
+  }
+  function waitFor(fn, timeoutMs, intervalMs) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function poll() {
+        var ok = false;
+        try { ok = !!fn(); } catch (e) { ok = false; }
+        if (ok) return resolve(true);
+        if (Date.now() - t0 >= timeoutMs) return resolve(false);
+        setTimeout(poll, intervalMs || 50);
+      })();
+    });
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function inject(src, cb) {
+    var s = document.createElement("script");
+    s.src = src + "?token=" + token;
+    s.async = false;
+    s.onload = cb;
+    s.onerror = function () {
+      report("fatal", { message: "script load failed: " + src });
+      finish();
+    };
+    document.head.appendChild(s);
+  }
+
+  function st() { return window.__CLIPREAD_STATE__ || null; }
+  function rd() { return window.__CLIPREAD_READER__ || null; }
+  function task() { return window.__CLIPREAD_TASK__ || null; }
+  function speakCount() {
+    var r = rd();
+    return r && r.metrics ? r.metrics.speakCalls : 0;
+  }
+
+  function installRpcInstrumentation() {
+    var b4 = {
+      acquire: 0, release: 0, ack: 0, voluntary: 0, stop: 0, cancel: 0,
+      preE: null, leaseHandler: null,
+      holdAck: false, heldAck: null,
+      holdAcquire: false, heldAcquire: null, releaseAcquireResponse: null
+    };
+    window.__B4__ = b4;
+
+    var origOn = ClipRPC.on;
+    ClipRPC.on = function (name, fn) {
+      if (name === "lease.changed") {
+        b4.leaseHandler = function (data, seq) {
+          if (data && data.reason === "preempting") b4.preE = data.epoch;
+          return fn(data, seq);
+        };
+        return origOn.call(ClipRPC, name, b4.leaseHandler);
+      }
+      return origOn.call(ClipRPC, name, fn);
+    };
+
+    var origCall = ClipRPC.call;
+    ClipRPC.call = function (method, params, timeoutMs) {
+      if (method === "lease.acquire") {
+        b4.acquire++;
+        var p = origCall.call(ClipRPC, method, params, timeoutMs);
+        if (b4.holdAcquire) {
+          return new Promise(function (res, rej) {
+            p.then(function (v) {
+              b4.heldAcquire = v;
+              b4.releaseAcquireResponse = function () { res(v); };
+            }, rej);
+          });
+        }
+        return p;
+      }
+      if (method === "lease.release") {
+        b4.release++;
+        if (params && params.reason === "preempt_ack") {
+          b4.ack++;
+          if (b4.holdAck && !b4.heldAck) {
+            return new Promise(function (res, rej) {
+              b4.heldAck = {
+                params: params,
+                resolve: res,
+                reject: rej,
+                send: function () {
+                  return origCall.call(ClipRPC, "lease.release", params);
+                }
+              };
+            });
+          }
+        } else {
+          b4.voluntary++;
+        }
+        return origCall.call(ClipRPC, method, params, timeoutMs);
+      }
+      return origCall.call(ClipRPC, method, params, timeoutMs);
+    };
+  }
+
+  function installReaderInstrumentation() {
+    var r = rd();
+    if (r && typeof r.stop === "function") {
+      var origStop = r.stop;
+      r.stop = function () {
+        if (window.__B4__) window.__B4__.stop++;
+        return origStop.apply(r, arguments);
+      };
+    }
+    var sp = window.speechSynthesis;
+    if (sp && typeof sp.cancel === "function") {
+      var origCancel = sp.cancel;
+      sp.cancel = function () {
+        if (window.__B4__) window.__B4__.cancel++;
+        return origCancel.call(sp);
+      };
+    }
+  }
+
+  function snap() {
+    return {
+      acquire: window.__B4__.acquire,
+      release: window.__B4__.release,
+      ack: window.__B4__.ack,
+      voluntary: window.__B4__.voluntary,
+      stop: window.__B4__.stop,
+      cancel: window.__B4__.cancel,
+      speak: speakCount()
+    };
+  }
+  function diff(base) {
+    return {
+      acquire: window.__B4__.acquire - base.acquire,
+      release: window.__B4__.release - base.release,
+      ack: window.__B4__.ack - base.ack,
+      voluntary: window.__B4__.voluntary - base.voluntary,
+      stop: window.__B4__.stop - base.stop,
+      cancel: window.__B4__.cancel - base.cancel,
+      speak: speakCount() - base.speak
+    };
+  }
+
+  function wsUrl() { return "ws://" + location.host + "/ws?token=" + token; }
+  function openConn(name) {
+    return new Promise(function (resolve, reject) {
+      var ws = new WebSocket(wsUrl());
+      var id = 0, pending = {};
+      var closedResolve = null;
+      var closed = new Promise(function (r) { closedResolve = r; });
+      var c = {
+        closed: closed,
+        call: function (method, params, timeoutMs) {
+          return new Promise(function (rs, rj) {
+            if (ws.readyState !== WebSocket.OPEN) return rj(new Error(name + ": ws not open"));
+            var my = ++id;
+            var to = setTimeout(function () {
+              if (pending[my]) { delete pending[my]; rj(new Error(name + ": " + method + " timeout")); }
+            }, timeoutMs || 5000);
+            pending[my] = { rs: rs, rj: rj, to: to };
+            ws.send(JSON.stringify({ id: my, method: method, params: params || {} }));
+          });
+        },
+        close: function () { try { ws.close(); } catch (e) {} }
+      };
+      ws.onopen = function () { resolve(c); };
+      ws.onclose = function () { if (closedResolve) closedResolve(); };
+      ws.onerror = function () { reject(new Error(name + ": ws error")); };
+      ws.onmessage = function (ev) {
+        var msg;
+        try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        if (msg.id === undefined || msg.id === null) return;
+        var p = pending[msg.id];
+        if (!p) return;
+        delete pending[msg.id];
+        clearTimeout(p.to);
+        if (msg.error) p.rj(new Error(msg.error.message || "rpc error"));
+        else p.rs(msg.result);
+      };
+    });
+  }
+
+  async function startPlaying(label) {
+    var s = st();
+    s.text = "B4 " + label + " preempting scenario text. ";
+    s.textRevision = (s.textRevision || 0) + 1;
+    task().startRead("manual");
+    return await waitFor(function () {
+      var t = s.currentTaskToken;
+      return !!t && t.phase === "playing" && s.leaseHeld === true &&
+             s.readerState === "playing";
+    }, 6000, 50);
+  }
+
+  var B = null;
+  var bGrant = null;
+  var preE = null;
+
+  async function scenarioP1() {
+    var s = st();
+    var playing = await startPlaying("P1");
+    if (!playing) {
+      report("b4-p1", { ok: false, startFailed: true, readerState: s.readerState });
+      return false;
+    }
+    var base = snap();
+    B = await openConn("B4-P1");
+    bGrant = await B.call("lease.acquire", { priority: "manual" });
+    preE = window.__B4__.preE;
+    var ended = await waitFor(function () { return s.currentTaskToken === null; }, 3000);
+    var speakAtEnd = speakCount();
+    await sleep(500);
+    var postEndSpeak = speakCount() - speakAtEnd;
+    var d = diff(base);
+    var ok = !!(ended && s.currentTaskToken === null && s.leaseOwnerToken === null &&
+      s.leaseHeld === false && d.stop === 1 && d.ack === 1 && d.voluntary === 0 &&
+      postEndSpeak === 0 && bGrant && bGrant.held === true &&
+      typeof preE === "number" && bGrant.epoch === preE + 1);
+    report("b4-p1", {
+      ok: ok, startFailed: false, tokenEnded: ended, tokenNull: s.currentTaskToken === null,
+      ownerNull: s.leaseOwnerToken === null, aHeld: s.leaseHeld === true,
+      stopDelta: d.stop, ackDelta: d.ack, voluntaryDelta: d.voluntary,
+      speakDelta: d.speak, postEndSpeakDelta: postEndSpeak,
+      preemptEpoch: preE, bEpoch: bGrant ? bGrant.epoch : null,
+      bHeld: !!(bGrant && bGrant.held === true)
+    });
+    return ok;
+  }
+
+  async function scenarioP2() {
+    var a0 = window.__B4__.ack, s0 = window.__B4__.stop;
+    var v0 = window.__B4__.voluntary;
+    window.__B4__.leaseHandler({ epoch: preE, reason: "preempting" }, 9901);
+    await sleep(150);
+    var ok = window.__B4__.ack === a0 && window.__B4__.stop === s0 &&
+             window.__B4__.voluntary === v0;
+    report("b4-p2", {
+      ok: ok, ackDelta: window.__B4__.ack - a0, stopDelta: window.__B4__.stop - s0,
+      voluntaryDelta: window.__B4__.voluntary - v0, injectedEvent: true
+    });
+    return ok;
+  }
+
+  async function scenarioP4() {
+    var before = await B.call("sync", {});
+    var a0 = window.__B4__.ack;
+    var late = await ClipRPC.call("lease.release", { epoch: preE, reason: "preempt_ack" });
+    var after = await B.call("sync", {});
+    var ok = !!(late && late.ok === true && after && after.lease &&
+      after.lease.self === true && after.lease.epoch === before.lease.epoch &&
+      window.__B4__.ack === a0 + 1);
+    report("b4-p4", {
+      ok: ok, lateAckOk: !!(late && late.ok === true), ackDelta: window.__B4__.ack - a0,
+      bStillHolder: !!(after && after.lease && after.lease.self === true),
+      bEpoch: after && after.lease ? after.lease.epoch : null, injectedLateAck: true
+    });
+    return ok;
+  }
+
+  async function scenarioP5() {
+    var a0 = window.__B4__.ack, s0 = window.__B4__.stop, v0 = window.__B4__.voluntary;
+    window.__B4__.leaseHandler({ epoch: preE - 1, reason: "preempting" }, 9902);
+    await sleep(150);
+    var ok = window.__B4__.ack === a0 && window.__B4__.stop === s0 &&
+             window.__B4__.voluntary === v0;
+    report("b4-p5", {
+      ok: ok, ackDelta: window.__B4__.ack - a0, stopDelta: window.__B4__.stop - s0,
+      voluntaryDelta: window.__B4__.voluntary - v0, injectedOldEpoch: preE - 1
+    });
+    return ok;
+  }
+
+  async function scenarioP6() {
+    var a0 = window.__B4__.ack, s0 = window.__B4__.stop, v0 = window.__B4__.voluntary;
+    window.__B4__.leaseHandler({ epoch: preE + 2, reason: "preempting" }, 9903);
+    await sleep(150);
+    var ok = window.__B4__.ack === a0 && window.__B4__.stop === s0 &&
+             window.__B4__.voluntary === v0;
+    report("b4-p6", {
+      ok: ok, ackDelta: window.__B4__.ack - a0, stopDelta: window.__B4__.stop - s0,
+      voluntaryDelta: window.__B4__.voluntary - v0, injectedNonHolder: true
+    });
+    return ok;
+  }
+
+  async function scenarioP7() {
+    var s = st();
+    var base = snap();
+    window.__B4__.holdAcquire = true;
+    task().startRead("auto");
+    var pending = await waitFor(function () {
+      var t = s.currentTaskToken;
+      return !!t && t.phase === "pending" && !!window.__B4__.heldAcquire;
+    }, 5000, 50);
+    window.__B4__.holdAcquire = false;
+    var a0 = window.__B4__.ack, s0 = window.__B4__.stop;
+    window.__B4__.leaseHandler({ epoch: preE + 3, reason: "preempting" }, 9904);
+    await sleep(150);
+    var noAck = window.__B4__.ack === a0;
+    var noStop = window.__B4__.stop === s0;
+    if (window.__B4__.releaseAcquireResponse) window.__B4__.releaseAcquireResponse();
+    await waitFor(function () { return !!s.pendingRead && s.currentTaskToken === null; }, 3000, 20);
+    var d = diff(base);
+    var ok = !!(pending && noAck && noStop && d.acquire === 1);
+    report("b4-p7", {
+      ok: ok, pendingReached: pending, noAck: noAck, noStop: noStop,
+      acquireDelta: d.acquire, pendingRead: !!s.pendingRead, injectedEvent: true
+    });
+    var stopEl = document.querySelector('[data-action="stop"]');
+    if (stopEl) stopEl.click();
+    await sleep(150);
+    return ok;
+  }
+
+  async function scenarioP3Diagnostic() {
+    var s = st();
+    var out = { scenario: "b4-p3", ev: "report", t: Date.now(), diagnostic: true };
+    var B2 = null, C = null;
+    try {
+      if (B && bGrant) {
+        try { await B.call("lease.release", { epoch: bGrant.epoch, reason: "voluntary" }); } catch (e) {}
+        B.close();
+        B = null;
+      }
+      await sleep(150);
+
+      // L4 setup: A becomes a real Host holder without starting Reader audio.
+      var aGrant = await ClipRPC.call("lease.acquire", { priority: "manual" });
+      var T = task().createTaskToken("manual");
+      T.phase = "playing";
+      s.currentTaskToken = T;
+      s.leaseOwnerToken = T;
+      s.leaseHeld = true;
+      out.aHeld = !!(aGrant && aGrant.held === true);
+
+      window.__B4__.holdAck = true;
+      B2 = await openConn("B4-P3-B");
+      var b2Pending = B2.call("lease.acquire", { priority: "manual" });
+      var pre2 = window.__B4__.preE;
+      await waitFor(function () { return s.currentTaskToken === null; }, 2000, 20);
+      B2.close();                       // B disconnects before ack is sent
+      await B2.closed;                  // wait for client close handshake to complete
+      await sleep(200);
+      if (window.__B4__.heldAck) {
+        var h = window.__B4__.heldAck;
+        window.__B4__.heldAck = null;
+        window.__B4__.holdAck = false;
+        h.send().then(h.resolve, h.reject);
+      }
+      try { await b2Pending; } catch (e) {}
+      await sleep(450);
+
+      C = await openConn("B4-P3-C");
+      var auto = await C.call("lease.acquire", { priority: "auto" });
+      out.autoHeld = !!(auto && auto.held === true);
+      out.autoOwner = auto ? auto.owner : null;
+      var t0 = Date.now();
+      var cManual = await C.call("lease.acquire", { priority: "manual" }, 3000);
+      out.manualRecoverMs = Date.now() - t0;
+      out.manualHeld = !!(cManual && cManual.held === true);
+      out.preempt2Epoch = pre2;
+      if (cManual && cManual.held === true) {
+        try { await C.call("lease.release", { epoch: cManual.epoch, reason: "voluntary" }); } catch (e) {}
+      }
+      out.ok = null;
+    } catch (e) {
+      out.error = String(e && e.message ? e.message : e);
+      out.ok = null;
+    } finally {
+      if (C) C.close();
+      if (B2) B2.close();
+    }
+    report("b4-p3", out);
+  }
+
+  var running = false;
+  function startOnce(source) {
+    if (running) return;
+    var btn = document.getElementById("btnB4Start");
+    if (btn && btn.disabled) return;
+    running = true;
+    report("b4-start-click", { source: source || "unknown" });
+    runScenarios();
+  }
+
+  async function runScenarios() {
+    try {
+      var p1 = await scenarioP1();
+      if (!p1) {
+        report("fatal", { message: "B4-P1 did not reach preemption" });
+        finish();
+        return;
+      }
+      await scenarioP2();
+      await scenarioP4();
+      await scenarioP5();
+      await scenarioP6();
+      await scenarioP7();
+      await scenarioP3Diagnostic();
+    } catch (e) {
+      report("fatal", { message: String(e && e.message ? e.message : e) });
+    }
+    finish();
+  }
+
+  async function boot() {
+    logEl = document.getElementById("log");
+    log("dim", "B4 preempting gate: loading product chain");
+    var link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/css/app.css?token=" + token;
+    document.head.appendChild(link);
+
+    inject("/js/rpc.js", function () {
+      installRpcInstrumentation();
+      inject("/js/reader.js", function () {
+        inject("/js/import.js", function () {
+          inject("/js/normalize.js", function () {
+            inject("/js/app.js", async function () {
+              installReaderInstrumentation();
+              var connected = await waitFor(function () {
+                return window.ClipRPC && ClipRPC.getState() === ClipRPC.State.CONNECTED;
+              }, 10000, 50);
+              var s = st();
+              var r = rd();
+              report("autolock-boot", {
+                ok: !!(connected && s && r), connected: !!connected,
+                connState: s ? s.connState : null, hasState: !!s, hasReader: !!r,
+                currentTaskToken: s && s.currentTaskToken ? true : false,
+                pendingRead: s && s.pendingRead ? true : false
+              });
+              var btn = document.getElementById("btnB4Start");
+              if (btn) { btn.disabled = false; btn.focus(); }
+              report("b4-start-ready", {
+                activeElement: document.activeElement ? document.activeElement.id : "",
+                hasFocus: document.hasFocus()
+              });
+              setTimeout(function () {
+                if (!running) {
+                  report("b4-start-timeout", { hasFocus: document.hasFocus() });
+                  finish();
+                }
+              }, 10000);
+              log(connected ? "ok" : "bad", "B4 gate ready; waiting for Space/click");
+            });
+          });
+        });
+      });
+    });
+  }
+
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+
+  window.addEventListener("DOMContentLoaded", function () {
+    var btn = document.getElementById("btnB4Start");
+    if (btn) btn.addEventListener("click", function () { startOnce("mouse-button"); });
+    document.body.addEventListener("click", function (e) {
+      if (e.target && e.target.id === "btnB4Start") return;
+      startOnce("mouse-body-fallback");
+    }, true);
+    window.addEventListener("keydown", function (e) {
+      report("b4-keydown", { key: e.key || "", code: e.code || "" });
+      if (e.code === "Space" || e.key === " " || e.keyCode === 32) {
+        if (!running) { e.preventDefault(); startOnce("space"); }
+      }
+    }, true);
+  });
+})();
+</script>
+</head>
+<body>
+<header>
+  <h1>ClipRead B4 专项门禁（preempting）</h1>
+  <div id="hint">P1 真实抢占；P2/P4/P5/P6/P7 事件注入；P3 仅诊断。</div>
+</header>
+<div id="b4Bar"><button id="btnB4Start" disabled>Start B4</button></div>
+<div id="app"></div>
+<div style="padding:0 18px 24px">
+  <div id="log"></div>
+</div>
+</body>
+</html>

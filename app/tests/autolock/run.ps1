@@ -10,7 +10,7 @@
 # Only B2 scenarios (A/B/C/D) are implemented here. No product file is modified.
 # Serial execution is required: Edge profile cleanup is profile-wide.
 param(
-  [ValidateSet("b2", "b3")]
+  [ValidateSet("b2", "b3", "b4")]
   [string]$Suite = "b2"
 )
 $ErrorActionPreference = "Stop"
@@ -26,12 +26,13 @@ $webRoot  = Join-Path $outDir "web"
 $evidence = Join-Path $outDir "evidence"
 
 $isB3        = ($Suite -eq "b3")
-$pageFile    = if ($isB3) { "b3.html" } else { "index.html" }
-$startReady  = if ($isB3) { "b3-start-ready" } else { "b2-start-ready" }
-$startClick  = if ($isB3) { "b3-start-click" } else { "b2-start-click" }
-$doneMarker  = if ($isB3) { "b3-done" } else { "b2-done" }
-$stageName   = if ($isB3) { "2B-autolock-B3" } else { "2B-autolock-B2" }
-$reportName  = if ($isB3) { "autolock-b3-report.json" } else { "autolock-b2-report.json" }
+$isB4        = ($Suite -eq "b4")
+$pageFile    = if ($isB4) { "b4.html" } elseif ($isB3) { "b3.html" } else { "index.html" }
+$startReady  = if ($isB4) { "b4-start-ready" } elseif ($isB3) { "b3-start-ready" } else { "b2-start-ready" }
+$startClick  = if ($isB4) { "b4-start-click" } elseif ($isB3) { "b3-start-click" } else { "b2-start-click" }
+$doneMarker  = if ($isB4) { "b4-done" } elseif ($isB3) { "b3-done" } else { "b2-done" }
+$stageName   = if ($isB4) { "2B-autolock-B4" } elseif ($isB3) { "2B-autolock-B3" } else { "2B-autolock-B2" }
+$reportName  = if ($isB4) { "autolock-b4-report.json" } elseif ($isB3) { "autolock-b3-report.json" } else { "autolock-b2-report.json" }
 
 if (-not (Test-Path $exe)) {
   # Do not exit early: the run still produces a standardized failure report.
@@ -235,6 +236,13 @@ $evD = Get-Ev "b2-d"
 $evP = Get-Ev "b3-p"
 $evR = Get-Ev "b3-r"
 $evS = Get-Ev "b3-s"
+$ev4P1 = Get-Ev "b4-p1"
+$ev4P2 = Get-Ev "b4-p2"
+$ev4P3 = Get-Ev "b4-p3"
+$ev4P4 = Get-Ev "b4-p4"
+$ev4P5 = Get-Ev "b4-p5"
+$ev4P6 = Get-Ev "b4-p6"
+$ev4P7 = Get-Ev "b4-p7"
 
 Check "staging/launch completed without exception" `
   (-not $launchError) `
@@ -252,7 +260,50 @@ Check "start: real gesture click received (source recorded), no start failure" `
    " source=" + $(if ($evStartClick) { [string]$evStartClick.source } else { "" }) +
    " fail=" + $(if ($evStartFail) { ($evStartFail | ConvertTo-Json -Compress) } else { "none" }))
 
-if ($isB3) {
+if ($isB4) {
+  Check "B4-P1 real preemption: A terminates, one ack, zero voluntary, B gets E+1" `
+    ($ev4P1 -and $ev4P1.ok -eq $true -and $ev4P1.tokenEnded -eq $true -and `
+     $ev4P1.tokenNull -eq $true -and $ev4P1.ownerNull -eq $true -and `
+     $ev4P1.aHeld -eq $false -and $ev4P1.stopDelta -eq 1 -and $ev4P1.ackDelta -eq 1 -and `
+     $ev4P1.voluntaryDelta -eq 0 -and $ev4P1.speakDelta -eq 0 -and `
+     $ev4P1.bHeld -eq $true -and $ev4P1.bEpoch -eq ($ev4P1.preemptEpoch + 1)) `
+    ($(if ($ev4P1) { $ev4P1 | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "B4-P2 duplicate preempting: no extra ack/stop/release" `
+    ($ev4P2 -and $ev4P2.ok -eq $true -and $ev4P2.ackDelta -eq 0 -and `
+     $ev4P2.stopDelta -eq 0 -and $ev4P2.voluntaryDelta -eq 0) `
+    ($(if ($ev4P2) { $ev4P2 | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "B4-P4 late old-epoch ack: idempotent, B still holder" `
+    ($ev4P4 -and $ev4P4.ok -eq $true -and $ev4P4.lateAckOk -eq $true -and `
+     $ev4P4.bStillHolder -eq $true -and $ev4P4.ackDelta -eq 1) `
+    ($(if ($ev4P4) { $ev4P4 | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "B4-P5 old-epoch preempting: fenced, no ack/stop/release" `
+    ($ev4P5 -and $ev4P5.ok -eq $true -and $ev4P5.ackDelta -eq 0 -and `
+     $ev4P5.stopDelta -eq 0 -and $ev4P5.voluntaryDelta -eq 0) `
+    ($(if ($ev4P5) { $ev4P5 | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "B4-P6 non-holder preempting: no-op, no ack/stop/release" `
+    ($ev4P6 -and $ev4P6.ok -eq $true -and $ev4P6.ackDelta -eq 0 -and `
+     $ev4P6.stopDelta -eq 0 -and $ev4P6.voluntaryDelta -eq 0) `
+    ($(if ($ev4P6) { $ev4P6 | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "B4-P7 preempting during in-flight acquire: no stop/ack" `
+    ($ev4P7 -and $ev4P7.ok -eq $true -and $ev4P7.pendingReached -eq $true -and `
+     $ev4P7.noAck -eq $true -and $ev4P7.noStop -eq $true -and $ev4P7.acquireDelta -eq 1) `
+    ($(if ($ev4P7) { $ev4P7 | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "B4-P3 diagnostic recorded (dead preNew; no PASS/FAIL)" `
+    ($ev4P3 -and $ev4P3.diagnostic -eq $true) `
+    ($(if ($ev4P3) { $ev4P3 | ConvertTo-Json -Compress } else { "missing" }))
+
+  Check "session completed: b4-done reported, no fatal" `
+    ($evDone -and -not $evFatal) `
+    ("done=" + $(if ($evDone) { "yes" } else { "missing" }) +
+     " fatal=" + $(if ($evFatal) { ($evFatal | ConvertTo-Json -Compress) } else { "none" }))
+}
+elseif ($isB3) {
   Check "B3-P pending timely-off: late grant returned, one stop, no speak, autoLock kept" `
     ($evP -and $evP.ok -eq $true -and $evP.pendingReached -eq $true -and `
      $evP.toggledOff -eq $true -and $evP.tokenEnded -eq $true -and `
@@ -331,7 +382,12 @@ Check "cleanup: no residual profile Edge processes" ($profileEdge -eq 0) "profil
 $hostLog = Join-Path $outDir "host.log"
 if (Test-Path $hostLog) {
   $logLines = @(Get-Content $hostLog -Encoding UTF8)
-  if ($isB3) {
+  if ($isB4) {
+    $preempt = @($logLines | Where-Object { $_ -match 'LEASE_PREEMPT ' }).Count
+    $grants = @($logLines | Where-Object { $_ -match 'LEASE_GRANT ' }).Count
+    Check "host log: preemption and handover recorded" ($preempt -ge 1 -and $grants -ge 2) `
+      ("LEASE_PREEMPT=$preempt LEASE_GRANT=$grants")
+  } elseif ($isB3) {
     $volRevoke = @($logLines | Where-Object { $_ -match 'LEASE_REVOKE .*reason=voluntary$' }).Count
     Check "host log: timely-off released a held lease" ($volRevoke -ge 1) "LEASE_REVOKE voluntary=$volRevoke"
   } else {
@@ -347,7 +403,8 @@ $overall = if ($pass -eq $total -and $hostExitConfirmed -and $exitCode -eq 0) { 
 
 $records = @()
 foreach ($rec in @($evBoot, $evStartClick, $evStartFail, $evA, $evB, $evC, $evD,
-                  $evP, $evR, $evS, $evDone, $evFatal)) {
+                  $evP, $evR, $evS, $ev4P1, $ev4P2, $ev4P3, $ev4P4, $ev4P5, $ev4P6, $ev4P7,
+                  $evDone, $evFatal)) {
   if ($rec) { $records += $rec }
 }
 
