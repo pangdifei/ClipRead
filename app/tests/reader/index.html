@@ -1012,6 +1012,223 @@
       }
       report("stagea-live-unchanged", repLive);
 
+      // C 批测试同步：原始 clipboard.changed 观察器（第二监听器，不改变产品处理）。
+      // 同步条件 = 序号推进 + 本轮唯一事件身份；原始事件到页面 ≠ 产品状态断言。
+      var clipObs = [];
+      var runId15 = "";          // 从 CLCK-<runId> 事件提取本轮唯一标识
+      ClipRPC.on("clipboard.changed", function (data, seq) {
+        var full = (data && typeof data.text === "string") ? data.text : "";
+        var mRun = /^CLCK-([0-9a-f]{8}) /.exec(full.slice(0, 14));
+        if (mRun && runId15 === "") runId15 = mRun[1];
+        clipObs.push({
+          seq: seq,
+          tooLong: !!(data && data.tooLong),
+          chars: (data && typeof data.chars === "number") ? data.chars : 0,
+          prefix: full.slice(0, 16)
+        });
+        if (clipObs.length > 200) clipObs.shift();
+      });
+      async function waitClipboardEvent(seq0, match, timeoutMs, label) {
+        var ok = await waitFor(function () {
+          for (var i = clipObs.length - 1; i >= 0; i--) {
+            var e = clipObs[i];
+            if (e.seq > seq0 && match(e)) return true;
+          }
+          return false;
+        }, timeoutMs || 8000, 50);
+        if (!ok) {
+          report("sync-timeout", {
+            label: label,
+            seq0: seq0,
+            lastSeq: st().lastEventSeq || 0,
+            observed: clipObs.slice(-5),
+            token: st().currentTaskToken ? st().currentTaskToken.id : 0,
+            phase: st().currentTaskToken ? st().currentTaskToken.phase : null,
+            readerState: st().readerState,
+            readerFault: !!st().readerFault
+          });
+        }
+        return ok;
+      }
+
+      // ---- S15（C 批）：AutoLock 丢弃门、暂停锁定、手动导入豁免 A→B 交接、
+      //      Paste 替换后停止且不自动起播、开关归位 ----
+      var rep15 = {};
+      var lockEl15 = document.getElementById("chkAutoLock");
+      var timelyEl15 = document.getElementById("chkTimely");
+      // 前置归位：关闭及时语音/AutoLock（防上次中断残留）
+      if (timelyEl15 && timelyEl15.checked) { timelyEl15.click(); await sleep(300); }
+      if (lockEl15 && lockEl15.checked) { lockEl15.click(); await sleep(300); }
+
+      // 足够长的基线文本：保证 playing/paused/超长三阶段内 A 不会自然结束
+      var base15 = "C15BASE-" + Date.now() + " " +
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu. ".repeat(8);
+      firePaste13(base15);
+      await sleep(250);
+      rep15.baseSet = !!(st().text === base15);
+
+      // 及时语音 ON → 自动建立 A 并播放
+      if (timelyEl15) timelyEl15.click();
+      var playing15 = await waitFor(function () {
+        return st().readerState === "playing" && !!st().currentTaskToken;
+      }, 12000, 50);
+      rep15.playing = !!playing15;
+      var tokA15 = st().currentTaskToken;
+      var speakA15 = metrics().speakCalls;
+
+      // 真实点击开 AutoLock
+      if (lockEl15) lockEl15.click();
+      await sleep(350);
+      rep15.lockOn = !!(lockEl15 && lockEl15.checked === true && st().autoLock === true);
+      var discard015 = st().autoLockDiscardCount || 0;
+
+      // ① 朗读中推送剪贴板：必须丢弃（等待该事件序号被页面处理）
+      var seqLock15 = st().lastEventSeq || 0;
+      report("stagec-lock-arm", {});
+      rep15.lockEventOk = await waitClipboardEvent(seqLock15, function (e) {
+        return runId15 !== "" && e.prefix.indexOf("CLCK-" + runId15 + " ") === 0;
+      }, 8000, "stagec-lock");
+      rep15.runIdOk = !!runId15;
+      rep15.lockTextSame = !!(st().text === base15);
+      rep15.lockTaskSame = !!(tokA15 && st().currentTaskToken === tokA15);
+      rep15.lockDiscard = ((st().autoLockDiscardCount || 0) > discard015);
+      // AutoLock 只丢弃新广播，不停止当前朗读：A 的后续句子仍会 speak，故不断言 speak 不增
+      report("stagec-lock", rep15);
+
+      // ①b 锁内超长广播：必须在 tooLong 处理之前丢弃（不置超限态）
+      var over015 = st().overLimitChars || 0;
+      var discardOver015 = st().autoLockDiscardCount || 0;
+      var seqOver15 = st().lastEventSeq || 0;
+      report("stagec-over-arm", {});
+      rep15.overEventOk = await waitClipboardEvent(seqOver15, function (e) {
+        return e.tooLong === true && e.chars === 23000;
+      }, 8000, "stagec-over");
+      var overEvents15 = clipObs.filter(function (e) { return e.seq > seqOver15; });
+      rep15.overIsolationOk = overEvents15.length === 1 &&
+        overEvents15[0].tooLong === true && overEvents15[0].chars === 23000;
+      rep15.overTextSame = !!(st().text === base15);
+      rep15.overNotSet = !!((st().overLimitChars || 0) === over015);
+      rep15.overDiscard = ((st().autoLockDiscardCount || 0) > discardOver015);
+      rep15.overTaskSame = !!(tokA15 && st().currentTaskToken === tokA15);
+      report("stagec-over", rep15);
+
+      // ② 暂停中推送：必须先证明任务确实进入 paused，再验证广播丢弃
+      clickAction("pause");
+      var pausedReady = await waitFor(function () {
+        return st().readerState === "paused";
+      }, 5000, 50);
+      var tokP15 = st().currentTaskToken;
+      var seqPaused15 = st().lastEventSeq || 0;
+      report("stagec-paused-arm", {});
+      rep15.pausedEventOk = await waitClipboardEvent(seqPaused15, function (e) {
+        return runId15 !== "" && e.prefix.indexOf("CPAU-" + runId15 + " ") === 0;
+      }, 8000, "stagec-paused");
+      rep15.pausedReady = !!pausedReady;
+      rep15.pausedStill = !!(st().readerState === "paused");
+      rep15.pausedTextSame = !!(st().text === base15);
+      rep15.pausedTaskSame = !!(tokP15 && st().currentTaskToken === tokP15);
+      report("stagec-paused", rep15);
+
+      // ③ 锁定中手动导入：先等 CMAN 自动广播被页面看到（锁内丢弃但序号推进），
+      //    证明 Host 已读取新剪贴板内容，再执行手动导入（避免读到旧文本）
+      var seqManual15 = st().lastEventSeq || 0;
+      report("stagec-manual-arm", {});
+      rep15.manualEventOk = await waitClipboardEvent(seqManual15, function (e) {
+        return runId15 !== "" && e.prefix.indexOf("CMAN-" + runId15 + " ") === 0;
+      }, 10000, "stagec-manual");
+      var manOk15 = false;
+      if (rep15.manualEventOk) {          // 事件缺失：停止本场景后续动作
+        clickAction("import");
+        manOk15 = await waitFor(function () {
+          return String(st().text || "").indexOf("CMAN-" + runId15 + " ") === 0 &&
+                 !!st().currentTaskToken && st().currentTaskToken !== tokA15;
+        }, 15000, 100);
+      }
+      rep15.manualDelivered = !!manOk15;
+      rep15.manualOldInactive = !!(tokA15 && tokA15.active === false);
+      var current15 = st().currentTaskToken;
+      rep15.manualNewLocked = !!(
+        current15 &&
+        current15.active === true &&
+        st().autoLock === true &&
+        ["pending", "playing", "paused"].indexOf(current15.phase) !== -1
+      );
+      report("stagec-manual", rep15);
+
+      // ④ 锁定中 Paste：替换并停止，不自动起播
+      var tokB15 = st().currentTaskToken;
+      var speakB15 = metrics().speakCalls;
+      firePaste13("CPASTE-" + Date.now() + " paste override text.");
+      await waitFor(function () {
+        return /^CPASTE-/.test(String(st().text || "")) &&
+               st().currentTaskToken === null && st().readerState !== "playing";
+      }, 3000, 50);
+      rep15.pasteReplaced = /^CPASTE-/.test(String(st().text || ""));
+      rep15.pasteTaskCleared = !!(st().currentTaskToken === null);
+      rep15.pasteStopped = !!(st().readerState !== "playing");
+      rep15.pasteNoSpeak = !!(metrics().speakCalls === speakB15);
+      report("stagec-paste", rep15);
+
+      // ④b Drop 有效文本替换：终止当前任务、更新文本、不自动起播
+      firePaste13("CDROPPRE-" + Date.now() + " alpha beta gamma delta epsilon zeta eta.");
+      await sleep(250);
+      clickAction("play");
+      var dropPlaying = await waitFor(function () {
+        return st().readerState === "playing" && !!st().currentTaskToken;
+      }, 10000, 50);
+      var tokDrop15 = st().currentTaskToken;
+      var speakD15 = metrics().speakCalls;
+      fireDrop13("CDROP-" + Date.now() + " drop override text.");
+      await waitFor(function () {
+        return /^CDROP-/.test(String(st().text || "")) &&
+               st().currentTaskToken === null && st().readerState !== "playing";
+      }, 3000, 50);
+      rep15.dropWasPlaying = !!dropPlaying;
+      rep15.dropReplaced = /^CDROP-/.test(String(st().text || ""));
+      rep15.dropTaskCleared = !!(tokDrop15 && tokDrop15.active === false &&
+        st().currentTaskToken === null);
+      rep15.dropStopped = !!(st().readerState !== "playing");
+      rep15.dropNoSpeak = !!(metrics().speakCalls === speakD15);
+      report("stagec-drop", rep15);
+
+      // ④c 自然结束解锁：结束后自动广播可正常接受（timely 关，避免再起播）
+      if (timelyEl15 && timelyEl15.checked) { timelyEl15.click(); await sleep(300); }
+      firePaste13("CEND1-" + Date.now() + " short end.");
+      await sleep(250);
+      clickAction("play");
+      var endPlaying15 = await waitFor(function () {
+        return st().readerState === "playing" && !!st().currentTaskToken;
+      }, 10000, 50);
+      var ended15 = await waitFor(function () {
+        return !st().currentTaskToken && st().readerState === "idle";
+      }, 20000, 100);
+      rep15.endReached = !!(endPlaying15 && ended15);
+      var seqEnd15 = st().lastEventSeq || 0;
+      report("stagec-end-arm", {});
+      rep15.endEventOk = await waitClipboardEvent(seqEnd15, function (e) {
+        return runId15 !== "" && e.prefix.indexOf("CEND2-" + runId15 + " ") === 0;
+      }, 8000, "stagec-end");
+      if (rep15.endEventOk) {
+        await waitFor(function () {
+          return String(st().text || "").indexOf("CEND2-" + runId15 + " ") === 0;
+        }, 3000, 50);
+      }
+      rep15.endAccepted = runId15 !== "" &&
+        String(st().text || "").indexOf("CEND2-" + runId15 + " ") === 0;
+      rep15.endNoTask = !!(st().currentTaskToken === null);
+      report("stagec-end", rep15);
+
+      // ⑤ 归位：关闭 AutoLock 与及时语音并确认持久化
+      if (lockEl15 && lockEl15.checked) lockEl15.click();
+      if (timelyEl15 && timelyEl15.checked) timelyEl15.click();
+      await sleep(500);
+      var cfg15 = null;
+      try { cfg15 = await ClipRPC.call("config.get"); } catch (e) { cfg15 = null; }
+      rep15.restored = !!(cfg15 && cfg15.autoLock === false &&
+        cfg15.timelyVoice === false && st().autoLock === false &&
+        st().timelyVoice === false);
+      report("stagec-restore", rep15);
+
       // ---- 完成 ----
       clickAction("stop");
       await sleep(300);

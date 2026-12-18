@@ -149,6 +149,11 @@ $textAiC = "AIC-$runId on-window clipboard text C"
 # Markdown/URL markers are stripped while plain words remain.
 $textStageAManual = "MANUAL-$runId **bold** text https://example.com/manual"
 $textStageAAuto   = "AUTO-$runId **bold** https://example.com/auto"
+# C 鎵?S15锛氶攣鍐?鏆傚仠鎺ㄩ€佷笌鎵嬪姩瀵煎叆鏂囨湰
+$textStageCLock   = "CLCK-$runId locked auto broadcast text"
+$textStageCPaused = "CPAU-$runId paused auto broadcast text"
+$textStageCManual = "CMAN-$runId manual import text"
+$textStageCEnd    = "CEND2-$runId natural end broadcast accepted"
 
 # ---------- 5. launch host --readertest ----------
 if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
@@ -295,6 +300,31 @@ try {
       # S13: autoImport back on, both filters on -> automatic broadcast path.
       $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textStageAAuto -HoldMs 30 2>&1
       Write-Output ("stagea auto helper: " + ($out -join " "))
+    }
+    "stagec-lock-arm" = {
+      # S15: AutoLock on + playing -> this auto broadcast must be discarded.
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textStageCLock -HoldMs 30 2>&1
+      Write-Output ("stagec lock helper: " + ($out -join " "))
+    }
+    "stagec-over-arm" = {
+      # S15: AutoLock on + playing + oversized text -> discarded before tooLong handling.
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textOver -HoldMs 30 2>&1
+      Write-Output ("stagec over helper: " + ($out -join " "))
+    }
+    "stagec-paused-arm" = {
+      # S15: AutoLock on + paused -> also discarded.
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textStageCPaused -HoldMs 30 2>&1
+      Write-Output ("stagec paused helper: " + ($out -join " "))
+    }
+    "stagec-end-arm" = {
+      # S15: task ended naturally -> this broadcast must be accepted (lock released).
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textStageCEnd -HoldMs 30 2>&1
+      Write-Output ("stagec end helper: " + ($out -join " "))
+    }
+    "stagec-manual-arm" = {
+      # S15: locked manual import -> targeted delivery must be exempt and hand over A->B.
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textStageCManual -HoldMs 30 2>&1
+      Write-Output ("stagec manual helper: " + ($out -join " "))
     }
   }
   $done = @{}
@@ -553,6 +583,58 @@ Check "S13 live: toggling filters while playing leaves text, textarea and reader
    $ev.persisted -eq $true -and $ev.restored -eq $true) `
   ($ev | ConvertTo-Json -Compress)
 
+# ---- S15: C 鎵?AutoLock 涓㈠純闂?/ 鏆傚仠閿佸畾 / 鎵嬪姩瀵煎叆浜ゆ帴 / Paste 鏇挎崲 ----
+$ev = Get-Ev "stagec-lock"
+Check "S15 AutoLock playing: auto broadcast discarded (event observed, text/task/discard count)" `
+  ($ev -and $ev.lockOn -eq $true -and $ev.lockEventOk -eq $true -and `
+   $ev.runIdOk -eq $true -and $ev.lockTextSame -eq $true -and `
+   $ev.lockTaskSame -eq $true -and $ev.lockDiscard -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagec-over"
+Check "S15 locked oversized broadcast: discarded before tooLong, no over-limit state" `
+  ($ev -and $ev.overEventOk -eq $true -and $ev.overIsolationOk -eq $true -and `
+   $ev.overTextSame -eq $true -and $ev.overNotSet -eq $true -and `
+   $ev.overDiscard -eq $true -and $ev.overTaskSame -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagec-paused"
+Check "S15 AutoLock paused: auto broadcast discarded; paused token preserved" `
+  ($ev -and $ev.pausedEventOk -eq $true -and $ev.pausedReady -eq $true -and `
+   $ev.pausedStill -eq $true -and $ev.pausedTextSame -eq $true -and `
+   $ev.pausedTaskSame -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagec-manual"
+Check "S15 locked manual import: delivered; old task inactive; new task locked" `
+  ($ev -and $ev.manualEventOk -eq $true -and $ev.manualDelivered -eq $true -and `
+   $ev.manualOldInactive -eq $true -and $ev.manualNewLocked -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagec-paste"
+Check "S15 locked paste: text replaced, task cleared, reading stopped, no autoplay" `
+  ($ev -and $ev.pasteReplaced -eq $true -and $ev.pasteTaskCleared -eq $true -and `
+   $ev.pasteStopped -eq $true -and $ev.pasteNoSpeak -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagec-drop"
+Check "S15 locked drop: text replaced, old task terminated, no autoplay" `
+  ($ev -and $ev.dropWasPlaying -eq $true -and $ev.dropReplaced -eq $true -and `
+   $ev.dropTaskCleared -eq $true -and $ev.dropStopped -eq $true -and `
+   $ev.dropNoSpeak -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagec-end"
+Check "S15 natural end: lock released; subsequent auto broadcast accepted" `
+  ($ev -and $ev.endReached -eq $true -and $ev.endEventOk -eq $true -and `
+   $ev.endAccepted -eq $true -and $ev.endNoTask -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "stagec-restore"
+Check "S15 restore: AutoLock and timely voice off and persisted" `
+  ($ev -and $ev.restored -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
 # Host-side privacy evidence (design 2.1.1): CLIP_READ counters from host.log.
 $finalAuto = Get-ClipReadN "auto"
 $finalMan  = Get-ClipReadN "manual"
@@ -562,10 +644,10 @@ Check "S11 host: zero auto clipboard reads across off window (A+B pushes)" `
 Check "S11 host: auto reads resumed after re-enable (C push)" `
   ($script:snapAuto2 -ge 0 -and $finalAuto -gt $script:snapAuto2) `
   ("snap2=" + $script:snapAuto2 + " final=" + $finalAuto)
-Check "S11 host: exactly one manual read in S11 off window; S13 adds exactly one more" `
+Check "S11 host: exactly one manual read in S11 off window; S13 and S15 add exactly one each" `
   ($script:snapMan1 -ge 0 -and $script:snapMan2 -eq ($script:snapMan1 + 1) -and `
-   $finalMan -eq ($script:snapMan2 + 1)) `
-  ("man1=" + $script:snapMan1 + " man2=" + $script:snapMan2 + " final=" + $finalMan)
+   $finalMan -eq ($script:snapMan2 + 2)) `
+  ("man1=" + $script:snapMan1 + " man2=" + $script:snapMan2 + " final=" + $finalMan + " (+S13 +S15)")
 
 $ev = Get-Ev "done"
 Check "session completed (test.done)" ($ev -ne $null) ""

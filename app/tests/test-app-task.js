@@ -131,6 +131,14 @@ function makeEnv(opts) {
   vm.createContext(sandbox);
   sandbox.window = sandbox;    // window === 全局对象：window.* 与裸名同一引用
 
+  // C 批：processIncomingText 依赖 normalize.js（与产品 index.html 加载顺序一致）
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../web/js/normalize.js"), "utf8"),
+    sandbox, { filename: "normalize.js" });
+  // 可选加载 import.js（手动导入用例需要非 null imp）
+  if (opts && opts.withImport) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../web/js/import.js"), "utf8"),
+      sandbox, { filename: "import.js" });
+  }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../web/js/reader.js"), "utf8"),
     sandbox, { filename: "reader.js" });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../web/js/app.js"), "utf8"),
@@ -185,6 +193,30 @@ function makeEnv(opts) {
     inputText(value) {
       const target = { id: "requestText", value: value };
       (docHandlers.input || []).forEach(fn => fn({ target: target }));
+    },
+    // C 批：派发真实 paste / drop 委托（走产品 insertFromIncoming → 替换事务）
+    firePaste(raw) {
+      // 选区覆盖全文：模拟“粘贴替换当前文本”（候选 = raw，便于确定性断言）
+      const target = { id: "requestText", value: this.state.text, selectionStart: 0,
+                       selectionEnd: this.state.text.length };
+      const ev = {
+        target: target,
+        preventDefault() {},
+        clipboardData: { getData() { return raw; } }
+      };
+      (docHandlers.paste || []).forEach(fn => fn(ev));
+      return target;
+    },
+    fireDrop(raw) {
+      const target = { id: "requestText", value: this.state.text, selectionStart: 0,
+                       selectionEnd: this.state.text.length };
+      const ev = {
+        target: target,
+        preventDefault() {},
+        dataTransfer: { files: [], types: ["text/plain"], getData() { return raw; } }
+      };
+      (docHandlers.drop || []).forEach(fn => fn(ev));
+      return target;
     }
   };
 
@@ -1178,6 +1210,370 @@ async function main() {
     eq(env2.rpcCount("lease.acquire"), 0, "manual 空文本无 acquire");
     eq(env2.speech.speakCount, 0, "manual 空文本无 speak");
     env2.state.pendingStart = null;          // 用例结束清理
+  });
+
+  // ------------------------------------------------------------------ G8
+  console.log("\nG8 C 批：自动广播丢弃门 / 替换事务 / Reader 故障与重入");
+
+  await test("U1 锁内 playing：自动广播丢弃（文本/版本/speak 不变，诊断快照）", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoLock = true;
+    const tok = await grantPlaying(env, "manual");
+    const text0 = env.state.text, rev0 = env.state.textRevision, speak0 = env.speech.speakCount;
+    env.fireEvent("clipboard.changed", { text: "锁内新文本。" }, 7);
+    eq(env.state.text, text0, "文本不变");
+    eq(env.state.textRevision, rev0, "版本不变");
+    eq(env.speech.speakCount, speak0, "无新 speak");
+    eq(env.state.autoLockDiscardCount, 1, "丢弃计数+1");
+    eq(env.state.autoLockLastDiscard.phase, "playing", "快照 phase=playing");
+    eq(env.state.autoLockLastDiscard.taskId, tok.id, "快照 taskId");
+    eq(env.state.lastEventSeq, 7, "事件序号推进");
+  });
+
+  await test("U2 锁内 paused：自动广播仍丢弃", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoLock = true;
+    const tok = await grantPlaying(env, "manual");
+    tok.phase = "paused";
+    const text0 = env.state.text;
+    env.fireEvent("clipboard.changed", { text: "暂停期新文本。" }, 8);
+    eq(env.state.text, text0, "文本不变");
+    eq(env.state.autoLockDiscardCount, 1, "丢弃计数+1");
+    eq(env.state.autoLockLastDiscard.phase, "paused", "快照 phase=paused");
+  });
+
+  await test("U3 锁内 pending token：自动广播丢弃，不启动 Reader", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoLock = true;
+    setupCurrent(env, "manual");
+    const text0 = env.state.text, acq0 = env.rpcCount("lease.acquire");
+    env.fireEvent("clipboard.changed", { text: "pending 新文本。" }, 9);
+    eq(env.state.text, text0, "文本不变");
+    eq(env.rpcCount("lease.acquire"), acq0, "无 acquire");
+    eq(env.speech.speakCount, 0, "无 speak");
+    eq(env.state.autoLockDiscardCount, 1, "丢弃计数+1");
+  });
+
+  await test("U4 锁内超长自动广播：先于 tooLong 丢弃，不置超限态", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoLock = true;
+    await grantPlaying(env, "manual");
+    const over0 = env.state.overLimitChars;
+    env.fireEvent("clipboard.changed", { tooLong: true, chars: 6000 }, 10);
+    eq(env.state.overLimitChars, over0, "不置超限态");
+    eq(env.state.autoLockDiscardCount, 1, "丢弃计数+1");
+  });
+
+  await test("U5 锁内序号推进与关开关后接受：不重放、正常替换", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoLock = true;
+    const tok = await grantPlaying(env, "manual");
+    env.fireEvent("clipboard.changed", { text: "丢弃文本。" }, 11);
+    eq(env.state.lastEventSeq, 11, "丢弃事件仍推进序号");
+    eq(env.state.autoLockDiscardCount, 1, "丢弃一次");
+    env.state.autoLock = false;                  // 运行中关锁
+    const cancel0 = env.speech.cancelCount;
+    env.fireEvent("clipboard.changed", { text: "恢复文本。" }, 12);
+    eq(env.state.text, "恢复文本。", "锁关后接受新文本");
+    eq(env.state.lastEventSeq, 12, "新事件序号推进");
+    eq(tok.active, false, "timely 关 → 旧任务终止");
+    eq(env.state.currentTaskToken, null, "无任务");
+    eq(env.speech.cancelCount, cancel0 + 1, "停止旧 Reader 一次");
+  });
+
+  await test("U6 timely 关 + 锁外自动广播：终止旧任务、不解锁残留", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    const tok = await grantPlaying(env, "manual");
+    eq(env.state.timelyVoice, false, "前置 timely=false");
+    const cancel0 = env.speech.cancelCount, acq0 = env.rpcCount("lease.acquire");
+    env.fireEvent("clipboard.changed", { text: "锁外新文本。" }, 13);
+    eq(env.state.text, "锁外新文本。", "文本替换");
+    eq(tok.active, false, "旧 token 终止");
+    eq(env.state.currentTaskToken, null, "current 清空");
+    eq(env.state.leaseOwnerToken, null, "归属清理");
+    eq(env.speech.cancelCount, cancel0 + 1, "stop 一次");
+    eq(env.rpcCount("lease.acquire"), acq0, "不自动起播");
+  });
+
+  await test("U7 Paste 成功：替换 + 终止旧任务 + 不自动起播（timely 开）", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.timelyVoice = true;
+    const tok = await grantPlaying(env, "manual");
+    const acq0 = env.rpcCount("lease.acquire"), speak0 = env.speech.speakCount;
+    const cancel0 = env.speech.cancelCount;
+    env.firePaste("粘贴文本。");
+    eq(env.state.text, "粘贴文本。", "文本替换");
+    eq(tok.active, false, "旧 token 终止");
+    eq(env.state.currentTaskToken, null, "无新任务");
+    eq(env.speech.cancelCount, cancel0 + 1, "stop 一次");
+    eq(env.rpcCount("lease.acquire"), acq0, "即使 timely 开也不起播");
+    eq(env.speech.speakCount, speak0, "无新 speak");
+  });
+
+  await test("U8 Paste 失败（超限）：任务/锁/文本/Reader 均不变", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.maxInputChars = 1000;
+    const tok = await grantPlaying(env, "manual");
+    const text0 = env.state.text, rev0 = env.state.textRevision;
+    const cancel0 = env.speech.cancelCount;
+    env.firePaste("超".repeat(1200));
+    eq(env.state.text, text0, "文本不变");
+    eq(env.state.textRevision, rev0, "版本不变");
+    eq(tok.active, true, "token 保持");
+    eq(env.state.currentTaskToken, tok, "任务保持");
+    eq(env.speech.cancelCount, cancel0, "无 stop");
+    eq(env.state.overLimitChars, 1200, "置超限规模");
+  });
+
+  await test("U9 Drop 相同文本：无意义替换不终止任务", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    const tok = await grantPlaying(env, "manual");
+    const rev0 = env.state.textRevision, cancel0 = env.speech.cancelCount;
+    env.fireDrop(env.state.text);
+    eq(env.state.textRevision, rev0, "版本不变");
+    eq(tok.active, true, "token 保持");
+    eq(env.state.currentTaskToken, tok, "任务保持");
+    eq(env.speech.cancelCount, cancel0, "无 stop");
+  });
+
+  await test("U10 锁内手动导入：豁免锁、交接新任务并保持锁", async () => {
+    const env = makeEnv({ boot: true, withImport: true });
+    env.boot();
+    env.state.autoLock = true;
+    env.state.timelyVoice = true;
+    const A = await grantPlaying(env, "manual");
+    env.click("import");
+    const rid = env.rpcParams("clip.read").requestId;
+    env.respond("clip.read", { ok: true });
+    await env.flush();
+    env.fireEvent("clipboard.changed", { requestId: rid, text: "手动导入文本。" }, 14);
+    env.respond("lease.acquire", { held: true, epoch: 2 });
+    await env.flush();
+    const B = env.state.currentTaskToken;
+    ok(B && B !== A, "建立新任务 B");
+    eq(A.active, false, "A 失效");
+    eq(env.state.text, "手动导入文本。", "文本替换");
+    eq(B.phase, "playing", "B 起播");
+    eq(env.task.isAutoLocked(), true, "B 继续受锁保护");
+  });
+
+  await test("U11 Path A 交接顺序：停 A 时 B 已 current、A 已失效、无提前 setText", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.timelyVoice = true;
+    const A = await grantPlaying(env, "manual");
+    const order = [];
+    const origStop = env.reader.stop, origSetText = env.reader.setText;
+    env.reader.stop = function () {
+      order.push({ type: "stop", currentId: env.state.currentTaskToken ? env.state.currentTaskToken.id : 0,
+                   aActive: A.active, currentIsA: env.state.currentTaskToken === A });
+      return origStop.apply(env.reader, arguments);
+    };
+    env.reader.setText = function () {
+      order.push({ type: "setText" });
+      return origSetText.apply(env.reader, arguments);
+    };
+    env.fireEvent("clipboard.changed", { text: "交接文本。" }, 15);
+    env.respond("lease.acquire", { held: true, epoch: 2 });
+    await env.flush();
+    const B = env.state.currentTaskToken;
+    ok(B && B !== A, "B 已建立");
+    ok(order.length >= 2, "记录到 stop/setText 事件");
+    eq(order[0].type, "stop", "首次 Reader 操作是 stop（不是 setText）");
+    eq(order[0].currentIsA, false, "stop 时 current 已不是 A");
+    eq(order[0].aActive, false, "stop 时 A 已失效");
+    const setTextIdx = order.findIndex(o => o.type === "setText");
+    ok(setTextIdx > 0, "setText 在 stop 之后（acquire 成功路径）");
+    env.reader.stop = origStop;
+    env.reader.setText = origSetText;
+  });
+
+  await test("U12 Path B 无语音：终止 A、无 token/锁、pendingStart 正确", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.timelyVoice = true;
+    const A = await grantPlaying(env, "manual");
+    env.state.voices = [];
+    env.speech.voiceList = [];
+    const acq0 = env.rpcCount("lease.acquire"), cancel0 = env.speech.cancelCount;
+    env.fireEvent("clipboard.changed", { text: "无语音新文本。" }, 16);
+    eq(env.state.text, "无语音新文本。", "文本替换");
+    eq(A.active, false, "A 终止");
+    eq(env.state.currentTaskToken, null, "无新 token");
+    eq(env.state.pendingStart, "auto", "挂起 auto 起播意图");
+    eq(env.task.isAutoLocked(), false, "无任务不锁");
+    eq(env.rpcCount("lease.acquire"), acq0, "不申请 Lease");
+    eq(env.speech.cancelCount, cancel0 + 1, "停止 A 一次");
+  });
+
+  await test("U13 A 迟到 onend：B 的 token/phase/文本/Lease/锁均不受影响", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.timelyVoice = true;
+    env.state.autoLock = false;          // 先允许替换建立 B
+    const A = await grantPlaying(env, "manual");
+    const aRev = env.reader.getExecutionRev();
+    env.fireEvent("clipboard.changed", { text: "B 文本。" }, 17);
+    env.respond("lease.acquire", { held: true, epoch: 2 });
+    await env.flush();
+    const B = env.state.currentTaskToken;
+    ok(B && B !== A, "B 已建立");
+    env.state.autoLock = true;           // B 起播后再开锁，验证锁不因旧回调变化
+    const text0 = env.state.text, leaseOwner = env.state.leaseOwnerToken, locked0 = env.task.isAutoLocked();
+    env.reader.onStateChange("idle", null,
+      { ownerToken: A, rev: aRev, status: "idle", reason: "natural" });
+    eq(env.state.currentTaskToken, B, "B 仍为 current");
+    eq(B.active, true, "B 未失效");
+    eq(B.phase, "playing", "B phase 不变");
+    eq(env.state.text, text0, "文本不变");
+    eq(env.state.leaseOwnerToken, leaseOwner, "Lease 归属不变");
+    eq(env.task.isAutoLocked(), locked0, "锁派生不变");
+  });
+
+  await test("U14 手动导入过期 requestId：不影响当前任务", async () => {
+    const env = makeEnv({ boot: true, withImport: true });
+    env.boot();
+    const tok = await grantPlaying(env, "manual");
+    const text0 = env.state.text, rev0 = env.state.textRevision;
+    env.fireEvent("clipboard.changed", { requestId: 9999, text: "未发起文本。" }, 18);
+    eq(env.state.text, text0, "not-issued 不替换");
+    eq(env.state.textRevision, rev0, "版本不变");
+    eq(env.state.currentTaskToken, tok, "任务不变");
+  });
+
+  await test("U15 手动导入 duplicate / 非 latest：只记账不替换", async () => {
+    const env = makeEnv({ boot: true, withImport: true });
+    env.boot();
+    env.click("import");
+    const rid1 = env.rpcParams("clip.read").requestId;
+    env.respond("clip.read", { ok: true });
+    await env.flush();
+    env.fireEvent("clipboard.changed", { requestId: rid1, text: "第一次导入。" }, 19);
+    const rev1 = env.state.textRevision;
+    eq(env.state.text, "第一次导入。", "首次交付应用");
+    env.fireEvent("clipboard.changed", { requestId: rid1, text: "重复导入。" }, 20);
+    eq(env.state.text, "第一次导入。", "duplicate 不替换");
+    eq(env.state.textRevision, rev1, "duplicate 不增版本");
+
+    env.click("import");
+    const rid2 = env.rpcParams("clip.read").requestId;
+    env.respond("clip.read", { ok: true });
+    await env.flush();
+    env.fireEvent("clipboard.changed", { requestId: rid1, text: "迟到旧请求。" }, 21);
+    eq(env.state.text, "第一次导入。", "非 latest 不替换");
+    env.fireEvent("clipboard.changed", { requestId: rid2, text: "最新请求。" }, 22);
+    eq(env.state.text, "最新请求。", "latest 正常替换");
+  });
+
+  await test("U16 finish 内 stop 失败：故障置位、广播被门控、Play 被拒、Stop 恢复", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    const tok = await grantPlaying(env, "manual");
+    const origStop = env.reader.stop;
+    let stopCalls = 0;
+    env.reader.stop = function () { stopCalls++; throw new Error("stop boom"); };
+    env.click("stop");
+    eq(stopCalls, 1, "stop 恰一次");
+    eq(tok.active, false, "token 失效");
+    eq(env.state.currentTaskToken, null, "current 清空");
+    ok(env.state.readerFault, "故障态置位");
+    eq(env.rpcCount("lease.release"), 1, "按归属释放一次");
+
+    const text0 = env.state.text;
+    env.fireEvent("clipboard.changed", { text: "故障期广播。" }, 23);
+    eq(env.state.text, text0, "故障期广播被丢弃");
+    eq(env.state.readerFaultDiscardCount, 1, "故障丢弃计数+1");
+    eq(env.state.lastEventSeq, 23, "序号推进");
+
+    env.click("play");
+    eq(env.state.errorKey, "errSpeechDown", "Play 被拒并提示");
+
+    env.reader.stop = origStop;
+    env.click("stop");
+    eq(env.state.readerFault, null, "恢复成功后清除故障");
+  });
+
+  await test("U17 Path A 停 A 失败：B 不 acquire/play、releasePrev 至多一次", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.timelyVoice = true;
+    const A = await grantPlaying(env, "manual");
+    const origStop = env.reader.stop;
+    let stopCalls = 0;
+    env.reader.stop = function () { stopCalls++; throw new Error("stop boom"); };
+    const acq0 = env.rpcCount("lease.acquire"), speak0 = env.speech.speakCount;
+    const rel0 = env.rpcCount("lease.release");
+    env.fireEvent("clipboard.changed", { text: "交接失败文本。" }, 24);
+    eq(stopCalls, 1, "停 A 恰一次");
+    eq(env.state.text, "交接失败文本。", "文本已提交（Q5）");
+    eq(A.active, false, "A 失效");
+    eq(env.state.currentTaskToken, null, "B 已终止，无 current");
+    ok(env.state.readerFault, "故障置位");
+    eq(env.rpcCount("lease.acquire"), acq0, "B 不申请 Lease");
+    eq(env.speech.speakCount, speak0, "B 不 play");
+    eq(env.rpcCount("lease.release"), rel0 + 1, "releasePrev 归还一次");
+    console.log("      U17 values: stopCalls=" + stopCalls +
+      " acquireDelta=" + (env.rpcCount("lease.acquire") - acq0) +
+      " speakDelta=" + (env.speech.speakCount - speak0) +
+      " releaseDelta=" + (env.rpcCount("lease.release") - rel0) +
+      " current=" + (env.state.currentTaskToken ? env.state.currentTaskToken.id : "null") +
+      " A.active=" + A.active + " fault=" + !!env.state.readerFault);
+    env.reader.stop = origStop;
+  });
+
+  await test("U18 故障期广播丢弃；恢复后新广播正常接受", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    await grantPlaying(env, "manual");
+    const origStop = env.reader.stop;
+    env.reader.stop = function () { throw new Error("stop boom"); };
+    env.click("stop");
+    ok(env.state.readerFault, "前置：故障态");
+    const text0 = env.state.text;
+    env.fireEvent("clipboard.changed", { text: "丢弃一。" }, 25);
+    eq(env.state.text, text0, "故障期丢弃");
+    eq(env.state.readerFaultDiscardCount, 1, "故障丢弃计数 1");
+    env.reader.stop = origStop;
+    env.click("stop");
+    eq(env.state.readerFault, null, "Stop 恢复成功");
+    env.fireEvent("clipboard.changed", { text: "恢复后广播。" }, 26);
+    eq(env.state.text, "恢复后广播。", "恢复后正常替换");
+    eq(env.state.readerFaultDiscardCount, 1, "故障计数不再增加");
+  });
+
+  await test("U19 finish 内 stop 异常：无递归终止、release/stop 次数唯一", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    const A = await grantPlaying(env, "manual");
+    const origStop = env.reader.stop;
+    let stopCalls = 0;
+    env.reader.stop = function () { stopCalls++; throw new Error("stop boom"); };
+    env.state.pendingRead = { revision: env.state.textRevision };
+    env.click("stop");
+    eq(stopCalls, 1, "stop 唯一一次（无递归）");
+    eq(env.rpcCount("lease.release"), 1, "release 唯一一次");
+    eq(A.active, false, "token 已失效");
+    eq(env.state.currentTaskToken, null, "current 已清");
+    eq(env.state.pendingRead, null, "pendingRead 只清一次");
+    ok(env.state.readerFault, "故障置位");
+    eq(env.task.finishReadTask(A, "manual-stop"), false, "重复终止返回 false");
+    eq(stopCalls, 1, "重复终止不再 stop");
+    eq(env.rpcCount("lease.release"), 1, "重复终止不再 release");
+    console.log("      U19 values: stopCalls=" + stopCalls +
+      " releaseCalls=" + env.rpcCount("lease.release") +
+      " current=" + (env.state.currentTaskToken ? env.state.currentTaskToken.id : "null") +
+      " A.active=" + A.active + " pendingRead=" + (env.state.pendingRead ? "set" : "null") +
+      " fault=" + !!env.state.readerFault);
+    env.reader.stop = origStop;
   });
 
   // ---------------------------------------------------------------- 汇总
