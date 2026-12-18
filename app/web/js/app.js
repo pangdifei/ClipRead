@@ -942,7 +942,10 @@
 
     // R5：清单就绪且音色已按当前语言锁定后，兑现挂起的起播请求
     //（绝不使用浏览器默认语音；清单持续为空则提示保留、请求继续挂起）
-    if (state.pendingStart && state.text) {
+    if (state.pendingStart && !state.text) {
+      // B6/G2 消费防护：文本为空时 auto 意图不得继续存活（manual 保留）
+      if (state.pendingStart === "auto") state.pendingStart = null;
+    } else if (state.pendingStart && state.text) {
       var kind = state.pendingStart;
       state.pendingStart = null;
       startRead(kind);
@@ -1530,6 +1533,9 @@
   function commitText(value) {
     var wasOver = state.overLimitChars > 0;
     state.overLimitChars = 0;   // 正常提交 → 解除历史超限提示
+    // B6/G2：权威新文本为空 → 旧 auto 起播意图失效（manual 保留）。
+    // 判空与 startRead 的 !state.text 同口径；不改变下方 updateView 触发条件。
+    if (!value && state.pendingStart === "auto") state.pendingStart = null;
     if (state.text !== value) {
       state.text = value;
       state.textRevision++;
@@ -1746,6 +1752,9 @@
         if (!hadTask)
           reader.stop();             // ③ 仅无任务时兜底停——与①按入口状态互斥，单次 stop
         state.leaseOwnerToken = null; // ④ 出口保证：归属无条件清零（含无 token 情形）
+        // B6/G1：断连结束本次连接生命周期——auto 起播意图不得跨重连存活；
+        // manual 为用户显式意图，暂保留（B6 裁定）。
+        if (state.pendingStart === "auto") state.pendingStart = null;
       }
       updateView();
       if (state.connected) {

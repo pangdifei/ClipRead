@@ -180,6 +180,11 @@ function makeEnv(opts) {
     changeEl(id, checked) {
       const target = { id: id, checked: !!checked, getAttribute() { return null; } };
       (docHandlers.change || []).forEach(fn => fn({ target: target }));
+    },
+    // B6/G2：派发真实 input 委托（走产品 commitText 链路）
+    inputText(value) {
+      const target = { id: "requestText", value: value };
+      (docHandlers.input || []).forEach(fn => fn({ target: target }));
     }
   };
 
@@ -1084,6 +1089,95 @@ async function main() {
     env.speech.voiceList = [{ voiceURI: "v:zh", name: "Zh Voice", lang: "zh-CN" }];
     env.speech.onvoiceschanged();
     eq(env.speech.speakCount, 1, "仅起播初始1次，pendingStart 清除后清单恢复不起播");
+  });
+
+  await test("H13 G1 断连清除 pendingStart=auto：清单就绪不得起播", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.connected = true;
+    env.state.voices = [];
+    env.speech.voiceList = [];
+    env.task.startRead("auto");
+    eq(env.state.pendingStart, "auto", "挂起 auto");
+    eq(env.state.currentTaskToken, null, "挂起阶段无 token");
+    eq(env.rpcCount("lease.acquire"), 0, "挂起阶段零 acquire");
+
+    env.fireConn("disconnected");
+    eq(env.state.connected, false, "断连处理已发生");
+    eq(env.state.pendingStart, null, "断连清除 auto pendingStart");
+    eq(env.state.currentTaskToken, null, "无 token");
+    eq(env.rpcCount("lease.release"), 0, "断连零 release");
+
+    env.speech.voiceList = [{ voiceURI: "v:zh", name: "Zh Voice", lang: "zh-CN" }];
+    env.speech.onvoiceschanged();
+    eq(env.rpcCount("lease.acquire"), 0, "清单就绪不得 acquire");
+    eq(env.speech.speakCount, 0, "清单就绪不得起播");
+    eq(env.state.currentTaskToken, null, "不得建立 token");
+  });
+
+  await test("H14 G1 manual 对照：断连保留 pendingStart=manual", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.connected = true;
+    env.state.voices = [];
+    env.speech.voiceList = [];
+    env.task.startRead("manual");
+    eq(env.state.pendingStart, "manual", "挂起 manual");
+
+    env.fireConn("disconnected");
+    eq(env.state.connected, false, "断连处理已发生");
+    eq(env.state.pendingStart, "manual", "manual 意图保留");
+    eq(env.state.currentTaskToken, null, "无 token");
+    eq(env.rpcCount("lease.acquire"), 0, "无 acquire");
+    eq(env.speech.speakCount, 0, "无 speak");
+
+    env.click("stop");
+    eq(env.state.pendingStart, null, "Stop 清理 manual pendingStart");
+  });
+
+  await test("H15 G2 空文本主清理：清空后新文本 + 清单就绪不复活", async () => {
+    const env = makeEnv();
+    env.state.voices = [];
+    env.speech.voiceList = [];
+    env.task.startRead("auto");
+    eq(env.state.pendingStart, "auto", "挂起 auto");
+    const acq0 = env.rpcCount("lease.acquire");
+    const speak0 = env.speech.speakCount;
+
+    env.inputText("");                       // 真实 input 委托 → commitText
+    eq(env.state.text, "", "文本已清空");
+    eq(env.state.pendingStart, null, "空文本清除 auto pendingStart");
+
+    env.speech.voiceList = [{ voiceURI: "v:zh", name: "Zh Voice", lang: "zh-CN" }];
+    env.speech.onvoiceschanged();
+    env.inputText("新文本。");
+    env.speech.onvoiceschanged();
+    await env.flush();
+    await env.wait(100);
+    eq(env.rpcCount("lease.acquire"), acq0, "无新增 acquire");
+    eq(env.speech.speakCount, speak0, "无新增 speak");
+    eq(env.state.currentTaskToken, null, "无 token");
+  });
+
+  await test("H16 G2 消费防护：auto + 空文本在清单就绪时清除；manual 保留", async () => {
+    const env = makeEnv();
+    env.state.text = "";
+    env.state.pendingStart = "auto";
+    env.speech.voiceList = [{ voiceURI: "v:zh", name: "Zh Voice", lang: "zh-CN" }];
+    env.speech.onvoiceschanged();
+    eq(env.state.pendingStart, null, "auto 意图清除");
+    eq(env.rpcCount("lease.acquire"), 0, "无 acquire");
+    eq(env.speech.speakCount, 0, "无 speak");
+
+    const env2 = makeEnv();
+    env2.state.text = "";
+    env2.state.pendingStart = "manual";
+    env2.speech.voiceList = [{ voiceURI: "v:zh", name: "Zh Voice", lang: "zh-CN" }];
+    env2.speech.onvoiceschanged();
+    eq(env2.state.pendingStart, "manual", "manual 意图保留");
+    eq(env2.rpcCount("lease.acquire"), 0, "manual 空文本无 acquire");
+    eq(env2.speech.speakCount, 0, "manual 空文本无 speak");
+    env2.state.pendingStart = null;          // 用例结束清理
   });
 
   // ---------------------------------------------------------------- 汇总
