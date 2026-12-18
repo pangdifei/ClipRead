@@ -345,6 +345,12 @@ $pass = @($checks | Where-Object { $_.ok }).Count
 $total = $checks.Count
 $overall = if ($pass -eq $total -and $hostExitConfirmed -and $exitCode -eq 0) { "PASS" } else { "FAIL" }
 
+$records = @()
+foreach ($rec in @($evBoot, $evStartClick, $evStartFail, $evA, $evB, $evC, $evD,
+                  $evP, $evR, $evS, $evDone, $evFatal)) {
+  if ($rec) { $records += $rec }
+}
+
 $report = [pscustomobject]@{
   stage             = $stageName
   runId             = $runId
@@ -357,9 +363,7 @@ $report = [pscustomobject]@{
   outDir            = $outDir
   webRoot           = $webRoot
   checks            = $checks
-  records           = @($evBoot, $evStartClick, $evStartFail,
-                        $evA, $evB, $evC, $evD, $evP, $evR, $evS,
-                        $evDone, $evFatal | Where-Object { $_ })
+  records           = $records
 }
 $report | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outDir $reportName) -Encoding UTF8
 
