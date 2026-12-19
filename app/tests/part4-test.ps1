@@ -735,6 +735,41 @@ Check "S18 hold cleanup: no unresolved acquire stub left behind" `
   ($ev -and $ev.holdCleanupOk -eq $true -and $ev.holdEntered -eq $true) `
   ($ev | ConvertTo-Json -Compress)
 
+# ---- S19 (UI-2B/UI-2C): settings transaction state machine ----
+$ev = Get-Ev "s19-1"
+Check "S19-1 main switch failure: rollback + R-F1 feedback shown (zh or en)" `
+  ($ev -and $ev.baselineOff -eq $true -and $ev.rolledBack -eq $true -and `
+   $ev.uiRolledBack -eq $true -and $ev.fbShown -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "s19-2"
+Check "S19-2 settings mutex: five switches disabled while open, enabled after close" `
+  ($ev -and $ev.open -eq $true -and $ev.disabledAll -eq $true -and `
+   $ev.closed -eq $true -and $ev.enabledAll -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "s19-3"
+Check "S19-3 language transaction: draft only -> Save switches/persists -> Cancel keeps" `
+  ($ev -and $ev.ctlFound -eq $true -and $ev.stateUnchanged -eq $true -and `
+   $ev.skeletonKept -eq $true -and $ev.dialogOpen -eq $true -and `
+   $ev.langSwitched -eq $true -and $ev.skeletonRebuilt -eq $true -and `
+   $ev.persisted -eq $true -and $ev.cancelKeeps -eq $true -and $ev.restored -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "s19-4"
+Check "S19-4 dual language entry: header button persists, blocked while dialog open" `
+  ($ev -and $ev.clicked -eq $true -and $ev.built -eq $true -and `
+   $ev.oneSingleSet -eq $true -and $ev.persisted -eq $true -and `
+   $ev.guarded -eq $true -and $ev.noSetWhileOpen -eq $true -and $ev.restored -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "s19-5"
+Check "S19-5 rapid clicks: exactly 3 single-field sets, state/config/UI consistent" `
+  ($ev -and $ev.baselineOff -eq $true -and [int]$ev.setCount -eq 3 -and `
+   $ev.eachSingle -eq $true -and $ev.stateMatchesCfg -eq $true -and `
+   $ev.uiMatches -eq $true -and $ev.restoredOff -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
 # Host-side privacy evidence (design 2.1.1): CLIP_READ counters from host.log.
 $finalAuto = Get-ClipReadN "auto"
 $finalMan  = Get-ClipReadN "manual"
