@@ -111,6 +111,46 @@
     clearAfterRead: false
   };
 
+  // UI-2C：主窗口五开关提交状态机（设计 UI-2A v3 §4.1/§4.2）
+  //   - globalSeq 全局单调递增；每个字段自己的 latestSeq 表示「当前乐观值归属哪个操作」；
+  //   - pending[f] 为在途序号集合；confirmed[f] 为最近一次 Host 确认值（null = 未知）；
+  //   - 一次操作 op = { gseq, primaryField, affectedFields }，只发主字段一条 config.set；
+  //   - 全部记账只在运行时内存，不进配置、不上 wire（响应按闭包 gseq 关联）。
+  var OPTION_FIELDS = ["autoImport", "stripMarkdown", "stripUrls", "autoLock", "autoAppend"];
+  var optionGlobalSeq = 0;
+  var optionLatest = {};
+  var optionPending = {};
+  var optionConfirmed = {};
+  var optionCalibrating = false;   // config.get 校准同一时刻只允许一条在途
+  var optClickSnapshot = null;     // 真实点击先改 state，change 时按点击前快照算 affectedFields
+  var optClickSnapshotField = "";  // 快照所属字段：change 只消费同字段快照，防跨字段残留
+  (function initOptionLedger() {
+    for (var oi = 0; oi < OPTION_FIELDS.length; oi++) {
+      var of = OPTION_FIELDS[oi];
+      optionLatest[of] = 0;
+      optionPending[of] = {};
+      optionConfirmed[of] = null;
+    }
+  })();
+
+  function optionSnapshot() {
+    var s = {};
+    for (var i = 0; i < OPTION_FIELDS.length; i++)
+      s[OPTION_FIELDS[i]] = state[OPTION_FIELDS[i]] === true;
+    return s;
+  }
+  function optionPendingAdd(f, seq) { optionPending[f][String(seq)] = true; }
+  function optionPendingRemove(f, seq) { delete optionPending[f][String(seq)]; }
+  function optionPendingCount(f) {
+    var n = 0, m = optionPending[f], k;
+    for (k in m) if (Object.prototype.hasOwnProperty.call(m, k)) n++;
+    return n;
+  }
+  // 响应值只接受布尔；缺失/类型不符 → null（不采纳，保持原 confirmed）
+  function optionFromResponse(f, cfg) {
+    return (cfg && typeof cfg[f] === "boolean") ? cfg[f] : null;
+  }
+
   // ---------------------------------------------------------------
   // 界面文案（中英双语；zh 文案与 Stage 1 逐字一致——测试断言依赖）
   // ---------------------------------------------------------------
@@ -185,6 +225,8 @@
       cancel: "取消",
       invalidNumber: "请输入 1,000–50,000 之间的整数",
       settingsSaveFailed: "保存失败，请重试。",
+      saveFailed: "保存失败，请检查设置。",
+      saveUnknown: "无法确认保存状态，请检查连接。",
       // Stage 2.3 §9.3 朗读通道（通道 C）文案——Lease 与语音服务错误
       errLeaseLost: "朗读权已移交另一页面",
       errLeaseBusy: "另一页面正在朗读",
@@ -261,6 +303,8 @@
       cancel: "Cancel",
       invalidNumber: "Enter an integer between 1,000 and 50,000",
       settingsSaveFailed: "Failed to save settings. Please retry.",
+      saveFailed: "Save failed. Please check your settings.",
+      saveUnknown: "Could not confirm save status. Please check the connection.",
       // Stage 2.3 §9.3 reading channel (C) — Lease & speech-service errors
       errLeaseLost: "Reading rights passed to another page",
       errLeaseBusy: "Another page is reading",
@@ -587,6 +631,11 @@
       '        <span class="settings-label">' + t("clearAfterReadLabel") + '</span>' +
       '      </label>' +
       '      <p class="settings-note">' + t("clearAfterReadNote") + '</p>' +
+      '      <div class="settings-label">' + t("lang") + '</div>' +
+      '      <select id="selUiLang" class="settings-select" data-setting="uiLang">' +
+      '        <option value="zh">' + t("langZh") + '</option>' +
+      '        <option value="en">' + t("langEn") + '</option>' +
+      '      </select>' +
       '    </div>' +
       '    <div class="settings-section">' +
       '      <div class="settings-label">' + t("limitEtaLabel") + '</div>' +
@@ -822,6 +871,11 @@
     syncSettingsControls(settingsDraft.maxInputChars);
     var chk = document.getElementById("chkClearAfterRead");
     if (chk) chk.checked = settingsDraft.clearAfterRead;
+    var selLang = document.getElementById("selUiLang");
+    if (selLang) selLang.value = settingsDraft.uiLang;
+    // R-C8/R-I1：事务期间 5 个主窗口开关禁用（不产生新 gseq）
+    setSwitchOptionsDisabled(true);
+    setSettingsControlsDisabled(false);   // 新事务：弹窗控件一律可用（含 Save 按钮）
     ov.classList.add("open");
     var inp = document.getElementById("inpMaxChars");
     if (inp) inp.focus();
@@ -839,12 +893,23 @@
     var err = document.getElementById("settingsErr");
     if (err) err.textContent = "";
     closeSettings();
+    setSwitchOptionsDisabled(false);     // R-I5：事务结束恢复 5 开关可点
     if (state.uiLang !== state.uiLangBuilt) applyUiLang();
     else updateView();
   }
 
+  // R-C8：设置事务期间主窗口 5 开关禁用（与弹窗内控件分开管理，Save 失败时保持禁用）
+  var SWITCH_IDS = ["inpAutoImport", "chkStripMarkdown", "chkStripUrls",
+                    "chkAutoLock", "chkAutoAppend"];
+  function setSwitchOptionsDisabled(disabled) {
+    for (var i = 0; i < SWITCH_IDS.length; i++) {
+      var el = document.getElementById(SWITCH_IDS[i]);
+      if (el) el.disabled = disabled === true;
+    }
+  }
+
   function setSettingsControlsDisabled(disabled) {
-    var ids = ["inpMaxChars", "rngMaxChars", "chkClearAfterRead",
+    var ids = ["inpMaxChars", "rngMaxChars", "chkClearAfterRead", "selUiLang",
                "btnSettingsSave", "btnSettingsCancel"];
     for (var i = 0; i < ids.length; i++) {
       var el = document.getElementById(ids[i]);
@@ -875,6 +940,17 @@
     return false;
   }
 
+  // R-C9-5：Save 响应的完整 config 只按 gseq 门控刷新 5 开关的 confirmed，
+  // 不改它们的 state（Save patch 不含开关字段，R-I2）。
+  function applySaveSwitchConfirm(cfg, saveSeq) {
+    for (var i = 0; i < OPTION_FIELDS.length; i++) {
+      var f = OPTION_FIELDS[i];
+      if (optionLatest[f] > saveSeq) continue;   // 有更新操作 → 不刷新
+      var v = optionFromResponse(f, cfg);
+      if (v !== null) optionConfirmed[f] = v;
+    }
+  }
+
   function saveSettings() {
     if (settingsSaving || !settingsDraft) return;
     var inp = document.getElementById("inpMaxChars");
@@ -897,6 +973,7 @@
       return;
     }
     var draft = settingsDraft;
+    var saveSeq = ++optionGlobalSeq;   // R-C9-5：Save 快照序号（与开关提交共用序号空间）
     settingsSaving = true;
     setSettingsControlsDisabled(true);
     if (err) err.textContent = "";
@@ -905,12 +982,14 @@
       return res;
     }).then(function (res) {
       var langChanged = applySettingsSaveResult(res, patch, draft);
+      applySaveSwitchConfirm(res.config, saveSeq);
       settingsDraft = null;
       closeSettings();
+      setSwitchOptionsDisabled(false);   // R-I5：Save 成功后恢复 5 开关可点
       if (langChanged || state.uiLang !== state.uiLangBuilt) applyUiLang();
       else updateView();
     }).catch(function () {
-      // 失败：保留 draft/弹窗，正式状态不变，控件在 finally 恢复
+      // 失败：保留 draft/弹窗与开关禁用，正式状态不变，弹窗控件在 finally 恢复
       if (err) err.textContent = t("settingsSaveFailed");
     }).then(function () {
       settingsSaving = false;
@@ -918,12 +997,107 @@
     });
   }
 
-  // Stage 2.x：主窗口「文本自动处理」开关独立持久化（合并式写入，只写本字段）
-  function saveTextOption(name, value) {
-    if (!window.ClipRPC) return;
+  // UI-2C：主窗口「文本自动处理」开关的提交事务（R-C1/R-C2）
+  //   before = 点击前的五开关快照（真实点击时由 click 分支留存，否则现场取）；
+  //   affectedFields = primaryField ∪ 本次乐观更新真正发生变化的联动字段。
+  function commitOptionChange(primary, value, before) {
+    var prev = before || optionSnapshot();
+    var gseq = ++optionGlobalSeq;
+    state[primary] = value === true;
+    textOptionTouched[primary] = true;
+    applySwitchExclusion(primary, state[primary]);
+    var affected = [];
+    for (var i = 0; i < OPTION_FIELDS.length; i++) {
+      var f = OPTION_FIELDS[i];
+      if (f === primary || state[f] !== prev[f]) {
+        optionLatest[f] = gseq;          // 该字段当前乐观值归本次操作所有
+        optionPendingAdd(f, gseq);
+        affected.push(f);
+      }
+    }
+    updateView();                        // R-C1：乐观生效，不等 RPC
+    if (!window.ClipRPC) {
+      // RPC 未初始化：不得乐观生效后静默返回（否则 pending 永久残留、无反馈）。
+      // 统一走失败结算：confirmed 已知 → 回滚到 Host 值 + R-F1；未知 → R-F5。
+      onOptionCommitFailure(gseq, affected);
+      return;
+    }
+    // R-C2：请求只发 primaryField 的单字段 patch；联动字段不发第二条
     var patch = {};
-    patch[name] = (value === true);
-    ClipRPC.call("config.set", patch).catch(function () {});
+    patch[primary] = state[primary];
+    ClipRPC.call("config.set", patch).then(function (res) {
+      if (!res || res.ok !== true) throw new Error("config-set-failed");
+      onOptionCommitSuccess(gseq, affected, res.config);
+    }).catch(function () {
+      onOptionCommitFailure(gseq, affected);
+    });
+  }
+
+  // R-C3 成功响应：先清 affectedFields 的 pending，再逐字段判 latestSeq 门控。
+  function onOptionCommitSuccess(gseq, affected, cfg) {
+    for (var i = 0; i < affected.length; i++) optionPendingRemove(affected[i], gseq);
+    for (var j = 0; j < OPTION_FIELDS.length; j++) {
+      var f = OPTION_FIELDS[j];
+      if (optionLatest[f] > gseq) continue;        // R-C3-2：过期成功完全跳过
+      var v = optionFromResponse(f, cfg);
+      if (v !== null) optionConfirmed[f] = v;      // R-C3-3：Host 权威值记账
+      // R-C3-4：无在途且与乐观值不同 → 采纳 Host 归正值
+      if (optionConfirmed[f] !== null && optionPendingCount(f) === 0 &&
+          (state[f] === true) !== optionConfirmed[f])
+        state[f] = optionConfirmed[f];
+    }
+    setConfigFeedback("");                          // R-F2：成功不提示
+    updateView();
+  }
+
+  // R-C4/R-C5 失败响应：逐字段按归属回滚（被后续操作接管的字段跳过回滚）。
+  function onOptionCommitFailure(gseq, affected) {
+    var needCal = false;
+    for (var i = 0; i < affected.length; i++) {
+      var f = affected[i];
+      // confirmed 未知：不盲目回滚（R-C4-3）。即使本字段已被接管，也保守触发一次
+      // config.get 校准（只刷新 confirmed，不回滚任何字段）。
+      if (optionConfirmed[f] === null) needCal = true;
+      if (optionLatest[f] <= gseq) {
+        if (optionConfirmed[f] !== null)
+          state[f] = optionConfirmed[f];            // R-C4-2：回滚到自己的 confirmed
+      }
+      optionPendingRemove(f, gseq);                 // R-C4-4/R-C5
+    }
+    setConfigFeedback("saveFailed");                // R-F1：不描述回滚结果
+    updateView();
+    if (needCal) requestOptionCalibration();
+  }
+
+  // R-C7b/R-C9-4：confirmed 未知时的 config.get 校准（同一时刻最多一条在途）。
+  function requestOptionCalibration() {
+    if (optionCalibrating) return;
+    if (!window.ClipRPC || !state.connected) {
+      setConfigFeedback("saveUnknown");             // R-F5：状态未知（不伪称已还原）
+      updateView();
+      return;
+    }
+    optionCalibrating = true;
+    var s = ++optionGlobalSeq;                      // 校准快照时点（与提交共用序号空间）
+    ClipRPC.call("config.get").then(function (cfg) {
+      optionCalibrating = false;
+      for (var i = 0; i < OPTION_FIELDS.length; i++) {
+        var f = OPTION_FIELDS[i];
+        if (optionLatest[f] > s) continue;          // R-C9-1：过期快照不记账
+        var v = optionFromResponse(f, cfg);
+        if (v !== null) optionConfirmed[f] = v;
+        // R-C7b：校准成功后收敛到 Host 值（无在途时）
+        if (optionConfirmed[f] !== null && optionPendingCount(f) === 0 &&
+            (state[f] === true) !== optionConfirmed[f])
+          state[f] = optionConfirmed[f];
+      }
+      setConfigFeedback("saveFailed");              // 提交确实失败过 → 保留 R-F1
+      updateView();
+    }).catch(function () {
+      optionCalibrating = false;
+      setConfigFeedback("saveUnknown");             // R-F5
+      updateView();
+    });
   }
 
   // D1.5 §1/§6.1：autoAppend 与 autoLock 互斥。任一开启时本地同步关闭另一个
@@ -948,6 +1122,10 @@
   //     迟到请求只记账不改显示——§10.3 请求结果/反馈行分离）
   // ---------------------------------------------------------------
   var fbLast = "", fbHidden = false, fbTimer = null;
+  // UI-2C：五开关提交失败/状态未知反馈（R-F1/R-F5）——与导入反馈共用同一行：
+  // 存 key 而非文本（语言切换后自动跟随）；后触发的导入反馈会接管该行（R-F3）。
+  var cfgFbKey = "";
+  function setConfigFeedback(key) { cfgFbKey = key || ""; }
 
   // import.js 内部规范串 → [STRINGS key, {n} 参数或 null]
   function feedbackKey(raw) {
@@ -969,6 +1147,13 @@
     var el = document.getElementById("importFeedback");
     if (!el) return;
     var raw = imp ? imp.getFeedback() : "";
+    // R-F3：后触发的导入反馈接管同一行（配置类反馈不主动清除导入反馈）
+    if (cfgFbKey && raw && raw !== fbLast) cfgFbKey = "";
+    if (cfgFbKey) {
+      el.textContent = t(cfgFbKey);
+      el.className = "import-feedback bad";
+      return;
+    }
     if (raw !== fbLast) {
       fbLast = raw;
       fbHidden = false;
@@ -2229,8 +2414,15 @@
     //     先按原生 checked 提交 state，避免 wake/updateView 把勾选打回旧值；
     //     持久化由随后触发的 change 分支统一完成（单次 config.set）。
     if (textOpt) {
+      if (settingsDraft) return;   // R-C8：事务期间不产生新操作（控件亦为 disabled）
       if (el && typeof el.checked === "boolean") {
+        // UI-2C：先留存点击前的五开关快照——change 分支据此计算
+        // affectedFields（含被联动关闭的字段），不把未变化字段计入。
+        // 快照与字段绑定（最新一次点击覆盖旧快照），change 只消费同字段快照。
+        optClickSnapshot = optionSnapshot();
+        optClickSnapshotField = textOpt;
         state[textOpt] = (el.checked === true);
+        textOptionTouched[textOpt] = true;
         applySwitchExclusion(textOpt, state[textOpt]);
       }
       wake();
@@ -2457,17 +2649,19 @@
       return;
     }
 
-    // Stage 2.x：主窗口「文本自动处理」开关（UI-2 前仍为即时保存；
+    // Stage 2.x / UI-2C：主窗口「文本自动处理」开关（事务化提交，R-C1/R-C2；
     // clearAfterRead 已改为设置弹窗 draft 控件）
     var optKey = t.getAttribute ? t.getAttribute("data-textopt") : null;
     if (optKey === "autoImport" || optKey === "stripMarkdown" ||
         optKey === "stripUrls" || optKey === "autoLock" ||
         optKey === "autoAppend") {
-      textOptionTouched[optKey] = true;   // 防 config.get 迟到响应覆盖用户刚做的选择
-      state[optKey] = (t.checked === true);
-      applySwitchExclusion(optKey, state[optKey]);
-      saveTextOption(optKey, state[optKey]);
-      updateView();
+      if (settingsDraft) { updateView(); return; }   // R-C8：事务期间忽略开关变更
+      // 只消费同字段的点击快照；异常路径留下的旧快照一律丢弃并现场取
+      var optBefore = (optClickSnapshot && optClickSnapshotField === optKey)
+        ? optClickSnapshot : optionSnapshot();
+      optClickSnapshot = null;
+      optClickSnapshotField = "";
+      commitOptionChange(optKey, t.checked === true, optBefore);
       return;
     }
 
@@ -2574,7 +2768,16 @@
             }
           })
           .catch(function () {});
+        // UI-2C R-C9-1：发起即分配快照序号，响应按该序号门控 confirmed 记账
+        var optionGetSeq = ++optionGlobalSeq;
         ClipRPC.call("config.get").then(function (cfg) {
+          // R-C9-1/R-C9-3：confirmed 记账只受 gseq 门控，不受 textOptionTouched 影响
+          for (var oi = 0; oi < OPTION_FIELDS.length; oi++) {
+            var of = OPTION_FIELDS[oi];
+            if (optionLatest[of] > optionGetSeq) continue;   // 字段有更新操作 → 不更新
+            var ov = optionFromResponse(of, cfg);
+            if (ov !== null) optionConfirmed[of] = ov;
+          }
           if (cfg && typeof cfg.rate === "number" && cfg.rate >= 0.5 && cfg.rate <= 2.0) {
             state.rate = cfg.rate;
             reader.setRate(cfg.rate);
@@ -2619,6 +2822,13 @@
               state.autoLock = false;
             else
               state.autoAppend = false;
+          }
+          // 与 state 采纳同口径修正 confirmed（防御 Host 返回未归正的组合）
+          if (optionConfirmed.autoLock === true && optionConfirmed.autoAppend === true) {
+            if (textOptionTouched.autoAppend && !textOptionTouched.autoLock)
+              optionConfirmed.autoLock = false;
+            else
+              optionConfirmed.autoAppend = false;
           }
         }).catch(function () {}).then(function () {
           // 无论成败都标记配置已加载，解锁语言推导（E7：失败则按默认中文）
