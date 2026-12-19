@@ -2213,9 +2213,11 @@ async function main() {
   // state / 反馈行 / DOM（disabled·骨架·checkbox）/ RPC 记账（条数·参数·投递顺序）。
   // 旧代码预期红：U2/U3/U4a/U4b/U5/U6/U7/U9/U12/U13/U14；
   // 保持/钉住（旧代码绿）：U1/U8/U10/U11（U8/U10 为 R-I4/L1/L4 钉住项）。
-  // U4b = 设计 §4.4 T-B「人工乱序」纵深防御测试：响应完成顺序由测试人为注入，
-  // 仅验证状态机健壮性，不得表述为真实 Host 可发生的时序（真实 Host：
-  // 请求序 = 处理序 = 响应序，设计 §4.3）。
+  // T-B「人工乱序」纵深防御测试（响应完成顺序由测试人为注入，仅验证状态机健壮性，
+  // 不得表述为真实 Host 可发生的时序；真实 Host：请求序 = 处理序 = 响应序，设计 §4.3）：
+  //   - U4b：完全反转同字段响应完成顺序；
+  //   - U13：Save 响应先于在途 g2 响应到达（配置值合法，被注入的只是到达顺序）。
+  // 其余 U 例均为 T-A 真实时序（含 U5：按请求序结算的过期成功）。
   console.log("\nG13 UI-2 设置事务提交状态机：U1~U14（R-C*/R-F*/R-I*/L*）");
 
   // 设计 §7 失败反馈文案（STRINGS zh/en 各一条，UI-2C 接入反馈行）
@@ -2350,26 +2352,31 @@ async function main() {
     eq(fbUI2(env), RF1_ZH, "R-F1");
   });
 
-  await test("U5 过期成功响应（latestSeq[g] > r）不更新 confirmed、不覆盖 state（R-C3-2）", async () => {
+  await test("U5 过期成功响应（latestSeq[g] > r）不更新 confirmed、不覆盖 state（R-C3-2，T-A 真实时序）", async () => {
     const env = makeEnv({ boot: true, ui: true });
     env.boot();
     await ui2Connect(env, cfgUI2({ autoImport: false }));   // confirmed=false
     env.changeOpt("autoImport", true);    // g1 → state true
     env.changeOpt("autoImport", false);   // g2 → state false
-    // 人为先投递 g1 的成功（Host 值 true）：state 不得被覆盖、confirmed 不得记为 true
-    env.respondAt("config.set", 0, { ok: true, config: cfgUI2({ autoImport: true }) });
+    // 真实请求序结算：g1 的响应先到，但 latestSeq[autoImport]=g2 > g1 → 过期成功
+    env.respond("config.set", { ok: true, config: cfgUI2({ autoImport: true }) });   // g1
     await env.flush();
     eq(env.state.autoImport, false, "过期成功不覆盖 state");
-    // 探针：失败回滚基准 = confirmed（若被过期成功污染为 true，这里会回滚成 true）
-    env.changeOpt("autoImport", true);    // g3 → queue [g2, g3]
-    env.respondAt("config.set", 1, { ok: false });
+    // g3 接管字段，g2、g3 按真实请求序结算
+    env.changeOpt("autoImport", true);    // g3 → state true
+    env.respond("config.set", { ok: true, config: cfgUI2({ autoImport: false }) });  // g2（已被 g3 接管）
     await env.flush();
+    eq(env.state.autoImport, true, "被 g3 接管的 g2 成功不覆盖 g3 乐观值");
+    env.respond("config.set", { ok: false });                                        // g3 失败
+    await env.flush();
+    // confirmed 未被 g1 的过期成功污染（仍为最初的 false）→ 回滚到 false
     eq(env.state.autoImport, false, "confirmed 未被过期成功更新 → 回滚到 false");
     eq(fbUI2(env), RF1_ZH, "R-F1");
-    // 遗留的 g2 成功（已被 g3 接管）：投递后也不得再改状态
-    env.respond("config.set", { ok: true, config: cfgUI2({ autoImport: false }) });
+    // 第二个探针：g2 的过期成功同样不得写入 confirmed（否则此处回滚成 true）
+    env.changeOpt("autoImport", true);    // g4 → state true
+    env.respond("config.set", { ok: false });
     await env.flush();
-    eq(env.state.autoImport, false, "被接管字段的旧成功不覆盖状态");
+    eq(env.state.autoImport, false, "g2 过期成功也未更新 confirmed → 回滚到 false");
   });
 
   await test("U6 confirmed 未知失败 → config.get 校准；校准失败 → 保留显示值 + R-F5（R-C4/R-C7b）", async () => {
@@ -2533,7 +2540,7 @@ async function main() {
     eq(fbUI2(env), RF1_ZH, "R-F1");
   });
 
-  await test("U13 互斥持久化采纳 + Save 完整 config 按 gseq 门控刷新 confirmed（R-C6/R-C9-5）", async () => {
+  await test("U13 互斥持久化采纳 + Save 完整 config 按 gseq 门控刷新 confirmed（R-C6/R-C9-5，T-B 人工乱序）", async () => {
     const env = makeEnv({ boot: true, ui: true });
     env.boot();
     await ui2Connect(env, cfgUI2({ autoLock: true }));
@@ -2556,17 +2563,22 @@ async function main() {
     env.click("settings-save");               // Save = g3（s）
     const sp = env.rpcParams("config.set");
     eq(Object.keys(sp).length, 2, "Save patch 不含 5 开关字段（R-I2）");
-    // Save 响应先于在途的 g2 响应到达（Host 已按请求序处理过 g2 → Save config 含 autoLock=true）
+    // ---- T-B 人工乱序（测试注入；真实 Host 单连接响应按请求序，不会出现该到达顺序）----
+    // 人为让 Save 的响应先于在途 g2 的响应到达。Host 已按请求序处理过 g2，
+    // 因此 Save 返回的完整 config 含 autoLock=true——该配置值本身合法，被注入的只是「到达顺序」。
+    // 边界：本段只证明 R-C9-5 的 gseq 门控在乱序下健壮，不得表述为真实 Host 时序下
+    // R-C9-5 的证明；真实时序下 g2 的成功会先写入同一个 autoLock=true，无法独立区分 Save 的贡献。
     env.respondAt("config.set", 1, { ok: true, config: cfgUI2({ autoLock: true, autoAppend: false }) });
     await env.flush();
     eq(env.state.autoLock, true, "Save 不改 5 开关 state");
     // 探针：失败回滚基准应为 Save 刷新后的 confirmed=true
+    //（若 Save 未按 R-C9-5 刷新 confirmed，基准停留在 g1 后的 false，这里会回滚成 false）
     env.changeOpt("autoLock", false);         // g4 → queue [g2, g4]
     env.respondAt("config.set", 1, { ok: false });
     await env.flush();
     eq(env.state.autoLock, true, "R-C9-5：Save 完整 config 刷新 confirmed → 回滚到 true");
     eq(fbUI2(env), RF1_ZH, "R-F1");
-    // 遗留的 g2 成功（已被 g4 接管）：投递后不覆盖状态
+    // 遗留的 g2 成功（已被 g4 接管，本次为剩余 T-B 注入）：投递后不覆盖状态
     env.respond("config.set", { ok: true, config: cfgUI2({ autoLock: true, autoAppend: false }) });
     await env.flush();
     eq(env.state.autoLock, true, "被接管的旧成功不覆盖状态");
@@ -2590,26 +2602,35 @@ async function main() {
     eq(env.rpcCount("config.get"), 1, "①confirmed 已知 → 不触发校准");
     eq(env.rpcCount("config.set"), 1, "①恰 1 条 config.set（联动不发第二条）");
 
-    // 例②：联动字段随后被后续操作接管（latestSeq > r）→ 旧请求失败不回滚该字段、不覆盖新乐观值
+    // 例②：旧操作 g1 同时影响主字段与联动字段；后续 g2 只接管主字段 →
+    // g1 失败时只回滚仍归 g1 所有的联动字段，不回滚已被 g2 接管的主字段（R-C5 核心）
     const env2 = makeEnv({ boot: true, ui: true });
     env2.boot();
-    await ui2Connect(env2, cfgUI2({}));
-    env2.changeOpt("autoLock", true);      // g1: state (T,F); affected={autoLock}
-    env2.changeOpt("autoAppend", true);    // g2: 联动 autoLock→F; state (F,T); affected={autoAppend,autoLock}
-    env2.changeOpt("autoLock", true);      // g3: 联动 autoAppend→F; state (T,F); affected={autoLock,autoAppend}
-    // 在途 3 条按请求序投递：g1 失败（过期）→ g2 成功（过期）→ g3 成功
-    env2.respond("config.set", { ok: false });
+    await ui2Connect(env2, cfgUI2({ autoLock: true }));   // confirmed：autoLock=true, autoAppend=false
+    env2.changeOpt("autoAppend", true);    // g1：开 autoAppend 联动关 autoLock
+    //   affectedFields = { autoAppend:true, autoLock:false }
+    eq(env2.state.autoAppend, true, "②前置：g1 后 autoAppend=true");
+    eq(env2.state.autoLock, false, "②前置：g1 联动 autoLock=false");
+    env2.changeOpt("autoAppend", false);   // g2：只改 autoAppend（autoLock 已 false，不再联动）
+    eq(env2.state.autoAppend, false, "②前置：g2 后 autoAppend=false");
+    eq(env2.state.autoLock, false, "②前置：autoLock 仍为 g1 的乐观值");
+    eq(env2.rpcCount("config.set"), 2, "②两次点击各 1 条 config.set");
+    eq(Object.keys(env2.rpcParams("config.set")).length, 1, "②仍为单字段 patch");
+    // g1 失败（真实请求序：g1 先结算）：主字段 autoAppend 已被 g2 接管 → 不回滚；
+    // 联动字段 autoLock 仍归 g1（latestSeq[autoLock]===g1）→ 回滚到自己的 confirmed=true
+    env2.respond("config.set", { ok: false });   // g1
     await env2.flush();
-    eq(env2.state.autoLock, true, "②被接管字段不回滚（保持 g3 乐观值）");
-    eq(env2.state.autoAppend, false, "②联动字段不被旧失败覆盖");
+    eq(env2.state.autoAppend, false, "②主字段已被 g2 接管，旧失败不触碰");
+    eq(env2.state.autoLock, true, "②联动字段仍归 g1 → 回滚到 confirmed=true");
+    eq(env2.el("chkAutoAppend").checked, false, "②UI autoAppend 保持 g2 值");
+    eq(env2.el("chkAutoLock").checked, true, "②UI autoLock 已回滚");
     eq(fbUI2(env2), RF1_ZH, "②R-C5 反馈行仍显示 R-F1");
-    env2.respond("config.set", { ok: true, config: cfgUI2({ autoAppend: true, autoLock: false }) });
+    eq(env2.rpcCount("config.get"), 1, "②confirmed 已知 → 不触发校准");
+    // g2 成功（Host 归正的完整 config）→ 收敛一致
+    env2.respond("config.set", { ok: true, config: cfgUI2({ autoAppend: false, autoLock: true }) });
     await env2.flush();
-    eq(env2.state.autoLock, true, "②过期成功不覆盖新乐观值");
-    env2.respond("config.set", { ok: true, config: cfgUI2({ autoLock: true, autoAppend: false }) });
-    await env2.flush();
-    eq(env2.state.autoLock, true, "②最终 state 一致");
-    eq(env2.state.autoAppend, false, "②最终 state 一致");
+    eq(env2.state.autoAppend, false, "②g2 成功采纳 autoAppend=false");
+    eq(env2.state.autoLock, true, "②g2 成功采纳 autoLock=true");
 
     // 例③：两字段 confirmed 均未知 + 校准失败 → 逐字段保留显示值 + R-F5，不盲目恢复初始值
     const env3 = makeEnv({ boot: true, ui: true });

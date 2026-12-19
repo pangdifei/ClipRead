@@ -1572,8 +1572,10 @@
         var rep193 = {};
         var lang1930 = st().uiLang;
         var other193 = lang1930 === "en" ? "zh" : "en";
-        var html1930 = document.getElementById("app").innerHTML;
+        // 快照基准取「弹窗已打开后」：只比较改 draft 前后的 DOM，
+        // 避免把打开设置弹窗本身引起的 DOM 变化误判为 draft 变化
         clickAction("settings"); await sleep(250);
+        var html1930 = document.getElementById("app").innerHTML;
         rep193.ctlFound = setLangDraft19(other193);
         await sleep(200);
         rep193.stateUnchanged = st().uiLang === lang1930;
