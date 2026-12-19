@@ -154,6 +154,12 @@ $textStageCLock   = "CLCK-$runId locked auto broadcast text"
 $textStageCPaused = "CPAU-$runId paused auto broadcast text"
 $textStageCManual = "CMAN-$runId manual import text"
 $textStageCEnd    = "CEND2-$runId natural end broadcast accepted"
+# Phase 5 (S18): AutoAppend integration pushes
+$textS18B = "S18B-$runId append B one! B two!"
+$textS18C = "S18C-$runId append C one!"
+$textS18D = "S18D-$runId stop inflight B one!"
+$textS18E = "S18E-$runId clear inflight B one!"
+$textS18F = "S18F-$runId manual play inflight B one!"
 
 # ---------- 5. launch host --readertest ----------
 if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
@@ -326,9 +332,29 @@ try {
       $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textStageCManual -HoldMs 30 2>&1
       Write-Output ("stagec manual helper: " + ($out -join " "))
     }
+    "s18-push-b" = {
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textS18B -HoldMs 30 2>&1
+      Write-Output ("s18 B helper: " + ($out -join " "))
+    }
+    "s18-push-c" = {
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textS18C -HoldMs 30 2>&1
+      Write-Output ("s18 C helper: " + ($out -join " "))
+    }
+    "s18-push-d" = {
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textS18D -HoldMs 30 2>&1
+      Write-Output ("s18 D helper: " + ($out -join " "))
+    }
+    "s18-push-e" = {
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textS18E -HoldMs 30 2>&1
+      Write-Output ("s18 E helper: " + ($out -join " "))
+    }
+    "s18-push-f" = {
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $helper -Action hold -Text $textS18F -HoldMs 30 2>&1
+      Write-Output ("s18 F helper: " + ($out -join " "))
+    }
   }
   $done = @{}
-  $deadline = (Get-Date).AddSeconds(420)
+  $deadline = (Get-Date).AddSeconds(540)
   while (-not $proc.HasExited -and (Get-Date) -lt $deadline) {
     if (Test-Path $eventsPath) {
       foreach ($ln in (Get-Content $eventsPath -Encoding UTF8 -ErrorAction SilentlyContinue)) {
@@ -633,6 +659,80 @@ Check "S15 natural end: lock released; subsequent auto broadcast accepted" `
 $ev = Get-Ev "stagec-restore"
 Check "S15 restore: AutoLock and timely voice off and persisted" `
   ($ev -and $ev.restored -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+# ---- S17 (Phase 1): autoAppend / clearAfterRead config + UI ----
+$ev = Get-Ev "phase1-layout"
+Check "S17 layout: autoAppend main switch, clearAfterRead in dialog, defaults off" `
+  ($ev -and $ev.mainSwitch -eq $true -and $ev.lockSwitch -eq $true -and `
+   $ev.clearInDialog -eq $true -and $ev.clearNotInPanel -eq $true -and `
+   $ev.defaults -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "phase1-append-on"
+Check "S17 mutex: enabling autoAppend disables autoLock and persists both" `
+  ($ev -and $ev.appendOn -eq $true -and $ev.appendUi -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "phase1-lock-on"
+Check "S17 mutex: enabling autoLock disables autoAppend and persists both" `
+  ($ev -and $ev.lockOn -eq $true -and $ev.lockUi -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "phase1-clear"
+Check "S17 clearAfterRead: dialog switch persists independently" `
+  ($ev -and $ev.clearSaved -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "phase1-restore"
+Check "S17 restore: autoAppend/autoLock/clearAfterRead off and persisted" `
+  ($ev -and $ev.restored -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+# ---- S18 (Phase 5): AutoAppend integration ----
+$ev = Get-Ev "s18-fifo"
+Check "S18 FIFO: observed A->B->C, both via append, queue drained" `
+  ($ev -and $ev.fifoAPlay -eq $true -and $ev.bQueued -eq $true -and `
+   $ev.bStarted -eq $true -and $ev.cQueued -eq $true -and $ev.cStarted -eq $true -and `
+   $ev.fifoSeq -eq "A,B,C" -and $ev.fifoSeqOk -eq $true -and `
+   $ev.fifoBOrigin -eq $true -and $ev.fifoCOrigin -eq $true -and `
+   $ev.fifoBQueueAfter -eq $true -and $ev.fifoCQueueAfter -eq $true -and `
+   $ev.fifoQueueEmpty -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "s18-stop-inflight"
+Check "S18 Stop during B acquire: session cleared, late held not committed" `
+  ($ev -and $ev.stopHeld -eq $true -and $ev.stopCleared -eq $true -and `
+   $ev.stopLateNotCommitted -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "s18-clear-inflight"
+Check "S18 Clear during B acquire: text/session cleared, late held not committed" `
+  ($ev -and $ev.clearHeld -eq $true -and $ev.clearNow -eq $true -and `
+   $ev.clearLateNotCommitted -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "s18-play-inflight"
+Check "S18 manual Play during B acquire: same-session queue kept, B late not committed" `
+  ($ev -and $ev.playHeld -eq $true -and $ev.playManual -eq $true -and `
+   $ev.playQueueKept -eq $true -and $ev.playSessionKept -eq $true -and `
+   $ev.playLateNotCommitted -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "s18-clear-after-read"
+Check "S18 clearAfterRead: natural end + empty queue + no edit -> text cleared" `
+  ($ev -and $ev.carPlay -eq $true -and $ev.carEnded -eq $true -and `
+   $ev.carCleared -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "s18-restore"
+Check "S18 restore: autoAppend/clearAfterRead off, text/session empty" `
+  ($ev -and $ev.restored -eq $true) `
+  ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "s18-hold-cleanup"
+Check "S18 hold cleanup: no unresolved acquire stub left behind" `
+  ($ev -and $ev.holdCleanupOk -eq $true -and $ev.holdEntered -eq $true) `
   ($ev | ConvertTo-Json -Compress)
 
 # Host-side privacy evidence (design 2.1.1): CLIP_READ counters from host.log.

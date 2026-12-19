@@ -21,6 +21,7 @@
             case "too-long":                return "文本过长，未导入";
             case "empty-after-normalize":   return "净化后无内容，未导入";   // Stage 2+ D18：页面本地 reason（不经 Host）
             case "normalize-failed":        return "处理失败，未导入";       // Stage 2+ D18：净化器异常（页面本地 reason）
+            case "reader-fault":            return "朗读器未就绪，未导入";   // C 批：Reader 故障（页面本地 reason）
             case "timeout":                 return "导入失败：未连接 Host";
             default:                        return "导入失败：未连接 Host";
         }

@@ -65,31 +65,46 @@ function makeEnv(opts) {
   const docHandlers = Object.create(null);   // document 事件委托表
   const rpcOn = Object.create(null);         // 第二批 B：捕获 ClipRPC.on(name, fn) 注册
   const rpcConn = [];                        // 第二批 B：捕获 ClipRPC.onStateChange(fn) 注册
+  const uiEls = Object.create(null);         // Phase 1：ui 模式下按 id 复用元素（真实 DOM 语义）
 
   function makeEl(id) {
+    const classes = Object.create(null);
     return {
       id: id || "", innerHTML: "", textContent: "", value: "",
       style: {}, disabled: false, checked: false, className: "",
       parentNode: null,
-      classList: { add() {}, remove() {}, contains() { return false; }, toggle() {} },
+      classList: {
+        add(c) { classes[c] = true; },
+        remove(c) { delete classes[c]; },
+        contains(c) { return classes[c] === true; },
+        toggle(c, on) { if (on === true) classes[c] = true; else delete classes[c]; }
+      },
       getAttribute() { return null; }, setAttribute() {}, addEventListener() {},
-      appendChild() {}, removeChild() {},
+      appendChild() {}, removeChild() {}, focus() {},
       selectionStart: 0, selectionEnd: 0
     };
   }
   const appEl = makeEl("app");
   const selVoiceEl = makeEl("selVoice");   // refreshVoices 的下拉守卫（E8 消费 pendingStart 需要）
+  uiEls["app"] = appEl;                    // app.js 在加载时按 id 取 #app：两种模式必须是同一元素
 
   const documentStub = {
     readyState: "loading",   // boot() 挂起：DOMContentLoaded 永不触发
     body: null,
     // 第二批 B：boot 模式下对任意 id 返回通用元素（buildSkeleton/updateView 需要）
     getElementById(id) {
-      if (bootMode) return makeEl(id);
+      if (bootMode) {
+        // Phase 1：ui 模式返回同一元素（可断言 checked/disabled 等真实 DOM 状态）
+        if (opts && opts.ui) return (uiEls[id] = uiEls[id] || makeEl(id));
+        return makeEl(id);
+      }
       return id === "app" ? appEl : (id === "selVoice" ? selVoiceEl : null);
     },
     addEventListener(type, fn) { (docHandlers[type] = docHandlers[type] || []).push(fn); },
-    createElement() { return makeEl(""); }
+    createElement() { return makeEl(""); },
+    // Phase 1：boot + config.get 成功后会走 refreshVoices → setLangRadio
+    querySelectorAll() { return []; },
+    querySelector() { return null; }
   };
 
   // 确定性 SpeechSynthesis mock（与 test-reader 同构：不自动推进）
@@ -189,6 +204,30 @@ function makeEnv(opts) {
       const target = { id: id, checked: !!checked, getAttribute() { return null; } };
       (docHandlers.change || []).forEach(fn => fn({ target: target }));
     },
+    // Phase 1：派发主窗口/设置弹窗开关 change（data-textopt 分支）
+    changeOpt(key, checked) {
+      const target = {
+        id: "", checked: !!checked,
+        getAttribute(n) { return n === "data-textopt" ? key : null; }
+      };
+      (docHandlers.change || []).forEach(fn => fn({ target: target }));
+    },
+    // UI-1：派发设置弹窗 draft 控件 change（data-setting 分支）
+    changeSetting(key, value) {
+      const target = {
+        id: "", checked: value === true, value: String(value),
+        getAttribute(n) { return n === "data-setting" ? key : null; }
+      };
+      (docHandlers.change || []).forEach(fn => fn({ target: target }));
+    },
+    settingsOpen() {
+      const el = uiEls["settingsOverlay"];
+      return !!(el && el.classList.contains("open"));
+    },
+    // Phase 1：读取 ui 模式下的持久元素（未创建 → null）
+    el(id) { return uiEls[id] || null; },
+    // Phase 1：读取 buildSkeleton 写入的骨架 HTML（断言开关就位）
+    skeletonHtml() { return appEl.innerHTML; },
     // B6/G2：派发真实 input 委托（走产品 commitText 链路）
     inputText(value) {
       const target = { id: "requestText", value: value };
@@ -1574,6 +1613,590 @@ async function main() {
       " A.active=" + A.active + " pendingRead=" + (env.state.pendingRead ? "set" : "null") +
       " fault=" + !!env.state.readerFault);
     env.reader.stop = origStop;
+  });
+
+  // ------------------------------------------------------------------ G9
+  console.log("\nG9 Phase 1：autoAppend / clearAfterRead 配置与 UI（D1.5 §6）");
+
+  await test("P1-1 默认值与骨架：autoAppend/clearAfterRead 默认 false；第 5 开关在主导航、清空开关在设置弹窗", () => {
+    const env = makeEnv({ boot: true, ui: true });
+    env.boot();
+    eq(env.state.autoAppend, false, "默认 autoAppend=false");
+    eq(env.state.clearAfterRead, false, "默认 clearAfterRead=false");
+    eq(env.el("chkAutoAppend").checked, false, "第 5 开关默认未勾选");
+    const html = env.skeletonHtml();
+    const panelAt = html.indexOf('id="textAuto"');
+    const overlayAt = html.indexOf('id="settingsOverlay"');
+    const appendAt = html.indexOf('id="chkAutoAppend"');
+    const clearAt = html.indexOf('id="chkClearAfterRead"');
+    ok(panelAt >= 0 && overlayAt > panelAt, "骨架含主窗口面板与设置弹窗");
+    ok(appendAt > panelAt && appendAt < overlayAt, "chkAutoAppend 位于主窗口面板");
+    ok(clearAt > overlayAt, "chkClearAfterRead 位于设置弹窗");
+    eq((html.match(/data-textopt="/g) || []).length, 5,
+      "主窗口 5 个即时开关（UI-2 将迁移）");
+    eq((html.match(/data-setting="clearAfterRead"/g) || []).length, 1,
+      "clearAfterRead 为设置弹窗 draft 控件");
+  });
+
+  await test("P1-2 config.get 严格恢复：仅字面 true；同 true 时 autoLock 优先；失败保持默认", async () => {
+    const env = makeEnv({ boot: true, ui: true });
+    env.boot();
+    env.fireConn("connected");
+    env.respond("config.get", { autoLock: true, autoAppend: true, clearAfterRead: true });
+    await env.flush();
+    eq(env.state.autoLock, true, "autoLock 保留");
+    eq(env.state.autoAppend, false, "互斥归正：autoLock 优先");
+    eq(env.state.clearAfterRead, true, "clearAfterRead 恢复");
+    eq(env.el("chkAutoAppend").checked, false, "UI 同步互斥结果");
+    eq(env.el("chkClearAfterRead").checked, true, "UI 同步 clearAfterRead");
+
+    const env2 = makeEnv({ boot: true, ui: true });
+    env2.boot();
+    env2.fireConn("connected");
+    env2.respond("config.get", { autoAppend: "true", clearAfterRead: 1 });
+    await env2.flush();
+    eq(env2.state.autoAppend, false, "字符串类型不符 → false");
+    eq(env2.state.clearAfterRead, false, "数字类型不符 → false");
+
+    const env3 = makeEnv({ boot: true, ui: true });
+    env3.boot();
+    env3.fireConn("connected");
+    env3.respond("config.get", new Error("boom"), true);
+    await env3.flush();
+    eq(env3.state.autoAppend, false, "config.get 失败保持默认 false");
+    eq(env3.state.clearAfterRead, false, "config.get 失败保持默认 false");
+  });
+
+  await test("P1-3 单字段保存 + 互斥切换：开启 autoAppend 关闭 autoLock，仅一个 config.set 参数", () => {
+    const env = makeEnv({ boot: true, ui: true });
+    env.boot();
+    env.state.autoLock = true;
+    env.state.autoAppend = false;
+    env.changeOpt("autoAppend", true);
+    eq(env.state.autoAppend, true, "state 开启 autoAppend");
+    eq(env.state.autoLock, false, "互斥关闭 autoLock");
+    const p1 = env.rpcParams("config.set");
+    eq(Object.keys(p1).length, 1, "只写一个字段");
+    eq(p1.autoAppend, true, "字段为 autoAppend");
+    eq(env.el("chkAutoAppend").checked, true, "UI：autoAppend 勾选");
+    eq(env.el("chkAutoLock").checked, false, "UI：autoLock 已联动关闭");
+
+    env.changeOpt("autoLock", true);
+    eq(env.state.autoLock, true, "state 开启 autoLock");
+    eq(env.state.autoAppend, false, "互斥关闭 autoAppend");
+    const p2 = env.rpcParams("config.set");
+    eq(Object.keys(p2).length, 1, "只写一个字段");
+    eq(p2.autoLock, true, "字段为 autoLock");
+    eq(env.el("chkAutoAppend").checked, false, "UI：autoAppend 已联动关闭");
+  });
+
+  await test("P1-4 设置事务：draft 不提前生效；Save 等 Host ok 后按字段 patch 应用", async () => {
+    const env = makeEnv({ boot: true, ui: true });
+    env.boot();
+    env.state.timelyVoice = true;          // 与事务隔离：不应被 patch/响应覆盖
+    env.click("settings");
+    eq(env.settingsOpen(), true, "设置弹窗已打开");
+    env.changeSetting("clearAfterRead", true);
+    eq(env.state.clearAfterRead, false, "draft 修改不提前改变运行状态");
+    eq(env.rpcCount("config.set"), 0, "draft 修改不发 RPC");
+    env.el("inpMaxChars").value = "5000";
+    env.click("settings-save");
+    eq(env.state.clearAfterRead, false, "Host 响应前不应用正式状态");
+    eq(env.state.maxInputChars, 20000, "Host 响应前不改上限");
+    eq(env.rpcCount("config.set"), 1, "Save 单次提交");
+    const p = env.rpcParams("config.set");
+    eq(Object.keys(p).length, 2, "只提交本阶段管理字段（字段级 patch）");
+    eq(p.maxInputChars, 5000, "maxInputChars");
+    eq(p.clearAfterRead, true, "clearAfterRead");
+    ok(!Object.prototype.hasOwnProperty.call(p, "timelyVoice"), "patch 不包含 timelyVoice");
+    env.respond("config.set", {
+      ok: true,
+      config: { maxInputChars: 5000, clearAfterRead: true, uiLang: "zh-CN", timelyVoice: false }
+    });
+    await env.flush();
+    eq(env.state.maxInputChars, 5000, "采用 Host 归正后的上限");
+    eq(env.state.clearAfterRead, true, "Host 成功后应用 clearAfterRead");
+    eq(env.state.timelyVoice, true, "timelyVoice 不被响应覆盖");
+    eq(env.settingsOpen(), false, "成功后关闭弹窗");
+  });
+
+  await test("P1-5 设置取消：丢弃 draft、不发 RPC、运行状态不变", () => {
+    const env = makeEnv({ boot: true, ui: true });
+    env.boot();
+    env.click("settings");
+    env.changeSetting("clearAfterRead", true);
+    env.el("inpMaxChars").value = "5000";
+    env.click("settings-cancel");
+    eq(env.settingsOpen(), false, "取消关闭弹窗");
+    eq(env.state.clearAfterRead, false, "clearAfterRead 回滚");
+    eq(env.state.maxInputChars, 20000, "maxInputChars 回滚");
+    eq(env.rpcCount("config.set"), 0, "取消不发 RPC");
+  });
+
+  await test("P1-6 保存失败：保留弹窗/draft，正式状态不变", async () => {
+    const env = makeEnv({ boot: true, ui: true });
+    env.boot();
+    env.click("settings");
+    env.changeSetting("clearAfterRead", true);
+    env.el("inpMaxChars").value = "5000";
+    env.click("settings-save");
+    env.respond("config.set", { ok: false });
+    await env.flush();
+    eq(env.state.clearAfterRead, false, "失败不应用 clearAfterRead");
+    eq(env.state.maxInputChars, 20000, "失败不应用上限");
+    eq(env.settingsOpen(), true, "失败保持弹窗");
+    ok(env.el("settingsErr").textContent.length > 0, "显示失败提示");
+  });
+
+  await test("P1-7 迟到 config.get 不覆盖 draft；保存后采用 Host 值", async () => {
+    const env = makeEnv({ boot: true, ui: true });
+    env.boot();
+    env.fireConn("connected");             // config.get 在途
+    env.click("settings");
+    env.changeSetting("clearAfterRead", true);
+    eq(env.el("chkClearAfterRead").checked, true, "draft UI 勾选");
+    env.respond("config.get", { clearAfterRead: false, uiLang: "zh" });
+    await env.flush();
+    eq(env.state.clearAfterRead, false, "正式 state 仍为旧值");
+    eq(env.el("chkClearAfterRead").checked, true, "迟到响应不覆盖 draft UI");
+    env.click("settings-save");
+    env.respond("config.set", {
+      ok: true,
+      config: { maxInputChars: 20000, clearAfterRead: true, uiLang: "zh-CN" }
+    });
+    await env.flush();
+    eq(env.state.clearAfterRead, true, "保存后才应用");
+    eq(env.state.uiLang, "zh", "页面内部语言保持 zh");
+  });
+
+  await test("P1-8 uiLang 边界映射：zh/zh-CN/en/未知", async () => {
+    const cases = [
+      ["zh", "zh"],
+      ["zh-CN", "zh"],
+      ["en", "en"],
+      ["fr", "zh"]
+    ];
+    for (const c of cases) {
+      const env = makeEnv({ boot: true, ui: true });
+      env.boot();
+      env.fireConn("connected");
+      env.respond("config.get", { uiLang: c[0] });
+      await env.flush();
+      eq(env.state.uiLang, c[1], "config value " + c[0] + " -> " + c[1]);
+    }
+  });
+
+  // ------------------------------------------------------------------ G10
+  console.log("\nG10 Phase 2：追加队列 / 去重 / 上限 / 会话 / 自动广播分流（D1.5 §3）");
+
+  await test("Q1 活动任务 + autoAppend：自动广播只入队，不改文本/版本/Reader/token", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoAppend = true;
+    const tok = await grantPlaying(env, "manual");
+    const rev = env.state.textRevision;
+    const speak = env.speech.speakCount;
+    const editSeq = env.state.userEditSeq;
+    env.fireEvent("clipboard.changed", { text: "追加B。" }, 1);
+    eq(env.state.appendQueue.length, 1, "入队 1 项");
+    eq(env.state.appendQueue[0].text, "追加B。", "队列保存净化后文本");
+    eq(env.state.appendQueue[0].id, 1, "队列 id 从 1 开始");
+    eq(env.state.appendQueue[0].source, "clipboard-auto", "来源=clipboard-auto");
+    eq(env.state.text, "第一句。第二句。", "当前文本不变");
+    eq(env.state.textRevision, rev, "textRevision 不变");
+    eq(env.speech.speakCount, speak, "Reader 不追加 speak");
+    ok(env.state.currentTaskToken === tok, "任务 token 不变");
+    eq(env.state.userEditSeq, editSeq, "追加不递增 userEditSeq");
+  });
+
+  await test("Q2 去重：与当前文本或队列任一项相同 → 丢弃且不重复入队", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoAppend = true;
+    await grantPlaying(env, "manual");
+    env.fireEvent("clipboard.changed", { text: "追加B。" }, 1);
+    env.fireEvent("clipboard.changed", { text: "追加B。" }, 2);
+    eq(env.state.appendQueue.length, 1, "队列内重复不重复入队");
+    env.fireEvent("clipboard.changed", { text: "第一句。第二句。" }, 3);
+    eq(env.state.appendQueue.length, 1, "与当前文本相同 → 丢弃");
+    eq(env.state.nextAppendId, 1, "id 未因丢弃递增");
+  });
+
+  await test("Q3 累计上限：当前文本+队列+新内容超限 → 整条拒绝并提示", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoAppend = true;
+    env.state.maxInputChars = 1000;
+    await grantPlaying(env, "manual");
+    env.state.text = "甲".repeat(990);
+    env.fireEvent("clipboard.changed", { text: "乙".repeat(5) }, 1);
+    eq(env.state.appendQueue.length, 1, "995 ≤ 1000 → 入队");
+    env.fireEvent("clipboard.changed", { text: "丙".repeat(10) }, 2);
+    eq(env.state.appendQueue.length, 1, "1005 > 1000 → 整条拒绝");
+    eq(env.state.errorKey, "appendOverLimit", "超限提示");
+    eq(env.state.text, "甲".repeat(990), "不截断、不改文本");
+  });
+
+  await test("Q4 分流优先级：autoAppend 先于 autoLock（双 true 时仍追加）", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoAppend = true;
+    env.state.autoLock = true;
+    await grantPlaying(env, "manual");
+    env.fireEvent("clipboard.changed", { text: "追加B。" }, 1);
+    eq(env.state.appendQueue.length, 1, "autoAppend 优先入队");
+    eq(env.state.autoLockDiscardCount, 0, "未走 AutoLock 丢弃");
+  });
+
+  await test("Q5 无活动任务：pendingStart 不算会话，自动广播走 AutoImport 替换", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoAppend = true;
+    env.state.timelyVoice = false;
+    env.state.text = "OLD-TEXT";
+    env.state.pendingStart = "auto";
+    env.fireEvent("clipboard.changed", { text: "NEW-TEXT" }, 1);
+    eq(env.state.appendQueue.length, 0, "不入追加队列");
+    eq(env.state.text, "NEW-TEXT", "走 AutoImport 替换");
+    eq(env.state.readingSession, null, "未建立会话");
+    eq(env.state.pendingStart, null, "替换后清理 pendingStart");
+  });
+
+  await test("Q6 pending token 属于活动任务：自动广播入队", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoAppend = true;
+    env.task.startRead("manual");            // 不投递 acquire → phase=pending
+    eq(env.state.currentTaskToken.phase, "pending", "前置：pending");
+    env.fireEvent("clipboard.changed", { text: "追加B。" }, 1);
+    eq(env.state.appendQueue.length, 1, "pending 即活动任务 → 入队");
+  });
+
+  await test("Q7 Stop：清空追加队列并结束会话", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoAppend = true;
+    await grantPlaying(env, "manual");
+    env.fireEvent("clipboard.changed", { text: "追加B。" }, 1);
+    eq(env.state.appendQueue.length, 1, "前置：已入队");
+    env.click("stop");
+    eq(env.state.appendQueue.length, 0, "Stop 清空队列");
+    eq(env.state.readingSession, null, "Stop 结束会话");
+  });
+
+  await test("Q8 natural-end：进入续读转移；B acquire 前队列不消费、会话保留", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoAppend = true;
+    await grantPlaying(env, "manual");
+    env.fireEvent("clipboard.changed", { text: "追加B。" }, 1);
+    await env.wait(150);
+    env.speech.lastUtterance.onend();
+    env.speech.lastUtterance.onend();
+    const t = env.state.currentTaskToken;
+    ok(t && t.phase === "pending" && t.origin === "append", "natural-end 后进入 B 的 pending acquire");
+    eq(env.state.appendQueue.length, 1, "peek：acquire 前不消费队首");
+    ok(env.state.readingSession !== null, "会话保留");
+  });
+
+  await test("Q9 替换：清空队列/旧会话；新任务建立时记录新的 sessionUserEditSeq", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoAppend = true;
+    await grantPlaying(env, "manual");
+    env.fireEvent("clipboard.changed", { text: "追加B。" }, 1);
+    env.firePaste("PASTE-TEXT");
+    eq(env.state.text, "PASTE-TEXT", "替换提交");
+    eq(env.state.appendQueue.length, 0, "替换清空队列");
+    eq(env.state.readingSession, null, "旧会话结束");
+    env.inputText("USER-EDIT");
+    const seq = env.state.userEditSeq;
+    ok(seq > 0, "用户编辑递增 userEditSeq");
+    env.task.startRead("manual");
+    ok(env.state.readingSession !== null, "新任务建立会话");
+    eq(env.state.readingSession.sessionUserEditSeq, seq, "记录当时的用户编辑基准");
+  });
+
+  // ------------------------------------------------------------------ G11
+  console.log("\nG11 Phase 3：natural-end 续读 / 提交事务 / 代次保护（D1.5 §3.3）");
+
+  async function armAppendPending(env, text) {
+    env.state.autoAppend = true;
+    const A = await grantPlaying(env, "manual");
+    env.fireEvent("clipboard.changed", { text: text || "追加B。" }, 1);
+    await env.wait(150);
+    env.speech.lastUtterance.onend();
+    env.speech.lastUtterance.onend();
+    ok(env.state.currentTaskToken && env.state.currentTaskToken.origin === "append",
+      "前置：A natural-end → B pending");
+    eq(env.state.appendQueue.length, 1, "前置：队列仍持有 B（未 shift）");
+    return A;
+  }
+
+  await test("R1 B play true：提交文本、消费队首、B 成为当前任务", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    await armAppendPending(env, "追加B。");
+    const B = env.state.currentTaskToken;
+    const rev = env.state.textRevision;
+    env.respond("lease.acquire", { held: true, epoch: 2 });
+    await env.flush();
+    eq(env.state.text, "第一句。第二句。追加B。", "B 文本提交到 state.text");
+    eq(env.state.textRevision, rev + 1, "textRevision 提交一次");
+    eq(env.state.appendQueue.length, 0, "提交后才消费队首");
+    ok(env.state.currentTaskToken === B, "B 成为当前任务");
+    eq(B.phase, "playing", "B 已起播");
+    eq(env.state.appendTransition, null, "本次 transition 结束");
+  });
+
+  await test("R2 FIFO：B 结束后续读 C，队列逐段消费", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    await armAppendPending(env, "追加B。");
+    env.respond("lease.acquire", { held: true, epoch: 2 });
+    await env.flush();
+    env.fireEvent("clipboard.changed", { text: "追加C。" }, 2);
+    eq(env.state.appendQueue.length, 1, "B 后 C 入队");
+    await env.wait(150);
+    env.speech.lastUtterance.onend();            // B 单句自然结束
+    const C = env.state.currentTaskToken;
+    ok(C && C.origin === "append", "B natural-end → C pending");
+    eq(env.state.appendQueue.length, 1, "C acquire 前不消费");
+    env.respond("lease.acquire", { held: true, epoch: 3 });
+    await env.flush();
+    eq(env.state.text, "第一句。第二句。追加B。追加C。", "C 提交");
+    eq(env.state.appendQueue.length, 0, "队列清空");
+  });
+
+  await test("R3 B play false：不提交、不 shift、终止会话、保留 A、提示且不重试", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    await armAppendPending(env, "追加B。");
+    env.reader.play = function () { return false; };
+    env.respond("lease.acquire", { held: true, epoch: 2 });
+    await env.flush();
+    eq(env.state.text, "第一句。第二句。", "A 文本保留");
+    eq(env.state.appendQueue.length, 0, "失败清空剩余队列");
+    eq(env.state.readingSession, null, "终止追加会话");
+    eq(env.state.currentTaskToken, null, "不遗留任务");
+    eq(env.state.errorKey, "appendResumeFail", "续读失败提示");
+    eq(env.pendingRpc("lease.acquire"), 0, "不自动重试");
+  });
+
+  await test("R4 Stop 在 B acquire 在途：失效续读；迟到 held 不提交、不误释放", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    await armAppendPending(env, "追加B。");
+    const relBefore = env.rpcCount("lease.release");
+    env.click("stop");
+    eq(env.state.readingSession, null, "Stop 结束会话");
+    eq(env.state.appendQueue.length, 0, "Stop 清空队列");
+    eq(env.state.currentTaskToken, null, "B token 已终止");
+    env.respond("lease.acquire", { held: true, epoch: 2 });
+    await env.flush();
+    eq(env.state.text, "第一句。第二句。", "迟到 held 不提交 B 文本");
+    eq(env.rpcCount("lease.release"), relBefore, "无法证明归属 → 不释放（不误释放 C）");
+    ok(env.state.leaseStaleUnresolved, "保留未释放证据");
+  });
+
+  await test("R5 续读前累计超限：丢弃候选、保留会话与后续、停止续读", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.maxInputChars = 1000;
+    env.state.autoAppend = true;
+    await grantPlaying(env, "manual");
+    env.fireEvent("clipboard.changed", { text: "乙".repeat(10) }, 1);
+    env.state.text = "甲".repeat(995);           // 模拟 A 期间用户编辑导致超限
+    await env.wait(150);
+    env.speech.lastUtterance.onend();
+    env.speech.lastUtterance.onend();
+    eq(env.state.appendQueue.length, 0, "候选 B 被丢弃");
+    eq(env.state.text, "甲".repeat(995), "不改文本");
+    eq(env.state.errorKey, "appendResumeOverLimit", "续读超限提示");
+    eq(env.pendingRpc("lease.acquire"), 0, "不发起 acquire");
+    ok(env.state.readingSession !== null, "会话不结束");
+  });
+
+  await test("R6 同会话手动 Play：保留队列与会话，失效旧 transition", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    await armAppendPending(env, "追加B。");
+    const oldT = env.state.appendTransition;
+    env.click("play");
+    ok(env.state.currentTaskToken && env.state.currentTaskToken.origin === "manual-play",
+      "手动 Play 建立新任务");
+    eq(env.state.appendQueue.length, 1, "同会话恢复保留队列");
+    ok(env.state.readingSession !== null, "会话保留");
+    ok(oldT && oldT.active === false, "旧 transition 失效");
+    eq(env.state.appendTransition, null, "旧 transition 被清除");
+  });
+
+  // ------------------------------------------------------------------ G12
+  console.log("\nG12 Phase 4：手动清除 / clearAfterRead / 恢复窗口（D1.5 §3.2/§4）");
+
+  await test("S1 Clear 按钮就位（Stop 旁，data-action=clear）", () => {
+    const env = makeEnv({ boot: true, ui: true });
+    env.boot();
+    const html = env.skeletonHtml();
+    const stopAt = html.indexOf('id="btnStop"');
+    const clearAt = html.indexOf('id="btnClear"');
+    ok(stopAt >= 0 && clearAt > stopAt, "btnClear 位于 Stop 之后");
+    ok(html.indexOf('data-action="clear"') >= 0, "data-action=clear");
+    ok(html.indexOf("清除") >= 0, "中文文案");
+  });
+
+  await test("S2 手动清除（朗读中）：终止任务、清文本/队列/会话，迟到回调不复活", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoAppend = true;
+    const A = await grantPlaying(env, "manual");
+    await env.wait(150);
+    env.fireEvent("clipboard.changed", { text: "追加B。" }, 1);
+    const releaseBefore = env.rpcCount("lease.release");
+    env.click("clear");
+    eq(env.state.text, "", "文本清空");
+    eq(env.state.appendQueue.length, 0, "队列清空");
+    eq(env.state.readingSession, null, "会话结束");
+    eq(env.state.currentTaskToken, null, "任务终止");
+    eq(A.active, false, "token 失效");
+    ok(env.state.appendTransition === null, "续读转移失效");
+    eq(env.rpcCount("lease.release"), releaseBefore + 1, "按归属释放一次");
+    if (env.speech.lastUtterance) env.speech.lastUtterance.onend();
+    eq(env.state.text, "", "迟到 onend 不恢复文本");
+    eq(env.state.currentTaskToken, null, "迟到 onend 不重建任务");
+  });
+
+  await test("S3 手动清除（B acquire 在途）：清空后迟到 held 不提交", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    await armAppendPending(env, "追加B。");
+    env.click("clear");
+    eq(env.state.text, "", "清除后文本为空");
+    env.respond("lease.acquire", { held: true, epoch: 2 });
+    await env.flush();
+    eq(env.state.text, "", "迟到 held 不提交 B");
+    eq(env.state.currentTaskToken, null, "无任务");
+    eq(env.state.appendQueue.length, 0, "队列仍为空");
+    eq(env.state.readingSession, null, "会话仍为空");
+  });
+
+  await test("S4 故障态手动清除：清文本/队列，故障门控保持", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.text = "FAULT-TEXT";
+    env.state.readerFault = { where: "test", message: "boom", at: Date.now() };
+    env.reader.stop = function () { throw new Error("stop boom"); };
+    env.click("clear");
+    eq(env.state.text, "", "故障态仍清空文本");
+    eq(env.state.appendQueue.length, 0, "队列清空");
+    eq(env.state.readingSession, null, "会话结束");
+    ok(env.state.readerFault, "故障门控保持，等待显式恢复");
+  });
+
+  await test("S5 clearAfterRead：natural-end + 队列空 + 未编辑 → 清空文本", async () => {
+    const env = makeEnv();
+    env.state.clearAfterRead = true;
+    await grantPlaying(env, "manual");
+    await env.wait(150);
+    env.speech.lastUtterance.onend();
+    env.speech.lastUtterance.onend();
+    eq(env.state.currentTaskToken, null, "自然结束");
+    eq(env.state.text, "", "文本清空");
+    eq(env.state.readingSession, null, "会话结束");
+    eq(env.state.appendQueue.length, 0, "队列空");
+  });
+
+  await test("S6 clearAfterRead 关闭：natural-end 保留文本", async () => {
+    const env = makeEnv();
+    env.state.clearAfterRead = false;
+    await grantPlaying(env, "manual");
+    await env.wait(150);
+    env.speech.lastUtterance.onend();
+    env.speech.lastUtterance.onend();
+    eq(env.state.text, "第一句。第二句。", "文本保留");
+    ok(env.state.readingSession !== null, "会话保留");
+  });
+
+  await test("S7 clearAfterRead：用户编辑过 → 跳过清空", async () => {
+    const env = makeEnv();
+    env.state.clearAfterRead = true;
+    await grantPlaying(env, "manual");
+    env.inputText("USER-EDIT");
+    ok(env.state.userEditSeq > 0, "前置：userEditSeq 已递增");
+    await env.wait(150);
+    env.speech.lastUtterance.onend();
+    env.speech.lastUtterance.onend();
+    eq(env.state.text, "USER-EDIT", "不覆盖用户编辑");
+    ok(env.state.readingSession !== null, "会话保留");
+  });
+
+  await test("S8 clearAfterRead：队列非空 → 不清空，进入续读", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.autoAppend = true;
+    env.state.clearAfterRead = true;
+    await grantPlaying(env, "manual");
+    env.fireEvent("clipboard.changed", { text: "追加B。" }, 1);
+    await env.wait(150);
+    env.speech.lastUtterance.onend();
+    env.speech.lastUtterance.onend();
+    eq(env.state.text, "第一句。第二句。", "文本未清空");
+    eq(env.state.appendQueue.length, 1, "队列保留");
+    ok(env.state.currentTaskToken && env.state.currentTaskToken.origin === "append",
+      "进入 B 续读");
+  });
+
+  await test("S9 Stop 不触发 clearAfterRead", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.clearAfterRead = true;
+    await grantPlaying(env, "manual");
+    env.click("stop");
+    eq(env.state.text, "第一句。第二句。", "Stop 保留文本");
+    eq(env.state.readingSession, null, "Stop 结束会话");
+  });
+
+  await test("S10 恢复窗口：超限停止续读后，AutoImport 替换结束旧会话/清旧队列", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.maxInputChars = 1000;
+    env.state.autoAppend = true;
+    await grantPlaying(env, "manual");
+    env.fireEvent("clipboard.changed", { text: "乙".repeat(10) }, 1);
+    env.fireEvent("clipboard.changed", { text: "丙".repeat(10) }, 2);
+    env.state.text = "甲".repeat(995);
+    await env.wait(150);
+    env.speech.lastUtterance.onend();
+    env.speech.lastUtterance.onend();
+    eq(env.state.appendQueue.length, 1, "前置：候选 B1 丢弃，B2 保留");
+    ok(env.state.readingSession !== null, "前置：会话保留");
+    eq(env.state.currentTaskToken, null, "前置：无活动任务");
+    env.fireEvent("clipboard.changed", { text: "RECOVER-TEXT" }, 3);
+    eq(env.state.text, "RECOVER-TEXT", "AutoImport 替换成功");
+    eq(env.state.appendQueue.length, 0, "旧队列清空");
+    eq(env.state.readingSession, null, "旧会话结束");
+  });
+
+  await test("S11 恢复窗口：voices 未就绪只提交文本与 pendingStart，不建新会话", async () => {
+    const env = makeEnv({ boot: true });
+    env.boot();
+    env.state.maxInputChars = 1000;
+    env.state.autoAppend = true;
+    env.state.timelyVoice = true;
+    await grantPlaying(env, "manual");
+    env.fireEvent("clipboard.changed", { text: "乙".repeat(10) }, 1);
+    env.state.text = "甲".repeat(995);
+    await env.wait(150);
+    env.speech.lastUtterance.onend();
+    env.speech.lastUtterance.onend();
+    eq(env.state.appendQueue.length, 0, "前置：候选已丢弃");
+    ok(env.state.readingSession !== null, "前置：会话保留");
+    env.state.voices = [];
+    env.fireEvent("clipboard.changed", { text: "RECOVER-TEXT" }, 2);
+    eq(env.state.text, "RECOVER-TEXT", "替换提交成功");
+    eq(env.state.readingSession, null, "不建立新阅读会话");
+    eq(env.state.pendingStart, "auto", "voices 未就绪 → pendingStart");
+    eq(env.state.currentTaskToken, null, "无 token");
   });
 
   // ---------------------------------------------------------------- 汇总

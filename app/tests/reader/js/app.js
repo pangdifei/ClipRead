@@ -14,6 +14,10 @@
     connected: false,
     text: "",
     readerState: "idle",       // idle | playing | paused | error
+    // C 批：Reader 故障运行态（独立于 taskToken / AutoLock；仅停止失败时进入）
+    readerFault: null,         // null | { where, message, taskId, phase, readerStateAtFault, recoveryAttempts, at }
+    lastReaderStopError: null, // 仅诊断：最近一次 Reader 停止异常快照
+    readerFaultDiscardCount: 0,// 仅诊断：故障期间被丢弃的自动广播数
     errorKey: "",            // 错误文案 key（渲染经 t()，语言切换后自动跟随）
     errorArg: "",
     sentenceIndex: 0,
@@ -60,6 +64,26 @@
     // Stage 2.x 增强：autoLock 开关（读完当前段再接收），bool 默认 false；
     // 朗读期间忽略新剪裁内容，不排队、不覆盖，当前段结束或主动停止后解锁。
     autoLock: false,
+    // Stage 2.x autoAppend（朗读/暂停期间自动追加待读队列），bool 默认 false；
+    // 严格恢复——仅字面 true 开启；与 autoLock 互斥（D1.5 §1/§6.1）。
+    autoAppend: false,
+    // Stage 2.x clearAfterRead（全部自然读完后清空文本与队列），bool 默认 false；
+    // 严格恢复——仅字面 true 开启（D1.5 §6.1）。
+    clearAfterRead: false,
+    // ---- Stage 2.x AutoAppend 应用层状态（D1.5 §2.1；队列仅内存）----
+    appendQueue: [],       // [{ id, text, source }]：朗读/暂停期间自动广播的待读队列
+    nextAppendId: 0,       // 队列项唯一序号（单调递增，消费时校验身份）
+    userEditSeq: 0,        // 仅用户主动编辑递增（commitText 唯一入口）
+    readingSession: null,  // null=无会话；非 null={ sessionUserEditSeq }
+    // ---- Phase 3：追加续读的串行转移与代次（D1.5 §2.1/§3.3）----
+    appendTransition: null,        // null | { id, epoch, active }：唯一续读所有权
+    nextAppendTransitionId: 0,     // transition id 单调递增
+    sessionEpoch: 0,               // 仅会话结束递增（失效进行中的异步续读）
+    leaseStaleUnresolved: null,    // 诊断：无法证明归属、未释放的迟到 acquire 证据
+    appendRenderError: null,       // 诊断：B 已提交但 updateView 抛错（不得回退文本）
+    // C 批 AutoLock 诊断（仅内部/测试；不持久化、不进 RPC、不参与业务判断）
+    autoLockDiscardCount: 0,
+    autoLockLastDiscard: null, // null | { reason, phase, taskId }（丢弃瞬间快照）
     // ---- Stage 2.3 §6：TTS Owner Lease（Host 权威，页面仅缓存）----
     // ---- Stage 2.3 §9.1 通道 A：连接三态（rpc.js 是状态所有者）----
     connState: "disconnected",  // ClipRPC.State 原值：disconnected/connecting/connected
@@ -76,12 +100,15 @@
     leaseRequestToken: null  // 在途 Lease 申请的任务归属记录
   };
 
-  // Stage 2.x：主窗口三开关的用户操作标记（仅运行时，不进配置）——用户在
+  // Stage 2.x：主窗口五开关的用户操作标记（仅运行时，不进配置）——用户在
   // config.get 返回前已切换的字段，异步恢复时不得用旧值覆盖（防竞态回滚）。
   var textOptionTouched = {
     autoImport: false,
     stripMarkdown: false,
-    stripUrls: false
+    stripUrls: false,
+    autoLock: false,
+    autoAppend: false,
+    clearAfterRead: false
   };
 
   // ---------------------------------------------------------------
@@ -94,7 +121,7 @@
       h3: "当前阅读文本（页面内存，唯一权威）",
       empty: "（暂无文本：复制一段文字后会自动载入）",
       sentProgress: "第 {0} / {1} 句",
-      play: "朗读", pause: "暂停", resume: "继续", stop: "停止",
+      play: "朗读", pause: "暂停", resume: "继续", stop: "停止", clear: "清除",
       lang: "语言", langZh: "中文", langEn: "English", voice: "语音", rate: "语速",
       timely: "及时语音",
       timelyHint: "点击页面任意处启用自动朗读。尚未朗读的最新文本将在点击后开始播放。",
@@ -121,6 +148,7 @@
       impNoConn: "导入失败：未连接 Host",
       // 2026-12 需求：输入规模状态栏（字符计数 / 朗读时长预估 / 超限提示）
       impTooLong: "文本过长，未导入",
+      impReaderFault: "朗读器未就绪，未导入",
       countFmt: "{0} / {1} 字符",
       eta: "约 {0} 分钟",
       etaHint: "预计朗读时间仅供参考，实际取决于语音和语速。",
@@ -143,10 +171,20 @@
       stripMarkdownNote: "移除 Markdown 标记（标题、强调、链接语法等），保留文字。",
       stripUrlsLabel: "过滤 URL",
       stripUrlsNote: "删除 http(s):// 与 www. 开头的网址，保留周围正文与标点。",
+      autoLockLabel: "读完当前段再接收",
+      autoLockNote: "朗读或暂停期间，新复制的剪贴板内容不会替换当前文本；手动导入、粘贴、拖放不受影响。",
+      autoAppendLabel: "朗读时自动追加",
+      autoAppendNote: "朗读或暂停期间，新复制的剪贴板内容会排队，当前段读完后自动接着读；与「读完当前段再接收」互斥。",
+      clearAfterReadLabel: "读完后清空文本",
+      clearAfterReadNote: "当前文本与待读队列全部自然读完后，自动清空文本与队列；停止或手动编辑不会触发清空。",
+      appendOverLimit: "追加内容超出上限，本次内容未加入待读队列。",
+      appendResumeOverLimit: "待读内容超出上限，已跳过该段并停止自动续读。",
+      appendResumeFail: "自动续读启动失败，已停止本次追加阅读。",
       basicCleanNote: "基础字符净化始终开启（BOM、零宽字符、控制字符）。",
       save: "保存",
       cancel: "取消",
       invalidNumber: "请输入 1,000–50,000 之间的整数",
+      settingsSaveFailed: "保存失败，请重试。",
       // Stage 2.3 §9.3 朗读通道（通道 C）文案——Lease 与语音服务错误
       errLeaseLost: "朗读权已移交另一页面",
       errLeaseBusy: "另一页面正在朗读",
@@ -161,7 +199,7 @@
       h3: "Current text (page memory — single source of truth)",
       empty: "(No text yet — copy something and it will load automatically)",
       sentProgress: "{0} / {1}",
-      play: "Read", pause: "Pause", resume: "Resume", stop: "Stop",
+      play: "Read", pause: "Pause", resume: "Resume", stop: "Stop", clear: "Clear",
       lang: "Language", langZh: "Chinese", langEn: "English", voice: "Voice", rate: "Speed",
       timely: "Timely Voice",
       timelyHint: "Click anywhere on the page to enable auto-read. The latest text not yet read will start playing after you click.",
@@ -184,6 +222,7 @@
       impBusy: "Clipboard busy — try again",
       impTruncated: "Text too long — imported truncated ({n} chars)",
       impNoConn: "Import failed: not connected to Host",
+      impReaderFault: "Reader unavailable. Text was not imported.",
       // 2026-12 input-scale status bar (char count / ETA / over-limit)
       impTooLong: "Text too long — not imported",
       countFmt: "{0} / {1} chars",
@@ -208,10 +247,20 @@
       stripMarkdownNote: "Remove Markdown markers (headings, emphasis, link syntax) while keeping the text.",
       stripUrlsLabel: "Filter URLs",
       stripUrlsNote: "Remove http(s):// and www. URLs while keeping surrounding text and punctuation.",
+      autoLockLabel: "Finish current passage first",
+      autoLockNote: "While reading or paused, newly copied clipboard text won't replace the current text. Manual import, paste, and drop still work.",
+      autoAppendLabel: "Append while reading",
+      autoAppendNote: "While reading or paused, newly copied clipboard text is queued and read after the current passage; mutually exclusive with \"Finish current passage first\".",
+      clearAfterReadLabel: "Clear text after reading",
+      clearAfterReadNote: "Clear the text and queue once everything has finished reading naturally. Stop or manual edits won't trigger clearing.",
+      appendOverLimit: "Appended text exceeds the limit and was not added to the reading queue.",
+      appendResumeOverLimit: "Queued text exceeds the limit — skipped it and stopped auto-continue.",
+      appendResumeFail: "Auto-continue failed to start; this append session has stopped.",
       basicCleanNote: "Basic character cleanup is always on (BOM, zero-width characters, control characters).",
       save: "Save",
       cancel: "Cancel",
       invalidNumber: "Enter an integer between 1,000 and 50,000",
+      settingsSaveFailed: "Failed to save settings. Please retry.",
       // Stage 2.3 §9.3 reading channel (C) — Lease & speech-service errors
       errLeaseLost: "Reading rights passed to another page",
       errLeaseBusy: "Another page is reading",
@@ -230,6 +279,11 @@
       s = s.replace("{err}", String(arg));
     return s;
   }
+
+  // 界面语言：配置层规范值 "zh-CN"/"en"；页面内部仍用 "zh"/"en"（STRINGS 键）。
+  // 兼容旧配置 "zh"；未知/缺失一律中文。
+  function configToUiLang(v) { return v === "en" ? "en" : "zh"; }
+  function uiLangToConfig(v) { return v === "en" ? "en" : "zh-CN"; }
 
   // ---------------------------------------------------------------
   // 输入规模（2026-12 需求）：字符计数 / 朗读时长预估 / 超限判定
@@ -327,7 +381,11 @@
         if (s === ClipReader.State.IDLE || s === ClipReader.State.ERROR) {
           // 任务终止 → 唯一入口（§3.1）；释放只在此按 leaseOwnerToken 归属判断，
           // releaseIfHeld 不再是 IDLE/ERROR 回调的无条件副作用（§3.2 特别约束）
-          finishReadTask(tok, finishReasonOf(meta));
+          var endReason = finishReasonOf(meta);
+          var endEpoch = state.sessionEpoch;
+          finishReadTask(tok, endReason);
+          // D1.5 §3：只有通过归属校验的 natural-end 才能消费队列/最终清空
+          if (endReason === "natural-end") onNaturalEnd(endEpoch);
         }
         updateView();
         return;
@@ -445,7 +503,7 @@
       '      <div id="inputOver" class="input-over"></div>' +
       '      <div id="inputHint" class="input-hint"></div>' +
       '    </div>' +
-      // Stage 2.x：主窗口「文本自动处理」三开关平铺（自动导入 / Markdown / URL）
+      // Stage 2.x：主窗口「文本自动处理」五开关平铺（自动导入 / Markdown / URL / autoLock / autoAppend）
       '    <div id="textAuto" class="text-auto">' +
       '      <div class="text-auto-title">' + t("textAutoTitle") + '</div>' +
       '      <div class="text-auto-options">' +
@@ -461,6 +519,14 @@
       '          <input id="chkStripUrls" class="settings-switch" type="checkbox" data-textopt="stripUrls">' +
       '          <span>' + t("stripUrlsLabel") + '</span>' +
       '        </label>' +
+      '        <label class="text-auto-switch" for="chkAutoLock" title="' + esc(t("autoLockNote")) + '">' +
+      '          <input id="chkAutoLock" class="settings-switch" type="checkbox" data-textopt="autoLock">' +
+      '          <span>' + t("autoLockLabel") + '</span>' +
+      '        </label>' +
+      '        <label class="text-auto-switch" for="chkAutoAppend" title="' + esc(t("autoAppendNote")) + '">' +
+      '          <input id="chkAutoAppend" class="settings-switch" type="checkbox" data-textopt="autoAppend">' +
+      '          <span>' + t("autoAppendLabel") + '</span>' +
+      '        </label>' +
       '      </div>' +
       '      <p class="settings-note">' + t("basicCleanNote") + '</p>' +
       '    </div>' +
@@ -469,6 +535,7 @@
       '    <button id="btnPlay" data-action="play">' + t("play") + '</button>' +
       '    <button id="btnPause" data-action="pause" class="secondary">' + t("pause") + '</button>' +
       '    <button id="btnStop" data-action="stop" class="secondary">' + t("stop") + '</button>' +
+      '    <button id="btnClear" data-action="clear" class="secondary">' + t("clear") + '</button>' +
       '    <span class="ctl-label">' + t("lang") +
       '      <span class="lang-group">' +
       '        <label><input type="radio" name="voiceLang" value="zh" checked> ' + t("langZh") + '</label>' +
@@ -515,6 +582,11 @@
       '        <button type="button" class="preset-chip" data-preset="50000">50,000</button>' +
       '      </div>' +
       '      <p id="settingsErr" class="settings-err"></p>' +
+      '      <label class="settings-switch-row" for="chkClearAfterRead" title="' + esc(t("clearAfterReadNote")) + '">' +
+      '        <input id="chkClearAfterRead" class="settings-switch" type="checkbox" data-setting="clearAfterRead">' +
+      '        <span class="settings-label">' + t("clearAfterReadLabel") + '</span>' +
+      '      </label>' +
+      '      <p class="settings-note">' + t("clearAfterReadNote") + '</p>' +
       '    </div>' +
       '    <div class="settings-section">' +
       '      <div class="settings-label">' + t("limitEtaLabel") + '</div>' +
@@ -523,8 +595,8 @@
       '      <p class="settings-note">' + t("maxCharsHint") + '</p>' +
       '    </div>' +
       '    <div class="settings-actions">' +
-      '      <button type="button" class="settings-btn secondary" data-action="settings-cancel">' + t("cancel") + '</button>' +
-      '      <button type="button" class="settings-btn" data-action="settings-save">' + t("save") + '</button>' +
+      '      <button type="button" id="btnSettingsCancel" class="settings-btn secondary" data-action="settings-cancel">' + t("cancel") + '</button>' +
+      '      <button type="button" id="btnSettingsSave" class="settings-btn" data-action="settings-save">' + t("save") + '</button>' +
       '    </div>' +
       '  </div>' +
       '</div>';
@@ -563,13 +635,21 @@
       if (reqText.value !== want) reqText.value = want;
     }
 
-    // 主窗口「文本自动处理」三开关：以 state 为唯一显示来源（严格恢复值）
+    // 主窗口「文本自动处理」五开关：以 state 为唯一显示来源（严格恢复值）
     var autoEl = document.getElementById("inpAutoImport");
     if (autoEl) autoEl.checked = state.autoImport === true;
     var mdEl = document.getElementById("chkStripMarkdown");
     if (mdEl) mdEl.checked = state.stripMarkdown === true;
     var urlEl = document.getElementById("chkStripUrls");
     if (urlEl) urlEl.checked = state.stripUrls === true;
+    var lockEl = document.getElementById("chkAutoLock");
+    if (lockEl) lockEl.checked = state.autoLock === true;
+    var appendEl = document.getElementById("chkAutoAppend");
+    if (appendEl) appendEl.checked = state.autoAppend === true;
+    var clearEl = document.getElementById("chkClearAfterRead");
+    if (clearEl) clearEl.checked = (settingsDraft
+      ? settingsDraft.clearAfterRead === true
+      : state.clearAfterRead === true);
 
     renderImportFeedback();
     updateInputStatus();
@@ -722,12 +802,26 @@
     renderSettingsEta();
   }
 
+  // 设置事务：draft 只在内存；Save 成功后才写正式 state。
+  var settingsDraft = null;
+  var settingsSaving = false;
+
   function openSettings() {
+    if (settingsSaving) return;
     var ov = document.getElementById("settingsOverlay");
     if (!ov) return;
+    // 快照：UI-1 管理 maxInputChars / clearAfterRead / uiLang（语言控件在 UI-2 接入）
+    settingsDraft = {
+      maxInputChars: limitChars(),
+      clearAfterRead: state.clearAfterRead === true,
+      uiLang: state.uiLang,
+      uiLangDirty: false
+    };
     var err = document.getElementById("settingsErr");
     if (err) err.textContent = "";
-    syncSettingsControls(limitChars());
+    syncSettingsControls(settingsDraft.maxInputChars);
+    var chk = document.getElementById("chkClearAfterRead");
+    if (chk) chk.checked = settingsDraft.clearAfterRead;
     ov.classList.add("open");
     var inp = document.getElementById("inpMaxChars");
     if (inp) inp.focus();
@@ -738,7 +832,51 @@
     if (ov) ov.classList.remove("open");
   }
 
+  // 取消/Esc/遮罩：丢弃 draft；保存进行中不允许关闭（避免未完成请求被当作成功）
+  function cancelSettings() {
+    if (settingsSaving) return;
+    settingsDraft = null;
+    var err = document.getElementById("settingsErr");
+    if (err) err.textContent = "";
+    closeSettings();
+    if (state.uiLang !== state.uiLangBuilt) applyUiLang();
+    else updateView();
+  }
+
+  function setSettingsControlsDisabled(disabled) {
+    var ids = ["inpMaxChars", "rngMaxChars", "chkClearAfterRead",
+               "btnSettingsSave", "btnSettingsCancel"];
+    for (var i = 0; i < ids.length; i++) {
+      var el = document.getElementById(ids[i]);
+      if (el) el.disabled = disabled;
+    }
+    var chips = document.querySelectorAll ? document.querySelectorAll(".preset-chip") : [];
+    for (var j = 0; j < chips.length; j++) chips[j].disabled = disabled;
+  }
+
+  // 采用 Host 归正后的值（仅本阶段管理的字段；timelyVoice 等不受影响）
+  function applySettingsSaveResult(res, patch, draft) {
+    var c = (res && res.config && typeof res.config === "object") ? res.config : null;
+    var nextMax = (c && typeof c.maxInputChars === "number") ? c.maxInputChars : patch.maxInputChars;
+    if (typeof nextMax === "number" && Math.floor(nextMax) === nextMax &&
+        nextMax >= 1000 && nextMax <= 50000)
+      state.maxInputChars = nextMax;
+    state.clearAfterRead = (c && typeof c.clearAfterRead === "boolean")
+      ? c.clearAfterRead === true
+      : patch.clearAfterRead === true;
+    if (draft && draft.uiLangDirty) {
+      var nextUi = (c && typeof c.uiLang === "string")
+        ? configToUiLang(c.uiLang)
+        : configToUiLang(patch.uiLang);
+      var changed = (nextUi !== state.uiLang);
+      state.uiLang = nextUi;
+      return changed;
+    }
+    return false;
+  }
+
   function saveSettings() {
+    if (settingsSaving || !settingsDraft) return;
     var inp = document.getElementById("inpMaxChars");
     var err = document.getElementById("settingsErr");
     var v = inp ? parseMaxChars(inp.value) : 0;
@@ -746,20 +884,59 @@
       if (err) err.textContent = t("invalidNumber");
       return;                                   // 非法：提示、不落盘、不关闭
     }
-    state.maxInputChars = v;
-    if (window.ClipRPC)
-      ClipRPC.call("config.set", { maxInputChars: v }).catch(function () {});
-    closeSettings();
-    // 重估状态栏与朗读可用性（降限 → 文本超限：保留文本、禁朗读，§2.5）
-    updateView();
+    settingsDraft.maxInputChars = v;
+    // 字段级 patch：只提交本阶段管理的字段；绝不回写整份快照。
+    var patch = {
+      maxInputChars: v,
+      clearAfterRead: settingsDraft.clearAfterRead === true
+    };
+    if (settingsDraft.uiLangDirty)
+      patch.uiLang = uiLangToConfig(settingsDraft.uiLang);
+    if (!window.ClipRPC) {
+      if (err) err.textContent = t("settingsSaveFailed");
+      return;
+    }
+    var draft = settingsDraft;
+    settingsSaving = true;
+    setSettingsControlsDisabled(true);
+    if (err) err.textContent = "";
+    ClipRPC.call("config.set", patch).then(function (res) {
+      if (!res || res.ok !== true) throw new Error("config-save-failed");
+      return res;
+    }).then(function (res) {
+      var langChanged = applySettingsSaveResult(res, patch, draft);
+      settingsDraft = null;
+      closeSettings();
+      if (langChanged || state.uiLang !== state.uiLangBuilt) applyUiLang();
+      else updateView();
+    }).catch(function () {
+      // 失败：保留 draft/弹窗，正式状态不变，控件在 finally 恢复
+      if (err) err.textContent = t("settingsSaveFailed");
+    }).then(function () {
+      settingsSaving = false;
+      setSettingsControlsDisabled(false);
+    });
   }
 
-  // Stage 2.x：主窗口「文本自动处理」三开关独立持久化（合并式写入，只写本字段）
+  // Stage 2.x：主窗口「文本自动处理」开关独立持久化（合并式写入，只写本字段）
   function saveTextOption(name, value) {
     if (!window.ClipRPC) return;
     var patch = {};
     patch[name] = (value === true);
     ClipRPC.call("config.set", patch).catch(function () {});
+  }
+
+  // D1.5 §1/§6.1：autoAppend 与 autoLock 互斥。任一开启时本地同步关闭另一个
+  // （Host config.set 会做同样归正；这里先更新 UI，避免界面同时显示两个开关）。
+  function applySwitchExclusion(name, on) {
+    if (on !== true) return;
+    if (name === "autoAppend" && state.autoLock === true) {
+      state.autoLock = false;
+      textOptionTouched.autoLock = true;   // 互斥关闭也是用户可见变更，防迟到回滚
+    } else if (name === "autoLock" && state.autoAppend === true) {
+      state.autoAppend = false;
+      textOptionTouched.autoAppend = true;
+    }
   }
 
   // ---------------------------------------------------------------
@@ -784,6 +961,7 @@
     if (raw === "被占用，请重试" || raw === "剪贴板被占用") return ["impBusy", null];
     if (raw === "导入失败：未连接 Host") return ["impNoConn", null];
     if (raw === "文本过长，未导入") return ["impTooLong", null];
+    if (raw === "朗读器未就绪，未导入") return ["impReaderFault", null];
     return null;
   }
 
@@ -1017,9 +1195,10 @@
     if (state.currentTaskToken)
       finishReadTask(state.currentTaskToken, "lease-lost");   // ③ 失效 + 按原因停 Reader
     else if (wasSpeaking)
-      reader.stop();                  //    无 token 兜底（保持原「朗读中才 stop」行为）
+      safeReaderStop("loseLease:no-task");   // 无 token 兜底（失败只登记故障）
     state.leaseOwnerToken = null;     // ④ 出口保证：Lease 整体丢失出口无条件清零归属
                                       //    （owner≠current token 的陈旧归属也不残留）
+    endAppendSession();               // D1.5 §4：Lease 丢失属于异常终止 → 清队列/会话
     if (wasSpeaking) {                // ⑤ 反馈必须在 finish 之后：finish 的 stop 会发
       state.errorKey = msgKey || "errLeaseLost";   //    null-owner IDLE → C5 被动分支
       state.errorArg = "";                        //    抹 errorKey（L338-340），先设会被清
@@ -1049,13 +1228,468 @@
     return !!t && t.active === true && state.currentTaskToken === t;
   }
 
+  // D1.5 §2.1 活动任务严格定义：token 存在且 active，phase ∈ pending/playing/paused。
+  // pendingStart（无 token、无 Lease、无锁）不属于活动任务。
+  function isActiveTask() {
+    var t = state.currentTaskToken;
+    return !!t && t.active === true &&
+      (t.phase === "pending" || t.phase === "playing" || t.phase === "paused");
+  }
+
   // §2.2 锁定纯派生：autoLock 是用户配置（不因朗读结束改变）；pending/playing/
   // paused 均锁定（等待 Lease/语音清单期间也不得被自动广播覆盖）；任务终止后
   // 立即解锁。本函数只表达锁定状态，不承担终止、清理或 Lease 操作。
   function isAutoLocked() {
+    return state.autoLock === true && isActiveTask();
+  }
+
+  // ---------------------------------------------------------------
+  // C 批：自动广播丢弃门 / Reader 故障态 / 替换事务
+  // ---------------------------------------------------------------
+
+  // 起播共享守卫（startRead 与替换事务共用；顺序固定）
+  function readStartBlocked() {
+    if (state.readerFault) return "reader-fault";
+    if (!state.text) return "empty-text";
+    if (textOverLimit()) return "over-limit";
+    if (window.speechSynthesis && !state.voices.length) return "no-voices";
+    return "";
+  }
+
+  // 自动交付分流（D1.5 §3.1；manualRid 豁免）：
+  //   readerFault → 丢弃 → autoAppend && 活动任务 → 追加 → autoLock && 活动任务
+  //   → 丢弃 → 其余走现有 AutoImport。返回分类，副作用仅诊断计数。
+  function autoDeliveryRoute(manualRid) {
+    if (manualRid !== null) return "manual";
+    if (state.readerFault) {
+      state.readerFaultDiscardCount += 1;
+      return "discard-fault";
+    }
+    if (state.autoAppend === true && isActiveTask()) return "append";
+    if (!isAutoLocked()) return "autoimport";
     var t = state.currentTaskToken;
-    return state.autoLock === true && !!t && t.active === true &&
-      (t.phase === "pending" || t.phase === "playing" || t.phase === "paused");
+    state.autoLockDiscardCount += 1;
+    state.autoLockLastDiscard = {
+      reason: "autoLock",
+      phase: t ? t.phase : null,
+      taskId: t ? t.id : 0
+    };
+    return "discard-lock";
+  }
+
+  // 会话结束（D1.5 §2.1/§4）：Stop、替换、异常终止、clearAfterRead 完成时统一清空。
+  // natural-end 不清空（队列由续读转移继续消费）。
+  function endAppendSession() {
+    if (state.appendTransition) {          // 失效进行中的异步续读（Stop/Clear/替换可越过等待）
+      state.appendTransition.active = false;
+      state.appendTransition = null;
+    }
+    if (state.readingSession === null && state.appendQueue.length === 0) return;
+    state.readingSession = null;
+    state.appendQueue = [];
+    state.sessionEpoch += 1;               // 代次前进：所有旧异步步骤必须失效
+  }
+
+  function appendQueueChars() {
+    var n = 0;
+    for (var i = 0; i < state.appendQueue.length; i++)
+      n += charCount(state.appendQueue[i].text);
+    return n;
+  }
+
+  // D1.5 §3.1：去重（与当前文本或队列任一项相同 → 丢弃）；累计上限
+  // charCount(text)+Σqueue+charCount(B) > maxInputChars → 整条拒绝并提示，不截断。
+  function enqueueAutoAppend(text) {
+    if (!text) return false;
+    if (text === state.text) return false;
+    for (var i = 0; i < state.appendQueue.length; i++)
+      if (state.appendQueue[i].text === text) return false;
+    if (charCount(state.text) + appendQueueChars() + charCount(text) > limitChars()) {
+      state.errorKey = "appendOverLimit";
+      state.errorArg = "";
+      updateView();
+      return false;
+    }
+    state.nextAppendId += 1;
+    state.appendQueue.push({ id: state.nextAppendId, text: text, source: "clipboard-auto" });
+    if (state.errorKey === "appendOverLimit") {   // 成功入队 → 解除上一次追加超限提示
+      state.errorKey = "";
+      state.errorArg = "";
+    }
+    updateView();
+    return true;
+  }
+
+  // ---------------------------------------------------------------
+  // Phase 3：natural-end 后的串行续读（D1.5 §3/§3.3）
+  //   - appendTransition 是唯一续读所有权；sessionEpoch 失效旧异步步骤
+  //   - 队列只 peek 队首；play true + 提交校验通过后才 shift
+  // ---------------------------------------------------------------
+  function transitionValid(t) {
+    return !!t && t.active === true && state.appendTransition === t &&
+      state.readingSession !== null && state.sessionEpoch === t.epoch;
+  }
+
+  function finishAppendTransition(t) {
+    if (!t) return;
+    t.active = false;
+    if (state.appendTransition === t) state.appendTransition = null;
+  }
+
+  function beginAppendTransition() {
+    if (state.readingSession === null) return;
+    if (state.appendQueue.length === 0) return;
+    if (state.appendTransition && state.appendTransition.active === true) return;
+    var t = {
+      id: state.nextAppendTransitionId + 1,
+      epoch: state.sessionEpoch,
+      active: true
+    };
+    state.nextAppendTransitionId = t.id;
+    state.appendTransition = t;
+    runAppendTransition(t);
+  }
+
+  function runAppendTransition(t) {
+    if (!transitionValid(t)) return;
+    if (state.appendQueue.length === 0) { finishAppendTransition(t); return; }
+    var candidate = state.appendQueue[0];
+    if (!candidate || typeof candidate.id !== "number") {
+      finishAppendTransition(t);
+      return;
+    }
+    var nextText = state.text + candidate.text;
+    if (charCount(nextText) > limitChars()) {
+      // 用户编辑后超限：丢弃候选 B、保留后续队列、停止自动续读（会话不结束）
+      state.appendQueue.shift();
+      if (state.errorKey !== "appendOverLimit") {
+        state.errorKey = "appendResumeOverLimit";
+        state.errorArg = "";
+      }
+      finishAppendTransition(t);
+      updateView();
+      return;
+    }
+    // A 的 finishReadTask 已经在其 release 调用之后；B 的 acquire 只在此发起。
+    startRead("auto", "append", candidate.text,
+      { t: t, candidate: candidate, nextText: nextText });
+  }
+
+  function commitAppendCandidate(ctx, tok) {
+    if (!ctx) return;
+    var t = ctx.t;
+    if (!transitionValid(t)) {
+      // Stop/替换/新任务接管：绝不清理新会话；仅当 B 仍是当前任务时终止它
+      if (isCurrentTaskToken(tok)) finishReadTask(tok, "append-aborted");
+      return;
+    }
+    if (!isCurrentTaskToken(tok) || state.appendQueue.length === 0 ||
+        state.appendQueue[0].id !== ctx.candidate.id) {
+      // 同一会话内候选失效：终止 B 并结束会话（Reader 已接受，不能留下无主朗读）
+      if (isCurrentTaskToken(tok)) finishReadTask(tok, "append-aborted");
+      endAppendSession();
+      state.errorKey = "appendResumeFail";
+      state.errorArg = "";
+      updateView();
+      return;
+    }
+    // 同一同步栈提交：文本 → 版本 → 消费队首（校验 id）→ 渲染
+    state.text = ctx.nextText;
+    state.textRevision += 1;
+    var removed = state.appendQueue.shift();
+    if (!removed || removed.id !== ctx.candidate.id) {
+      state.errorKey = "appendResumeFail";
+      state.errorArg = "";
+    }
+    finishAppendTransition(t);
+    // 提交已完成：渲染异常不得回退 A、不得阻止队列消费（防 B 重复消费）
+    try {
+      updateView();
+    } catch (e) {
+      state.appendRenderError = {
+        where: "append-commit",
+        message: String((e && e.message) || e || ""),
+        at: Date.now()
+      };
+    }
+  }
+
+  // B 起播失败：只清理仍属于本次 transition/session 的状态，绝不触碰新任务 C
+  function failAppendStart(ctx, msgKey) {
+    if (!ctx) return;
+    var t = ctx.t;
+    var belongs = (state.appendTransition === t && state.sessionEpoch === t.epoch);
+    if (belongs) {
+      endAppendSession();
+      state.errorKey = msgKey || "appendResumeFail";
+      state.errorArg = "";
+      updateView();
+    }
+  }
+
+  // D1.5 §3.2：natural-end 后的唯一串行出口——有队列则续读，否则尝试 clearAfterRead
+  function onNaturalEnd(epochAtEnd) {
+    if (state.readingSession === null) return;
+    if (state.sessionEpoch !== epochAtEnd) return;   // 会话已被终止/替换
+    if (state.appendQueue.length > 0) { beginAppendTransition(); return; }
+    maybeClearAfterRead(epochAtEnd);
+  }
+
+  // clearAfterRead 最终提交点：natural-end + 队列空 + 无进行中 transition +
+  // 未编辑 + 无新任务接管，才清空文本/队列/会话。
+  function maybeClearAfterRead(epochAtEnd) {
+    if (state.clearAfterRead !== true) return false;
+    if (!state.readingSession) return false;
+    if (state.sessionEpoch !== epochAtEnd) return false;
+    if (state.currentTaskToken !== null) return false;
+    if (state.appendQueue.length > 0) return false;
+    if (state.appendTransition !== null) return false;
+    if (state.userEditSeq !== state.readingSession.sessionUserEditSeq) return false;
+    state.text = "";
+    state.textRevision += 1;
+    state.overLimitChars = 0;
+    state.pendingRead = null;
+    state.leasePending = false;
+    if (state.pendingStart === "auto") state.pendingStart = null;
+    endAppendSession();           // 会话结束、队列清空、sessionEpoch++
+    updateView();
+    return true;
+  }
+
+  // 手动清除（D1.5 §4）：终止当前任务、失效续读、清空文本/队列/会话；
+  // 不写剪贴板、不自动朗读。Reader 故障态同样可执行，故障门控保持。
+  function clearAllTextAndSession(reason) {
+    state.readStopGen++;          // 作废在途 acquire
+    state.pendingRead = null;
+    state.leasePending = false;
+    state.pendingStart = null;
+    if (state.currentTaskToken) {
+      finishReadTask(state.currentTaskToken, reason || "manual-clear");
+    } else {
+      safeReaderStop("clear:no-task");   // 失败只登记故障，不阻止清除
+    }
+    endAppendSession();           // 无 token 情形 / 已由 finish 清理时均为幂等
+    state.text = "";
+    state.textRevision += 1;
+    state.overLimitChars = 0;
+    state.sentenceIndex = 0;
+    state.sentenceCount = 0;
+    state.pendingRead = null;
+    state.leasePending = false;
+    state.pendingStart = null;
+    if (!state.readerFault) {
+      state.errorKey = "";
+      state.errorArg = "";
+    }
+    updateView();
+  }
+
+  // 迟到 acquire 的安全归还（D1.5 §3.3）：epoch 未前进、双身份匹配、无他人占用
+  // 才释放；任何一项无法证明 → 不释放，仅记录证据（不误释放 C）。
+  function recordLeaseStaleUnresolved(where, expectedToken, epochAtSend, res) {
+    state.leaseStaleUnresolved = {
+      where: where,
+      taskId: expectedToken ? expectedToken.id : 0,
+      expectedEpoch: epochAtSend,
+      responseEpoch: (res && typeof res.epoch === "number") ? res.epoch : null,
+      at: Date.now()
+    };
+  }
+
+  function releaseExpectedLease(expectedToken, expectedRequestToken, res, epochAtSend, where) {
+    if (!res || res.held !== true) return false;
+    if (typeof res.epoch !== "number" ||
+        res.epoch < epochAtSend || state.leaseEpoch !== res.epoch) {
+      recordLeaseStaleUnresolved(where, expectedToken, epochAtSend, res);
+      return false;
+    }
+    if (state.leaseOwnerToken !== expectedToken ||
+        state.leaseRequestToken !== expectedRequestToken) {
+      recordLeaseStaleUnresolved(where, expectedToken, epochAtSend, res);
+      return false;
+    }
+    if (leaseInUseByOther(expectedToken)) {
+      recordLeaseStaleUnresolved(where, expectedToken, epochAtSend, res);
+      return false;
+    }
+    state.leaseHeld = true;
+    releaseIfHeld();
+    return true;
+  }
+
+  // 迟到 acquire 的收尾：append 走严格归属校验；其余路径保持既有语义
+  function abandonStaleAcquire(isAppend, token, requestToken, res, epochAtSend, where) {
+    if (isAppend) {
+      releaseExpectedLease(token, requestToken, res, epochAtSend, where);
+      if (state.leaseRequestToken === token) state.leaseRequestToken = null;
+      return;
+    }
+    if (res && res.held && state.connected && !leaseInUseByOther(token)) {
+      state.leaseHeld = true;
+      releaseIfHeld();
+    }
+  }
+
+  // 只登记故障：不碰 token、不碰 Lease、不调用 finishReadTask（终止由调用栈负责）
+  function enterReaderFault(where, err) {
+    var tok = state.currentTaskToken;
+    var msg = String((err && err.message) || err || "");
+    state.lastReaderStopError = {
+      where: where, message: msg,
+      taskId: tok ? tok.id : 0, at: Date.now()
+    };
+    if (!state.readerFault) {
+      state.readerFault = {
+        where: where, message: msg,
+        taskId: tok ? tok.id : 0,
+        phase: tok ? tok.phase : null,
+        readerStateAtFault: state.readerState,
+        recoveryAttempts: 0, at: Date.now()
+      };
+    } else {
+      state.readerFault.recoveryAttempts += 1;
+      state.readerFault.where = where;
+      state.readerFault.message = msg;
+    }
+    updateView();
+  }
+
+  // 停止并确认 IDLE：仅此函数负责 stop 的异常判定（返回 true/false）
+  function safeReaderStop(where) {
+    try {
+      reader.stop();
+    } catch (e) {
+      if (state.readerState !== "idle") {
+        enterReaderFault(where, e);
+        return false;
+      }
+      state.lastReaderStopError = {
+        where: where, message: String((e && e.message) || e || ""),
+        taskId: state.currentTaskToken ? state.currentTaskToken.id : 0, at: Date.now()
+      };
+      return true;                       // 实际已 idle：记录诊断，不进入故障
+    }
+    if (state.readerState !== "idle") {
+      enterReaderFault(where, "state-not-idle:" + state.readerState);
+      return false;
+    }
+    return true;
+  }
+
+  // 显式恢复唯一出口（仅用户动作调用；自动广播/重连/voices 不触发）
+  function ensureReaderHealthy() {
+    if (!state.readerFault) return true;
+    if (!safeReaderStop("recovery")) return false;
+    state.readerFault = null;
+    if (state.errorKey === "errSpeechDown") {   // 恢复后清除故障提示，不残留错误
+      state.errorKey = "";
+      state.errorArg = "";
+    }
+    return true;
+  }
+
+  // acquire 成功后注入文本；失败不得继续 play（内部 stop 的异常只在此处理一次）
+  function prepareReaderText(text, myToken) {
+    try {
+      reader.setText(text);
+    } catch (e) {
+      if (state.readerState !== "idle") {
+        enterReaderFault("setText", e);
+        finishReadTask(myToken, "reader-fault");
+      } else {
+        state.lastReaderStopError = {
+          where: "setText", message: String((e && e.message) || e || ""),
+          taskId: myToken ? myToken.id : 0, at: Date.now()
+        };
+        finishReadTask(myToken, "start-failed");
+      }
+      return false;
+    }
+    if (state.readerState !== "idle") {
+      enterReaderFault("setText", "state-not-idle:" + state.readerState);
+      finishReadTask(myToken, "reader-fault");
+      return false;
+    }
+    return true;
+  }
+
+  // 起播；play 抛异常/非 idle → 故障 + 终止 B；返回 false 的既有 ERROR 回调路径不变。
+  // 返回 reader.play 的同步结果（Phase 3：B 只有 true 才能提交文本/消费队列）。
+  function startReaderPlay(myToken) {
+    try {
+      var played = reader.play(undefined, { ownerToken: myToken });
+      return played === true;
+    } catch (e) {
+      if (state.readerState !== "idle") {
+        enterReaderFault("play", e);
+        finishReadTask(myToken, "reader-fault");
+      } else {
+        state.lastReaderStopError = {
+          where: "play", message: String((e && e.message) || e || ""),
+          taskId: myToken ? myToken.id : 0, at: Date.now()
+        };
+        finishReadTask(myToken, "start-failed");
+      }
+      return false;
+    }
+  }
+
+  // A→B 交接失败时，仅清理确实属于 A 的 Lease 归属（不碰他人归属）
+  function releasePrevOnHandoverFailure(prev) {
+    if (!prev) return;
+    if (state.leaseRequestToken === prev) state.leaseRequestToken = null;
+    if (state.leaseOwnerToken === prev) {
+      state.leaseOwnerToken = null;
+      releaseIfHeld();                   // held=false → 早退零 RPC（与 finish 规则 4 同构）
+    }
+  }
+
+  // 文本替换事务：Path A（可建 B）/ Path B（不能建 B）/ 不自动起播（paste/drop、timely 关）
+  function applyTextReplacement(text, source) {
+    if (!text) return;                                   // 无效替换（兜底）
+    if (charCount(text) > limitChars()) return;          // 无效替换（兜底）
+    // D1.5 §4：手动导入 / Paste / Drop / 自动替换一律清空追加队列、结束旧会话；
+    // 新会话要等新 taskToken 真正建立（voices 未就绪时只有 pendingStart）。
+    endAppendSession();
+    var cur = state.currentTaskToken;
+    var replaceReason = (source === "clipboard-auto") ? "auto-replace" : "manual-replace";
+    state.text = text;
+    state.textRevision += 1;
+    state.overLimitChars = 0;
+    var canAutoStart = (source === "clipboard-auto" || source === "manual-import") &&
+      state.timelyVoice === true;
+    if (canAutoStart) {
+      // 新文本取代旧补读意图（与原自动交付路径一致）
+      state.pendingRead = null;
+      state.leasePending = false;
+    }
+    if (!canAutoStart) {
+      // Paste/Drop 或及时语音关：终止旧任务、不自动起播、清除自动路径意图
+      if (cur) finishReadTask(cur, replaceReason);
+      else safeReaderStop("replace:no-task");
+      state.pendingRead = null;
+      state.leasePending = false;
+      state.pendingStart = null;
+      updateView();
+      return;
+    }
+    var blocked = readStartBlocked();
+    if (blocked === "no-voices") {
+      // Path B：先终止 A（finish 规则 5 会清 auto pendingStart），再挂新起播意图
+      if (cur) finishReadTask(cur, replaceReason);
+      else safeReaderStop("replace:no-task");
+      startRead("auto", source);
+      updateView();
+      return;
+    }
+    if (blocked) {
+      // reader-fault / empty-text / over-limit：调用方已做健康与有效性校验；
+      // 到这里属于防御分支——不写任务，保持现状
+      updateView();
+      return;
+    }
+    startRead("auto", source);                           // Path A：冻结交接顺序
+    updateView();
   }
 
   // Reader meta.reason → 终止原因（§3.1 枚举）；未识别 reason 按状态兜底
@@ -1074,7 +1708,11 @@
   // start-failed）不再 stop——不依赖 Reader 的 IDLE 回调完成应用层终止（§3.1-6）
   var FINISH_NEEDS_STOP = {
     "manual-stop": true, "manual-replace": true, "auto-replace": true,
-    "timely-off": true, "lease-lost": true, "disconnect": true, "not-allowed": true
+    "timely-off": true, "lease-lost": true, "disconnect": true, "not-allowed": true,
+    // Phase 3：B 已被 Reader 接受但提交校验失败 → 必须停止其发声
+    "append-aborted": true,
+    // Phase 4：手动清除终止当前任务；故障态下 stop 失败只登记故障
+    "manual-clear": true
   };
 
   // 迟到获授的归还裁决（§4.3）：本 token 之外仍有任务持有 Lease、或已有活跃任务
@@ -1116,7 +1754,10 @@
       state.leaseOwnerToken = null;                         //    先清归属——Q5 裁定：
       releaseIfHeld();                                      //    归属清理与 RPC 解耦；held=false
     }                                                       //    时早退零 RPC，也不残留陈旧归属
-    if (FINISH_NEEDS_STOP[reason]) reader.stop();           // 6. 由原因决定（null-owner IDLE → 被动同步）
+    if (FINISH_NEEDS_STOP[reason])
+      safeReaderStop("finish:" + reason);                   // 6. 由原因决定（失败只登记故障，不递归终止）
+    // D1.5 §2.1：非自然结束一律结束会话并清空队列（natural-end 由续读转移处理）
+    if (reason !== "natural-end") endAppendSession();
     return true;
   }
 
@@ -1124,10 +1765,12 @@
   // 语音清单为空 → 挂起本次起播并给可见提示；onvoiceschanged 到达后
   // 经 refreshVoices 按当前语言+锁定音色解析再起播（绝不用浏览器默认语音）
   // Stage 2.3 §6.3：起播前必须取得 Lease（manual=抢占 / auto=被拒挂 pending）
-  function startRead(kind, origin) {
-    if (!state.text) return;
-    if (textOverLimit()) return;   // 文本自身超限（降限场景）→ 保留但不起播（§2.5）
-    if (window.speechSynthesis && !state.voices.length) {
+  function startRead(kind, origin, playText, appendCtx) {
+    var isAppend = (origin === "append");
+    var readText = (playText === undefined) ? state.text : playText;
+    var blocked = readStartBlocked();   // C 批：共享守卫（reader-fault 优先）
+    if (blocked === "no-voices") {
+      if (isAppend) { failAppendStart(appendCtx, "appendResumeFail"); return; }
       // 第二批 A 已知边界：语音清单等待阶段仅挂 pendingStart，尚不建任务
       // token → 该阶段没有 AutoLock 锁定语义、不占 Lease、不参与交接；消费
       // pendingStart 时（refreshVoices）才创建 token。pendingStart 的 token
@@ -1136,14 +1779,28 @@
       showVoiceHint("hintVoicesPending", "list");
       return;
     }
+    if (blocked) {
+      if (isAppend) { failAppendStart(appendCtx, "appendResumeFail"); return; }
+      return;                           // reader-fault / empty-text / over-limit
+    }
     var myIntent = ++state.readIntent;
     var myStop = state.readStopGen;
+    // D1.5 §2.1：非 append 的新任务启动只失效 appendTransition，不结束会话
+    //（手动 Play 同会话恢复保留队列与 sessionUserEditSeq）。
+    if (!isAppend && state.appendTransition) {
+      state.appendTransition.active = false;
+      state.appendTransition = null;
+    }
     // ---- 第二批 A §2.3 交接顺序：先建 B → 指向 B → 失效 A → 作废 A 异步
     //（上方 readIntent++ 已作废）→ 停 A Reader → A 的 Lease 归属移交 → B 申请 ----
     // 不能先停 A 再建 B：Reader 同步 IDLE 回调会在交接窗口误操作未建立的任务状态
     var myToken = createTaskToken(kind, origin);
     var prevToken = state.currentTaskToken;
     state.currentTaskToken = myToken;
+    // D1.5 §2.1：首个任务 token 建立时开始会话并记录用户编辑基准。
+    // pendingStart（无 token）不算会话；同会话恢复（session 非 null）不重建。
+    if (state.readingSession === null)
+      state.readingSession = { sessionUserEditSeq: state.userEditSeq };
     if (prevToken && prevToken.active) prevToken.active = false;
     state.autoTask = (kind === "auto");   // §7.3 旧字段仅由当前 token 创建更新
     // 复审退回修正：失效 A 后立即停 A 的 Reader——任务状态与发声状态必须同步
@@ -1151,33 +1808,37 @@
     // Reader、不触碰 Lease：其同步 IDLE 回调 ownerToken=null → 应用层被动分支
     // 仅同步 UI（不终止 B、不释放 Lease）；Lease 释放只发生在 finishReadTask
     // 且 leaseOwnerToken===token 时，而 A 已失效 → 任何路径都放不了约
-    if (prevToken) reader.stop();
+    if (prevToken && !safeReaderStop("startRead:prev")) {
+      // C 批：A 的 Reader 未能确认停止 → 不申请 B 的 Lease、不 play B；
+      // 终止 B 一次（reader-fault 不在 NEEDS_STOP，不会二次 stop），
+      // 只清理确认属于 A 的 Lease 归属，进入故障门控。
+      finishReadTask(myToken, "reader-fault");
+      releasePrevOnHandoverFailure(prevToken);
+      return;
+    }
     if (prevToken && state.leaseHeld && state.leaseOwnerToken === prevToken) {
       state.leaseOwnerToken = myToken;    // 同会话 Lease 归属随任务移交（幂等命中由下方响应确认）
     }
+    var myRequestToken = myToken;
+    var myEpoch = state.leaseEpoch;
     state.leaseRequestToken = myToken;    // 在途申请归属记录
     acquireLease(kind === "manual" ? "manual" : "auto", function (res) {
-      if (state.leaseRequestToken === myToken) state.leaseRequestToken = null;
+      if (!isAppend && state.leaseRequestToken === myToken) state.leaseRequestToken = null;
       if (myStop !== state.readStopGen) {
         // 期间发生 Stop/断连/被抢：本次 acquire 若已获授则立即归还——
-        // 仅当没有其他任务持有/在途申请（§4.3 归属裁决，不得释放新任务所需 Lease）
-        if (res.held && state.connected && !leaseInUseByOther(myToken)) {
-          state.leaseHeld = true;
-          releaseIfHeld();
-        }
+        // append 走冻结身份/epoch 校验；其他路径保持既有归属裁决
+        abandonStaleAcquire(isAppend, myToken, myRequestToken, res, myEpoch, "stop");
         return;
       }
       if (myIntent !== state.readIntent) {
         // 更新的起播意图在途：Lease 留给它（同连接 acquire 幂等命中，§6.2）
+        if (isAppend && state.leaseRequestToken === myToken) state.leaseRequestToken = null;
         return;
       }
       if (!isCurrentTaskToken(myToken)) {
         // §4.3：token 身份主校验（readIntent/readStopGen 只是辅助防线）：
         // 任务已被终止/替换 → 不得启动 Reader、不得改新任务的 Lease 状态
-        if (res.held && state.connected && !leaseInUseByOther(myToken)) {
-          state.leaseHeld = true;
-          releaseIfHeld();
-        }
+        abandonStaleAcquire(isAppend, myToken, myRequestToken, res, myEpoch, "not-current");
         return;
       }
       if (res.rpcFail || res.noConn || !res.held) {
@@ -1192,6 +1853,13 @@
         // 顺序：先 finishReadTask（规则5会清 pendingRead/leasePending/申请归属），
         // 再按 kind 记录恢复意图——与 not-allowed 路径同构。
         finishReadTask(myToken, kind === "auto" ? "auto-denied" : "manual-denied");
+        if (isAppend) {
+          // D1.5 §3.2：B 不进入 pendingRead/pendingStart 隐式重试
+          state.errorKey = "appendResumeFail";
+          state.errorArg = "";
+          updateView();
+          return;
+        }
         if (kind === "auto") {
           // 恢复意图由 pendingRead 单独承载（等待期无 token、无锁，L308「无锁、
           // 无令牌」；唤醒后 startRead 新建 token）。不重挂 leasePending——该字段
@@ -1209,18 +1877,68 @@
       }
       // 获授：先跑 setText（其内部 stop → 此时 held=false → 不会误释放刚拿到的
       // Lease），再标记持有、起播；归属记录先于任何 Reader 回调
+      if (state.leaseRequestToken === myToken) state.leaseRequestToken = null;
       state.leaseHeld = false;
       state.leasePending = false;
       state.leaseOwnerToken = myToken;
-      reader.setText(state.text);      // §8.2：Read 前取最新权威文本（编辑在此收敛）
+      // Phase 3：play 前最终校验候选 id / transition / sessionEpoch / 任务归属
+      if (isAppend) {
+        var appendPreOk = !!(appendCtx && transitionValid(appendCtx.t) &&
+          state.appendQueue.length > 0 &&
+          state.appendQueue[0].id === appendCtx.candidate.id);
+        if (!appendPreOk) {
+          state.leaseHeld = true;
+          releaseIfHeld();
+          finishReadTask(myToken, "append-aborted");
+          if (appendCtx && state.appendTransition === appendCtx.t) endAppendSession();
+          state.errorKey = "appendResumeFail";
+          state.errorArg = "";
+          updateView();
+          return;
+        }
+      }
+      if (!prepareReaderText(readText, myToken)) {
+        // setText 失败：不得继续 play。prepare 已按实际状态终止 token；
+        // 本次 acquire 已获授但尚未标记 held → 补一次归还，避免 Host 侧泄漏。
+        state.leaseHeld = true;
+        releaseIfHeld();
+        if (isAppend) {
+          state.errorKey = "appendResumeFail";
+          state.errorArg = "";
+          updateView();
+        }
+        return;
+      }
       if (!reader.sentences.length) {
         state.leaseHeld = true;
         releaseIfHeld();               // 空句子（纯空白）→ 不占约
         finishReadTask(myToken, "start-failed");   // 起播失败必须终止 token（不遗留锁定）
+        if (isAppend) {
+          state.errorKey = "appendResumeFail";
+          state.errorArg = "";
+          updateView();
+        }
         return;
       }
       state.leaseHeld = true;
-      reader.play(undefined, { ownerToken: myToken });   // E1：产品路径携带 ownerToken
+      var appendOwnedBeforePlay = !!(isAppend && appendCtx &&
+        state.appendTransition === appendCtx.t &&
+        state.sessionEpoch === appendCtx.t.epoch);
+      var played = startReaderPlay(myToken);   // C 批：play 异常/非 idle → 故障 + 终止 B
+      if (isAppend) {
+        // Phase 3：只有 play 同步 true 才提交 B 文本/消费队首；否则终止会话、不重试
+        if (played !== true) {
+          if (isCurrentTaskToken(myToken)) finishReadTask(myToken, "append-aborted");
+          if (appendOwnedBeforePlay) {
+            if (state.appendTransition === appendCtx.t) endAppendSession();
+            state.errorKey = "appendResumeFail";
+            state.errorArg = "";
+            updateView();
+          }
+          return;
+        }
+        commitAppendCandidate(appendCtx, myToken);
+      }
     });
   }
 
@@ -1365,6 +2083,12 @@
   function onAction(action) {
     if (action === "play") {
       if (!state.text || textOverLimit()) return;   // 空文本 / 文本超限 → 不起播
+      if (!ensureReaderHealthy()) {                 // C 批：故障未恢复 → 不起播
+        state.errorKey = "errSpeechDown";
+        state.errorArg = "";
+        updateView();
+        return;
+      }
       state.pendingRead = null;   // 手动朗读覆盖补读语义（§4.1-4）：文本已被读，旧 pending 作废
       state.leasePending = false;
       startRead("manual");
@@ -1373,6 +2097,11 @@
     } else if (action === "resume") {
       reader.resume();
     } else if (action === "stop") {
+      if (state.readerFault && !ensureReaderHealthy()) {
+        // C 批：故障未解除前不伪装停止成功；再次点击 Stop 仍是恢复尝试
+        updateView();
+        return;
+      }
       state.readStopGen++;        // 作废在途 acquire（§6.3：Stop → 取消 pending + 归还 Lease）
       // 第二批 B（Q1/Q2，D2 裁定无条件清理）：Stop 是「停止朗读 + 取消待启动」的
       // 语义入口——pendingRead / leasePending / pendingStart（含 "manual"，修复
@@ -1380,10 +2109,14 @@
       state.pendingRead = null;
       state.leasePending = false;
       state.pendingStart = null;
+      // D1.5 §4：Stop 立即结束会话、清空追加队列（不触发 clearAfterRead，文本保留）
+      endAppendSession();
       // 第二批 A：终止走唯一入口（按 leaseOwnerToken 归属释放 + 按原因停 Reader），
       // 不依赖 Reader 的 IDLE 回调完成应用层终止
       if (state.currentTaskToken) finishReadTask(state.currentTaskToken, "manual-stop");
-      else reader.stop();         // 无 token 兜底（防御）
+      else safeReaderStop("stop:no-task");   // 无 token 兜底（失败只登记故障）
+    } else if (action === "clear") {
+      clearAllTextAndSession("manual-clear");
     } else if (action === "import") {
       triggerImport();
     } else if (action === "uilang") {
@@ -1393,15 +2126,16 @@
     } else if (action === "settings-save") {
       saveSettings();
     } else if (action === "settings-cancel") {
-      closeSettings();
+      cancelSettings();
     }
   }
 
   // 界面语言切换（标题旁按钮）：重建骨架 + 持久化到 config（合并式写入）
   function toggleUiLang() {
+    if (settingsDraft) return;   // 设置事务打开期间不切换整页语言
     state.uiLang = (state.uiLang === "en") ? "zh" : "en";
     if (window.ClipRPC)
-      ClipRPC.call("config.set", { uiLang: state.uiLang }).catch(function () {});
+      ClipRPC.call("config.set", { uiLang: uiLangToConfig(state.uiLang) }).catch(function () {});
     applyUiLang();
   }
 
@@ -1426,23 +2160,33 @@
     var inTimely = false;
     var preset = null;
     var textOpt = null;
+    var settingKey = null;
+    var draftLabelFor = null;
     while (el && el !== document.body) {
       if (el.getAttribute) {
         var a = el.getAttribute("data-action");
         if (a) { act = a; break; }
         if (el.getAttribute("data-timely")) { inTimely = true; break; }
+        var ds = el.getAttribute("data-setting");
+        if (ds) { settingKey = ds; break; }
         var to = el.getAttribute("data-textopt");
         if (to) { textOpt = to; break; }
         var pv = el.getAttribute("data-preset");
         if (pv) { preset = pv; break; }
+        // 记录关联到 draft 控件的 label（label 文本点击需延迟到原生激活后的 input click）
+        if (el.tagName === "LABEL" && el.htmlFor) {
+          var ctl = document.getElementById(el.htmlFor);
+          if (ctl && ctl.getAttribute && ctl.getAttribute("data-setting"))
+            draftLabelFor = el.htmlFor;
+        }
       }
       el = el.parentNode;
     }
 
-    // 设置浮层：点击遮罩（非对话框内容）→ 关闭并丢弃改动
+    // 设置浮层：点击遮罩（非对话框内容）→ 取消并丢弃改动
     if (!act && !preset && !inTimely &&
         e.target && e.target.id === "settingsOverlay") {
-      closeSettings();
+      cancelSettings();
       return;
     }
 
@@ -1481,12 +2225,27 @@
       return;
     }
 
-    // 2b. 主窗口「文本自动处理」三开关：同 timely 的 click→change 时序——
+    // 2b. 主窗口「文本自动处理」五开关：同 timely 的 click→change 时序——
     //     先按原生 checked 提交 state，避免 wake/updateView 把勾选打回旧值；
     //     持久化由随后触发的 change 分支统一完成（单次 config.set）。
     if (textOpt) {
-      if (el && typeof el.checked === "boolean")
+      if (el && typeof el.checked === "boolean") {
         state[textOpt] = (el.checked === true);
+        applySwitchExclusion(textOpt, state[textOpt]);
+      }
+      wake();
+      return;
+    }
+
+    // 2c. 设置弹窗 draft 控件：click 时 native checked 已更新——
+    //     先同步 settingsDraft，再 wake/updateView，避免旧 draft 回写 checked。
+    //     change 随后以同值触发，幂等，不保存也不改运行时 state。
+    if (settingKey) {
+      if (!settingsDraft || settingsSaving) return;
+      if (el && typeof el.checked === "boolean") {
+        if (settingKey === "clearAfterRead")
+          settingsDraft.clearAfterRead = el.checked === true;
+      }
       wake();
       return;
     }
@@ -1497,6 +2256,11 @@
       onAction("play");
       return;
     }
+
+    // 2d. 设置 label：仅当 for 指向 data-setting 控件时，不提前 updateView；
+    //     让原生 label 激活触发 input click，再由 2c 同步 draft。
+    if (!act && !preset && !inTimely && !textOpt && !settingKey && draftLabelFor)
+      return;
 
     // 3. 其他有效页面手势（空白区、暂停、音色/语言/语速控件等）：唤醒 + 按 §4.2 补读
     if (act) onAction(act);
@@ -1523,7 +2287,7 @@
   window.addEventListener("keydown", function (e) {
     if (e.key !== "Escape" && e.key !== "Esc") return;
     var ov = document.getElementById("settingsOverlay");
-    if (ov && ov.classList.contains("open")) { e.preventDefault(); closeSettings(); }
+    if (ov && ov.classList.contains("open")) { e.preventDefault(); cancelSettings(); }
   });
 
   // 与 input 事件同一的状态同步函数（Stage 2+ §6.2 方案 A：程序赋值 ta.value
@@ -1531,6 +2295,7 @@
   // 避免两套输入处理随演化分叉）：state.text / textRevision++ / 字符计数
   //（updateView 内）/ 超限态清零。
   function commitText(value) {
+    state.userEditSeq += 1;   // D1.5 §2.2：仅用户主动编辑递增（追加写入不经过本函数）
     var wasOver = state.overLimitChars > 0;
     state.overLimitChars = 0;   // 正常提交 → 解除历史超限提示
     // B6/G2：权威新文本为空 → 旧 auto 起播意图失效（manual 保留）。
@@ -1597,7 +2362,14 @@
   // 选区替换管线——统一入口净化（candidate 合成与阶段三检查都在入口内，D29）
   // → 程序写入 + 恢复光标 → 显式调用与 input 同一的 commitText（同一实现）
   // ---------------------------------------------------------------
-  function insertFromIncoming(ta, raw) {
+  function insertFromIncoming(ta, raw, source) {
+    // C 批：Reader 故障未恢复前不得改写文本（避免“新文本 + 旧朗读”）
+    if (!ensureReaderHealthy()) {
+      state.errorKey = "errSpeechDown";
+      state.errorArg = "";
+      updateView();
+      return { ok: false, reason: "reader-fault" };
+    }
     var prefix = ta.value.slice(0, ta.selectionStart);
     var suffix = ta.value.slice(ta.selectionEnd);
     var r = processIncomingText(raw, {
@@ -1613,10 +2385,13 @@
       }
       return r;
     }
+    // 无意义替换：净化结果与当前权威文本相同 → 不改文本、不终止任务、不 stop
+    if (r.candidate === state.text) return r;
     ta.value = r.candidate;                 // 按选区替换写入（D26，非追加）
     // 光标落在净化后插入文本之后（selectionStart 与 slice 同为 UTF-16 下标）
     ta.selectionStart = ta.selectionEnd = prefix.length + r.text.length;
-    commitText(r.candidate);                // 与 input 事件同一状态同步函数
+    // C 批：写入成功后走替换事务（Q1：终止旧任务 + stop，不自动起播）
+    applyTextReplacement(r.candidate, source || "manual-paste");
     return r;
   }
 
@@ -1628,7 +2403,7 @@
     if (!ta || ta.id !== "requestText") return;
     e.preventDefault();                     // 方案 A：恒拦截（D19）
     var pasted = (e.clipboardData && e.clipboardData.getData("text/plain")) || "";
-    insertFromIncoming(ta, pasted);
+    insertFromIncoming(ta, pasted, "manual-paste");
   });
 
   // Stage 2+ §6.2 Drop（D14/D27）：dragover 不 preventDefault 则浏览器不触发
@@ -1659,19 +2434,38 @@
     if (dropHasFiles(dt)) return;
     var dropped = (dt && dt.getData("text/plain")) || "";
     if (dropped === "") return;             // 分支3：无文件且无文本 → 拒绝
-    insertFromIncoming(ta, dropped);         // 分支2：同 paste 管线（D26 选区替换）
+    insertFromIncoming(ta, dropped, "manual-drop");   // 分支2：同 paste 管线（D26 选区替换）
   });
 
   document.addEventListener("change", function (e) {
     var t = e.target;
     if (!t) return;
 
-    // Stage 2.x：主窗口「文本自动处理」三开关（独立持久化，合并式只写本字段；
-    // 切换只影响之后的输入，不改写已在编辑框/朗读中的当前文本）
+    // 设置弹窗 draft 控件（UI-1：clearAfterRead；UI-2 再扩展其他设置）
+    var setKey = t.getAttribute ? t.getAttribute("data-setting") : null;
+    if (setKey) {
+      if (!settingsDraft || settingsSaving) return;
+      if (setKey === "clearAfterRead") {
+        settingsDraft.clearAfterRead = t.checked === true;
+      } else if (setKey === "uiLang") {
+        settingsDraft.uiLang = configToUiLang(t.value);
+        settingsDraft.uiLangDirty = true;
+      } else {
+        return;
+      }
+      updateView();
+      return;
+    }
+
+    // Stage 2.x：主窗口「文本自动处理」开关（UI-2 前仍为即时保存；
+    // clearAfterRead 已改为设置弹窗 draft 控件）
     var optKey = t.getAttribute ? t.getAttribute("data-textopt") : null;
-    if (optKey === "autoImport" || optKey === "stripMarkdown" || optKey === "stripUrls") {
+    if (optKey === "autoImport" || optKey === "stripMarkdown" ||
+        optKey === "stripUrls" || optKey === "autoLock" ||
+        optKey === "autoAppend") {
       textOptionTouched[optKey] = true;   // 防 config.get 迟到响应覆盖用户刚做的选择
       state[optKey] = (t.checked === true);
+      applySwitchExclusion(optKey, state[optKey]);
       saveTextOption(optKey, state[optKey]);
       updateView();
       return;
@@ -1693,12 +2487,14 @@
         // ② 再做自动路径清理（token 情形由 finish 规则5 承担，此处覆盖无 token
         // 情形，幂等）；state.autoLock 全程不碰（裁定：不修改 autoLock）。
         if (state.currentTaskToken) finishReadTask(state.currentTaskToken, "timely-off");
-        else reader.stop();        // 无 token 兜底
+        else safeReaderStop("timely-off:no-task");   // 无 token 兜底（失败只登记故障）
         state.readStopGen++;
         state.pendingRead = null;
         state.leasePending = false;
         if (state.pendingStart === "auto") state.pendingStart = null;
         state.autoTask = false;
+        // D1.5 §4：及时语音关闭属于非自然终止 → 结束会话、清空队列
+        endAppendSession();
       }
       updateView();
       return;
@@ -1750,11 +2546,13 @@
           finishReadTask(state.currentTaskToken, "disconnect");   // ① 先失效 token
         state.readStopGen++;         // ② 作废在途 acquire（L324 顺序）
         if (!hadTask)
-          reader.stop();             // ③ 仅无任务时兜底停——与①按入口状态互斥，单次 stop
+          safeReaderStop("disconnect:no-task");   // ③ 仅无任务时兜底停（失败只登记故障）
         state.leaseOwnerToken = null; // ④ 出口保证：归属无条件清零（含无 token 情形）
         // B6/G1：断连结束本次连接生命周期——auto 起播意图不得跨重连存活；
         // manual 为用户显式意图，暂保留（B6 裁定）。
         if (state.pendingStart === "auto") state.pendingStart = null;
+        // D1.5 §4：断连属于异常终止 → 结束会话、清空追加队列
+        endAppendSession();
       }
       updateView();
       if (state.connected) {
@@ -1788,8 +2586,9 @@
           // §3/E7：timelyVoice 严格恢复——仅字面 true 才开；
           // 新安装/无字段/config.get 失败一律默认 false（opt-in，手动朗读不受影响）
           state.timelyVoice = !!(cfg && cfg.timelyVoice === true);
-          // 界面语言：仅合法值（"zh"/"en"）恢复，其余保持默认中文
-          if (cfg && (cfg.uiLang === "en" || cfg.uiLang === "zh")) state.uiLang = cfg.uiLang;
+          // 界面语言：配置层规范值 "zh-CN"/"en"，兼容旧值 "zh"；未知 → 中文
+          if (cfg && typeof cfg.uiLang === "string")
+            state.uiLang = configToUiLang(cfg.uiLang);
           // 单次输入上限：整数且在 [1000,50000] 才采纳（与 host 严格恢复同口径），
           // 否则保持兜底默认 20000——页面分母恒等于 config.get 返回值（验收 #3）
           if (cfg && typeof cfg.maxInputChars === "number" &&
@@ -1806,10 +2605,25 @@
             state.stripMarkdown = !!(cfg && cfg.stripMarkdown === true);
           if (!textOptionTouched.stripUrls)
             state.stripUrls = !!(cfg && cfg.stripUrls === true);
+          // Stage 2.x autoLock：严格恢复——仅字面 true 开启；缺失/类型不符/失败 → false
+          if (!textOptionTouched.autoLock)
+            state.autoLock = !!(cfg && cfg.autoLock === true);
+          // Stage 2.x autoAppend / clearAfterRead：严格恢复——仅字面 true 开启
+          if (!textOptionTouched.autoAppend)
+            state.autoAppend = !!(cfg && cfg.autoAppend === true);
+          if (!textOptionTouched.clearAfterRead)
+            state.clearAfterRead = !!(cfg && cfg.clearAfterRead === true);
+          // 互斥归正：两者同为 true 时，尊重用户刚操作的字段；否则 autoLock 优先
+          if (state.autoLock && state.autoAppend) {
+            if (textOptionTouched.autoAppend && !textOptionTouched.autoLock)
+              state.autoLock = false;
+            else
+              state.autoAppend = false;
+          }
         }).catch(function () {}).then(function () {
           // 无论成败都标记配置已加载，解锁语言推导（E7：失败则按默认中文）
           state.configLoaded = true;
-          if (state.uiLang !== state.uiLangBuilt) applyUiLang();   // 恢复为英文时重建骨架
+          if (!settingsDraft && state.uiLang !== state.uiLangBuilt) applyUiLang();   // 恢复语言时重建骨架；设置事务打开期间延后
           refreshVoices();
           updateView();   // 同步开关视觉（含 ON·待唤醒提示）
         });
@@ -1826,6 +2640,13 @@
     // 产品页经 index.html 加载链必有 import.js，产品路径不走该分支。
     ClipRPC.on("clipboard.changed", function (data, seq) {
       if (typeof seq === "number" && seq > state.lastEventSeq) state.lastEventSeq = seq;
+      // C 批：manualRid 必须先于丢弃门与 tooLong 计算（手动定向交付豁免锁）
+      var manualRid = (data && imp && typeof data.requestId === "number")
+        ? data.requestId : null;
+      // D1.5 §3.1 分流顺序：故障 → 追加（活动任务 + autoAppend）→ AutoLock
+      // 丢弃 → 现有 AutoImport。先于 tooLong/净化；append 在净化后再入队。
+      var route = autoDeliveryRoute(manualRid);
+      if (route === "discard-fault" || route === "discard-lock") return;
       // 超限拒绝（自动导入路径，2026-12 需求）：只记被拒规模，不碰文本——
       // 状态栏转超限态，原 state.text 保留（Host 侧已按配置上限拒绝正文）
       if (data && data.tooLong) {
@@ -1834,10 +2655,15 @@
         return;
       }
       if (!data || typeof data.text !== "string" || data.text === "") return;
+      // C 批手动定向交付：Reader 故障未恢复前不写文本，按 reader-fault 结束请求
+      if (manualRid !== null && !ensureReaderHealthy()) {
+        imp.onResponse(manualRid, { ok: false, reason: "reader-fault" });
+        updateView();
+        return;
+      }
       // Stage 2+ §6.2：定向交付（带 requestId）与自动广播（无 requestId）都在
       // 内容比较/记账之前汇合于统一入口净化；比较与记账一律按净化后（D13）。
       // 失败路径：手动 → imp.onResponse 结束 requestId（D18）；广播 → 不写反馈行。
-      var manualRid = (imp && typeof data.requestId === "number") ? data.requestId : null;
       var r = processIncomingText(data.text, {
         stripMarkdown: state.stripMarkdown, stripUrls: state.stripUrls,
         prefix: "", suffix: ""
@@ -1847,7 +2673,6 @@
         return;
       }
       var text = r.text;                   // 净化后文本（唯一交付值，显示==朗读）
-      var apply = true;
       if (manualRid !== null) {
         // 显式导入交付（定向、带 requestId）→ 导入状态机：请求关联、
         // importOrder 顺序、幂等记账（Stage 2.3 §4.2 裁定 3/4）。
@@ -1860,28 +2685,23 @@
           truncated: !!data.truncated
         }, state.text);
         if (!d || !d.accept) return;      // 防御：非本页 requestId / 重复交付
-        apply = !!d.apply;                // 内容相同 → 不增版本、不重复朗读
-      } else if (text === state.text) {
-        // 自动导入广播（无 requestId；Stage 1 路径 + 裁定 D 页面侧内容比较，
-        // D13：按净化后比较——原文 A≠B 但净化后相同 → 视为无变化不交付）。
-        // 不得走 imp.onDelivery——它按 requestId 记账，无请求的广播会被
-        // not-issued 拒绝，导致产品页（必加载 import.js）自动导入失效。
-        apply = false;
-      }
-      state.overLimitChars = 0;           // 正文交付到达 → 解除超限提示
-      if (apply) {
-        state.text = text;
-        state.textRevision++;             // §5.1：内容变化才递增
-        reader.setText(text);             // 内部 stop()：立即替换旧朗读任务（taskRev++）
-        state.sentenceCount = reader.sentences.length;
-        state.sentenceIndex = 0;
-        // §4：ON → 按 [AR] 自动朗读；OFF → 只更新文本框（默认关）
-        if (state.timelyVoice === true) {
-          state.pendingRead = null;       // 新 revision 取代旧 pending（只补读最新）
-          startRead("auto");
+        state.overLimitChars = 0;         // 正文交付到达 → 解除超限提示
+        if (!d.apply) {                   // 内容相同/迟到请求：只记账，不触碰任务
+          updateView();
+          return;
         }
+        applyTextReplacement(text, "manual-import");
+        return;
       }
-      updateView();                       // 反馈行/文本/句数一并刷新（含记账-only 交付）
+      // 追加通道：只入队，不改 state.text / textRevision / Reader / token / Lease
+      if (route === "append") {
+        enqueueAutoAppend(text);
+        return;
+      }
+      // 自动广播：D13 按净化后比较；相同文本 → 不交付（不进 imp.onDelivery）
+      state.overLimitChars = 0;
+      if (text === state.text) { updateView(); return; }
+      applyTextReplacement(text, "clipboard-auto");
     });
 
     // lease.changed：与 clipboard.changed 共用 Host 单调事件序号（lastEventSeq
@@ -1907,10 +2727,11 @@
           if (state.currentTaskToken)
             finishReadTask(state.currentTaskToken, "lease-lost");   // ② 统一终止入口
           else
-            reader.stop();                        //    防御兜底（保持原无条件 stop 行为）
+            safeReaderStop("preempting:no-task"); //    防御兜底（失败只登记故障）
           state.leaseOwnerToken = null;           // ③ 出口保证：归属无条件清零（owner≠token
                                                   //    的陈旧归属也不残留）
           state.readStopGen++;                    // ④ 作废在途 acquire（不得再 adopted）
+          endAppendSession();                     // D1.5 §4：被抢属于异常终止 → 清队列/会话
           state.errorKey = "errLeaseLost";        // ⑤ 通道 C"朗读权已移交"（T26 提示；
                                                   //    在 finish 之后，防 null-owner IDLE 抹除）
           state.errorArg = "";

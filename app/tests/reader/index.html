@@ -179,11 +179,13 @@
       // config.set 为合并式写入，只动 maxInputChars，不碰 voice/rate 等。
       // autoImport 同样归位 true（Stage 2 autoImport）：中断残留 false 会让
       // S1 及后续全部自动交付静默失败。
-      try { await ClipRPC.call("config.set", { maxInputChars: 20000, autoImport: true, stripMarkdown: false, stripUrls: false }); } catch (e) {}
+      try { await ClipRPC.call("config.set", { maxInputChars: 20000, autoImport: true, stripMarkdown: false, stripUrls: false, autoAppend: false, clearAfterRead: false }); } catch (e) {}
       st().maxInputChars = 20000;
       st().autoImport = true;
       st().stripMarkdown = false;
       st().stripUrls = false;
+      st().autoAppend = false;
+      st().clearAfterRead = false;
 
       // ---- S1：冷启动首击（剪贴板输入 → 点击“朗读” → onstart） ----
       report("need-text-1", {});
@@ -1228,6 +1230,274 @@
         cfg15.timelyVoice === false && st().autoLock === false &&
         st().timelyVoice === false);
       report("stagec-restore", rep15);
+
+      // ---- S17（Phase 1）：autoAppend / clearAfterRead 配置与 UI ----
+      //   主窗口第 5 开关 + 设置弹窗清空开关；严格默认 false；autoLock 互斥；
+      //   单字段切换立即持久化。不涉及追加队列/续读（Phase 2+）。
+      var rep17 = {};
+      var appendEl17 = document.getElementById("chkAutoAppend");
+      var lockEl17 = document.getElementById("chkAutoLock");
+      var clearEl17 = document.getElementById("chkClearAfterRead");
+      var panel17 = document.getElementById("textAuto");
+      var ov17 = document.getElementById("settingsOverlay");
+      rep17.mainSwitch = !!(appendEl17 && panel17 && panel17.contains(appendEl17));
+      rep17.lockSwitch = !!(lockEl17 && panel17 && panel17.contains(lockEl17));
+      rep17.clearInDialog = !!(clearEl17 && ov17 && ov17.querySelector("#chkClearAfterRead"));
+      rep17.clearNotInPanel = !!(panel17 && !panel17.querySelector("#chkClearAfterRead"));
+      var cfg17a = null;
+      try { cfg17a = await ClipRPC.call("config.get"); } catch (e) { cfg17a = null; }
+      rep17.defaults = !!(cfg17a && cfg17a.autoAppend === false &&
+        cfg17a.clearAfterRead === false && st().autoAppend === false &&
+        appendEl17 && appendEl17.checked === false);
+      report("phase1-layout", rep17);
+
+      // 互斥①：先开 autoLock，再开 autoAppend → autoLock 自动关闭并持久化
+      if (lockEl17 && !lockEl17.checked) { lockEl17.click(); await sleep(400); }
+      if (appendEl17 && !appendEl17.checked) { appendEl17.click(); await sleep(500); }
+      var cfg17b = null;
+      try { cfg17b = await ClipRPC.call("config.get"); } catch (e) { cfg17b = null; }
+      rep17.appendOn = !!(cfg17b && cfg17b.autoAppend === true && cfg17b.autoLock === false);
+      rep17.appendUi = !!(appendEl17 && appendEl17.checked === true &&
+        lockEl17 && lockEl17.checked === false && st().autoLock === false);
+      report("phase1-append-on", rep17);
+
+      // 互斥②：再开 autoLock → autoAppend 自动关闭并持久化
+      if (lockEl17 && !lockEl17.checked) { lockEl17.click(); await sleep(500); }
+      var cfg17c = null;
+      try { cfg17c = await ClipRPC.call("config.get"); } catch (e) { cfg17c = null; }
+      rep17.lockOn = !!(cfg17c && cfg17c.autoLock === true && cfg17c.autoAppend === false);
+      rep17.lockUi = !!(appendEl17 && appendEl17.checked === false &&
+        lockEl17 && lockEl17.checked === true && st().autoAppend === false);
+      report("phase1-lock-on", rep17);
+
+      // 设置弹窗：clearAfterRead 独立持久化（不触发骨架重建）
+      clickAction("settings");
+      await sleep(200);
+      var clearEl17b = document.getElementById("chkClearAfterRead");
+      var inDialog17 = !!(ov17 && ov17.classList.contains("open") &&
+        ov17.querySelector("#chkClearAfterRead"));
+      if (clearEl17b && !clearEl17b.checked) { clearEl17b.click(); await sleep(250); }
+      clickAction("settings-save");
+      await sleep(500);
+      var cfg17d = null;
+      try { cfg17d = await ClipRPC.call("config.get"); } catch (e) { cfg17d = null; }
+      rep17.clearSaved = !!(cfg17d && cfg17d.clearAfterRead === true &&
+        st().clearAfterRead === true && inDialog17);
+      report("phase1-clear", rep17);
+
+      // 归位：三开关全部关闭并确认持久化
+      var appendEl17c = document.getElementById("chkAutoAppend");
+      var lockEl17c = document.getElementById("chkAutoLock");
+      if (appendEl17c && appendEl17c.checked) { appendEl17c.click(); await sleep(300); }
+      if (lockEl17c && lockEl17c.checked) { lockEl17c.click(); await sleep(300); }
+      clickAction("settings");
+      await sleep(200);
+      var clearEl17c = document.getElementById("chkClearAfterRead");
+      if (clearEl17c && clearEl17c.checked) { clearEl17c.click(); await sleep(250); }
+      clickAction("settings-save");
+      await sleep(500);
+      var cfg17e = null;
+      try { cfg17e = await ClipRPC.call("config.get"); } catch (e) { cfg17e = null; }
+      rep17.restored = !!(cfg17e && cfg17e.autoAppend === false &&
+        cfg17e.autoLock === false && cfg17e.clearAfterRead === false &&
+        st().autoAppend === false && st().autoLock === false &&
+        st().clearAfterRead === false);
+      report("phase1-restore", rep17);
+
+      // ---- S18（Phase 5）：AutoAppend 集成（不改变产品代码；driver 推送 B/C/D/E/F）----
+      //   覆盖：A→B→C FIFO、B acquire 在途 Stop/Clear/手动 Play、clearAfterRead。
+      var rep18 = {};
+      var rawCall18 = ClipRPC.call;
+      var hold18 = { active: false, release: null, entered: false, released: false, anyStuck: false };
+      ClipRPC.call = function (method, params, timeoutMs) {
+        var p = rawCall18.call(ClipRPC, method, params, timeoutMs);
+        if (method === "lease.acquire" && hold18.active) {
+          hold18.active = false;
+          hold18.entered = true;
+          return new Promise(function (resolve, reject) {
+            p.then(function (r) { hold18.release = function () { resolve(r); }; },
+                   function (e) { hold18.release = function () { reject(e); }; });
+          });
+        }
+        return p;
+      };
+      function holdArm18() {
+        if (hold18.entered && !hold18.released) hold18.anyStuck = true;
+        hold18.active = true;
+        hold18.release = null;
+        hold18.entered = false;
+        hold18.released = false;
+      }
+      function releaseHold18() {
+        if (typeof hold18.release === "function" && !hold18.released) {
+          hold18.released = true;
+          hold18.release();
+        } else if (!hold18.released) {
+          hold18.anyStuck = true;
+        }
+      }
+
+      function s18Playing() {
+        return st().readerState === "playing" && !!st().currentTaskToken;
+      }
+      function s18QueueLen() { return (st().appendQueue || []).length; }
+      var s18Seq = [];
+      function s18Record(tag) {
+        var tok = st().currentTaskToken;
+        s18Seq.push({
+          tag: tag,
+          origin: tok ? tok.origin : "",
+          q: s18QueueLen()
+        });
+      }
+
+      try {
+        clickAction("stop"); await sleep(200);
+        clickAction("clear"); await sleep(200);
+        var a18 = document.getElementById("chkAutoAppend");
+        var l18 = document.getElementById("chkAutoLock");
+        if (l18 && l18.checked) { l18.click(); await sleep(200); }
+        if (a18 && !a18.checked) { a18.click(); await sleep(250); }
+        clickAction("settings"); await sleep(150);
+        var c18 = document.getElementById("chkClearAfterRead");
+        if (c18 && c18.checked) { c18.click(); await sleep(200); }
+        clickAction("settings-save"); await sleep(400);
+
+        // ① A → B → C FIFO
+        var aText = "S18A-" + Date.now() + " alpha one!";
+        firePaste13(aText);
+        clickAction("play");
+        rep18.fifoAPlay = await waitFor(s18Playing, 8000, 50);
+        if (rep18.fifoAPlay) s18Record("A");
+        report("s18-push-b", {});
+        rep18.bQueued = await waitFor(function () { return s18QueueLen() > 0; }, 8000, 50);
+        rep18.bStarted = await waitFor(function () {
+          return String(st().text || "").indexOf("S18B-") >= 0;
+        }, 20000, 100);
+        if (rep18.bStarted) s18Record("B");
+        report("s18-push-c", {});
+        rep18.cQueued = await waitFor(function () { return s18QueueLen() > 0; }, 8000, 50);
+        rep18.cStarted = await waitFor(function () {
+          return String(st().text || "").indexOf("S18C-") >= 0;
+        }, 20000, 100);
+        if (rep18.cStarted) s18Record("C");
+        // 顺序以“检测到文本切换”时的实际记录为准，不从最终 state.text 反推历史
+        var s18Tags = s18Seq.map(function (x) { return x.tag; }).join(",");
+        rep18.fifoSeq = s18Tags;
+        rep18.fifoSeqOk = s18Tags === "A,B,C";
+        rep18.fifoBOrigin = s18Seq.length > 1 && s18Seq[1].origin === "append";
+        rep18.fifoCOrigin = s18Seq.length > 2 && s18Seq[2].origin === "append";
+        rep18.fifoBQueueAfter = s18Seq.length > 1 && s18Seq[1].q === 0;
+        rep18.fifoCQueueAfter = s18Seq.length > 2 && s18Seq[2].q === 0;
+        rep18.fifoQueueEmpty = s18QueueLen() === 0;
+        report("s18-fifo", rep18);
+
+        // ② B acquire 在途 → Stop：不提交、不复活
+        clickAction("clear"); await sleep(200);
+        var dText = "S18D-" + Date.now() + " stop in flight one!";
+        firePaste13(dText);
+        clickAction("play");
+        await waitFor(s18Playing, 8000, 50);
+        holdArm18();
+        report("s18-push-d", {});
+        await waitFor(function () { return s18QueueLen() > 0; }, 8000, 50);
+        rep18.stopHeld = await waitFor(function () {
+          return typeof hold18.release === "function";
+        }, 15000, 50);
+        clickAction("stop");
+        rep18.stopCleared = st().readingSession === null && s18QueueLen() === 0 &&
+          st().currentTaskToken === null;
+        releaseHold18();
+        await sleep(800);
+        rep18.stopLateNotCommitted = st().text === dText;
+        report("s18-stop-inflight", rep18);
+
+        // ③ B acquire 在途 → Clear：迟到 held 不提交
+        clickAction("clear"); await sleep(200);
+        var eText = "S18E-" + Date.now() + " clear in flight one!";
+        firePaste13(eText);
+        clickAction("play");
+        await waitFor(s18Playing, 8000, 50);
+        holdArm18();
+        report("s18-push-e", {});
+        await waitFor(function () { return s18QueueLen() > 0; }, 8000, 50);
+        rep18.clearHeld = await waitFor(function () {
+          return typeof hold18.release === "function";
+        }, 15000, 50);
+        clickAction("clear");
+        rep18.clearNow = st().text === "" && st().readingSession === null &&
+          st().currentTaskToken === null;
+        releaseHold18();
+        await sleep(800);
+        rep18.clearLateNotCommitted = st().text === "" && st().currentTaskToken === null &&
+          st().readingSession === null;
+        report("s18-clear-inflight", rep18);
+
+        // ④ B acquire 在途 → 手动 Play：同会话保留队列，B 迟到不提交
+        clickAction("clear"); await sleep(200);
+        var fText = "S18F-" + Date.now() + " manual play in flight one!";
+        firePaste13(fText);
+        clickAction("play");
+        await waitFor(s18Playing, 8000, 50);
+        holdArm18();
+        report("s18-push-f", {});
+        await waitFor(function () { return s18QueueLen() > 0; }, 8000, 50);
+        rep18.playHeld = await waitFor(function () {
+          return typeof hold18.release === "function";
+        }, 15000, 50);
+        clickAction("play");
+        rep18.playManual = !!(st().currentTaskToken &&
+          st().currentTaskToken.origin === "manual-play");
+        rep18.playQueueKept = s18QueueLen() === 1;
+        rep18.playSessionKept = st().readingSession !== null;
+        releaseHold18();
+        await sleep(800);
+        rep18.playLateNotCommitted = st().text === fText;
+        report("s18-play-inflight", rep18);
+
+        // ⑤ clearAfterRead：natural-end + 队列空 + 未编辑 → 清空
+        clickAction("stop"); await sleep(200);
+        clickAction("clear"); await sleep(200);
+        if (a18 && a18.checked) { a18.click(); await sleep(200); }
+        clickAction("settings"); await sleep(150);
+        var c18b = document.getElementById("chkClearAfterRead");
+        if (c18b && !c18b.checked) { c18b.click(); await sleep(250); }
+        clickAction("settings-save"); await sleep(500);
+        var gText = "S18G-" + Date.now() + " clear after read one!";
+        firePaste13(gText);
+        clickAction("play");
+        rep18.carPlay = await waitFor(s18Playing, 8000, 50);
+        rep18.carEnded = await waitFor(function () {
+          return st().currentTaskToken === null && st().readerState === "idle";
+        }, 20000, 100);
+        await sleep(400);
+        rep18.carCleared = st().text === "" && st().readingSession === null;
+        report("s18-clear-after-read", rep18);
+
+        // 归位
+        clickAction("stop"); await sleep(200);
+        clickAction("clear"); await sleep(200);
+        if (a18 && a18.checked) { a18.click(); await sleep(200); }
+        clickAction("settings"); await sleep(150);
+        var c18c = document.getElementById("chkClearAfterRead");
+        if (c18c && c18c.checked) { c18c.click(); await sleep(250); }
+        clickAction("settings-save"); await sleep(500);
+        rep18.restored = st().autoAppend === false && st().clearAfterRead === false &&
+          st().readingSession === null && st().text === "";
+        report("s18-restore", rep18);
+      } finally {
+        // 防御性清理：进入过挂起窗口但未释放 → 记录并未正常完成
+        rep18.holdEntered = hold18.entered === true;
+        if (hold18.entered && !hold18.released) {
+          releaseHold18();
+          rep18.holdCleanupOk = hold18.released === true && hold18.anyStuck !== true;
+        } else {
+          rep18.holdCleanupOk = hold18.anyStuck !== true;
+        }
+        hold18.active = false;
+        ClipRPC.call = rawCall18;
+        report("s18-hold-cleanup", rep18);
+      }
 
       // ---- 完成 ----
       clickAction("stop");
