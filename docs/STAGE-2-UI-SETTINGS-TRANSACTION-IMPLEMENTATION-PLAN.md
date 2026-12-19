@@ -6,6 +6,7 @@
 > 当前授权：**仅 UI-2A**。UI-2B / UI-2C / part4 执行均未授权。
 > **v2 修订**（按复审意见）：U4 拆分真实时序/人工乱序两类、U5/U6 对齐新记账模型、
 > 新增 U12/U13、明确 UI-2C 与 UI-2D 的 part4 执行边界。
+> **v3 修订**（按复审意见）：新增 U14（互斥联动提交失败回滚），对齐 R-C4/R-C5 归属回滚模型。
 
 ---
 
@@ -48,7 +49,7 @@
 
 **UI-2C 可执行的验证（第一层，不依赖 UI-2D）**：
 
-1. 确定性单测全量（`test-app-task.js` 等，含 U1~U13、P1-1 ~ P1-4）；
+1. 确定性单测全量（`test-app-task.js` 等，含 U1~U14、P1-1 ~ P1-4）；
 2. part4 **定向子集**：与本批直接相关的断言项（S19 系列 + S13 组重点项）——
    **具体清单在 UI-2C 授权时逐项列出**，未列出的夹具项不在 UI-2C 执行范围；
 3. `scripts/verify-embed.js` 与两份 `app.js` 哈希校验。
@@ -62,10 +63,11 @@
 
 ## 2. UI-2A（本阶段）完成标准
 
-1. `docs/STAGE-2-UI-SETTINGS-TRANSACTION-DESIGN.md`：决策 D1~D8、状态机 R-C1~C9（含 R-C7b）、
-   互斥 R-I1~I5、语言 L1~L4、反馈 R-F1~F5、Host 顺序性核对结论与 R-C6 互斥持久化核实、
-   §4.4 T-A/T-B 时序场景、风险 K1~K7（含 K3b/K3c）、两层验收。
-2. 本实施计划：文件边界、Phase 划分、测试设计、归档流程、停止条件。
+1. `docs/STAGE-2-UI-SETTINGS-TRANSACTION-DESIGN.md`：决策 D1~D8、状态机 R-C1~C9（含 R-C7b、
+   R-C4/R-C5 归属回滚 + `affectedFields`/I4）、互斥 R-I1~I5、语言 L1~L4、反馈 R-F1~F5、
+   Host 顺序性核对结论与 R-C6 互斥持久化核实、§4.4 T-A/T-B 时序场景、风险 K1~K7
+   （含 K3b/K3c/K3d）、两层验收。
+2. 本实施计划：文件边界、Phase 划分、测试设计（U1~U14）、归档流程、停止条件。
 3. 单独 `docs:` 提交；**不含任何代码/测试改动**。
 4. 提交后报告：变更范围、测试结果（文档阶段 = 无测试执行）、`git status`。
 
@@ -89,8 +91,9 @@
 | U11 | P1-1（`data-textopt` 计数 = 5）、P1-4（patch 字段数 = 2）保持通过 | D1/D3 | 通过（保持项） |
 | U12 | **`config.get` 迟到响应**：`textOptionTouched` 阻止覆盖 `state` 但**仍按 gseq 门控更新 `confirmed`**；`latestSeq[g] > getSeq` 的字段不更新 `confirmed` | R-C9-1/2/3 | **红（当前无 confirmed 记账）** |
 | U13 | **互斥持久化采纳**：单字段 `{autoAppend:true}` 提交成功后，采纳响应完整 config 中 Host 归正的 `autoLock=false`（页面不复制互斥规则）；Save 返回的完整 config 按 `latestSeq ≤ s` 刷新 `confirmed` | R-C6 / R-C9-5 | 部分红（当前不采纳归正值） |
+| U14 | **互斥联动提交失败回滚**（至少三例）：① `autoLock=true` 时开 autoAppend → 提交失败 → `autoAppend` 回滚 `false`、`autoLock` **一并回滚 `true`**（各自 `confirmed`），反馈行显示 R-F1；② 联动字段随后被后续操作更新（`latestSeq[autoLock] > r`）→ 旧请求失败**不回滚该字段**、不覆盖新乐观值；③ 两字段 `confirmed` 均未知且校准失败 → 按 R-C7b 逐字段保留显示值 + R-F5 文案，不盲目恢复初始值 | R-C4 / R-C5 / I4 / R-C7b | **红（当前无联动回滚，联动字段乐观值残留）** |
 
-> U3/U4a/U4b/U5/U6/U7/U9/U12 在 UI-2C 之前的旧代码上应为**红**——这正是「断言先行」的
+> U3/U4a/U4b/U5/U6/U7/U9/U12/U14 在 UI-2C 之前的旧代码上应为**红**——这正是「断言先行」的
 > 验收口径；若某条在旧代码上已绿，须在提交说明中解释原因（例如纯新增控件断言）。
 > U4b 属 §4.4 T-B 纵深防御测试，提交说明中**不得**表述为真实 Host 可发生的时序。
 
@@ -125,7 +128,7 @@ S13m 合并保护）、S15、S17/S18。
 6. **字节同步**：把 `app/web/js/app.js` 覆盖到 `app/tests/reader/js/app.js`，校验
    `Get-FileHash` 两者一致。
 7. **重嵌**：`scripts/embed-web.ps1` → `scripts/verify-embed.js` 必须通过。
-8. **第一层验证**（边界见 §1，**不运行完整 part4**）：确定性单测全量（U1~U13、P1-1~P1-4）
+8. **第一层验证**（边界见 §1，**不运行完整 part4**）：确定性单测全量（U1~U14、P1-1~P1-4）
    + part4 定向子集（**清单在 UI-2C 授权时逐项列出**，未列出项不执行）；
    完整 part4 运行与 68+ 归档属 UI-2D，另行授权。
 9. **提交**：`feat:` 单笔（或按 A 批次惯例拆 feat/test，若拆分须在提交说明中写明边界）。
@@ -177,3 +180,4 @@ UI-2B、UI-2C、UI-2D（part4 运行与归档）**均未授权**；不修改 Hos
 |---|---|
 | 2026-12-20 | UI-2A 初稿：四阶段划分（A docs / B test / C feat / D 归档）、U1~U11 单测设计、S19 系列 part4 设计、实施 9 步、停止条件、未授权清单 |
 | 2026-12-20 | **UI-2A 修订稿 v2（按复审意见）**：① U4 拆为 U4a（真实时序 T-A）/ U4b（人工乱序 T-B 纵深防御）；② U5/U6 对齐全局序号模型并补 R-C7b 校准失败断言；③ 新增 U12（`config.get`/`confirmed`/`textOptionTouched` 协同）、U13（互斥持久化采纳）；④ §1 明确 UI-2C 第一层验证清单与 UI-2D 独占完整 part4，两层验收解耦；⑤ §5 步骤 4/8 对齐（两条 STRINGS 文案、不运行完整 part4） |
+| 2026-12-20 | **UI-2A 修订稿 v3（按复审意见）**：新增 **U14 互斥联动提交失败回滚**（三例：联动字段一并回滚 / 被接管字段不回滚 / confirmed 未知走 R-C7b，旧代码上红）；U1~U14 引用与红测清单同步；§2 完成标准对齐 |

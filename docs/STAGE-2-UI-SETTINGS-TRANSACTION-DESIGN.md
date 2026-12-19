@@ -1,7 +1,8 @@
 # Stage 2.x 主窗口开关持久化事务化 + 设置弹窗语言控件（UI-2）设计
 
-> 状态：**UI-2A 修订稿 v2，待只读复审**（本文档与实施计划为 UI-2A 唯一交付物；
-> v2 按复审意见修订：全局序号记账模型、互斥持久化责任核实、失败文案去结果化、
+> 状态：**UI-2A 修订稿 v3，待只读复审**（本文档与实施计划为 UI-2A 唯一交付物；
+> v3 按复审意见修订：互斥联动字段的失败归属回滚（R-C4/R-C5 + affectedFields + U14）、
+> I2 逐字段判定澄清；v2 修订：全局序号记账模型、互斥持久化责任核实、失败文案去结果化、
 > 校准失败状态定义、config.get/confirmed 协同规则）
 > 前序：`STAGE-2-UI-REFRESH-DESIGN.md`（设置弹窗与设置事务，UI-1）、
 > `STAGE-2-AUTO-IMPORT-MODE-DESIGN.md`（Stage A 三开关移入主窗口）、
@@ -79,11 +80,12 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
    │ ① 乐观生效（同步，0ms）
    ├─ state[f] = 新值；applySwitchExclusion；updateView()
    │ ② 受跟踪提交（异步）
-   ├─ gseq = ++globalSeq；latestSeq[f]=gseq；pending[f] ∪= {gseq}
+   ├─ op = { gseq=++globalSeq, primaryField=f, affectedFields }（含互斥联动字段）
+   │  对 affectedFields 每个 g：latestSeq[g]=gseq；pending[g] ∪= {gseq}
    │  config.set { f: value }（单字段，保持"每次点击恰 1 条"契约）
-   │ ③ 响应处理（以 gseq 与 latestSeq 判定有效性，见 R-C3）
-   ├─ 成功 → 采纳 Host 归正值（全字段按 gseq 校准 confirmed）
-   └─ 失败 → 回滚到 confirmed[f] / config.get 校准 + 反馈行（R-C4/C5）
+   │ ③ 响应处理（逐字段以各自的 latestSeq[g] 与 r 判定，见 R-C3/I2）
+   ├─ 成功 → 采纳 Host 归正值（latestSeq[g] ≤ r 才更新 confirmed/state）
+   └─ 失败 → 归属回滚 { g | latestSeq[g] === r } 到 confirmed[g] + 反馈行（R-C4/C5）
 
 设置弹窗（既有 draft 事务）
    ├─ 打开：主窗口 5 开关禁用（R-I1）
@@ -110,6 +112,18 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 | `pending[f]` | 字段 `f` **在途提交的全局序号集合**（无在途 = 空集）；支持同一字段多个在途 |
 | `confirmed[f]` | 最近一次 **Host 确认**的值（初始 = 启动 `config.get` 恢复值，见 R-C9） |
 
+**操作（operation）与影响字段（v3 新增）**：一次用户可见变更 = 一个操作
+`op = { gseq, primaryField, affectedFields }`——
+
+- `primaryField`：用户直接点击的字段（请求只发它的单字段 `config.set`）；
+- `affectedFields`：**本次操作的全部乐观影响字段** = `{primaryField}` ∪ 互斥联动字段
+  （如开 autoAppend 联动关 autoLock → `affectedFields = {autoAppend, autoLock}`）；
+- 一个操作只分配**一个** `gseq`，对 `affectedFields` 中**每个** `g` 置 `latestSeq[g] = gseq`、
+  `pending[g] ∪= {gseq}`——不引入新 RPC、不发第二条 `config.set`；
+- 由此每个字段的 `latestSeq[g]` 表示「**该字段当前乐观值归属于哪个操作**」（归属判定，
+  见 R-C4/R-C5）；对 `g ∈ affectedFields(op)`，恒有 `latestSeq[g] ≥ op.gseq`
+  （后续操作只会把它推高，不会推低）。
+
 `state[f]` 即乐观值：有在途提交时 `state[f]` 可能领先于 `confirmed[f]`。
 
 **响应与序号的绑定**：页面在发起调用时把该次的 `gseq` 闭包进 Promise 处理链，
@@ -118,35 +132,54 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 **不变式**：
 
 - I1：`pending[f] ⊆ 已分配给 f 的序号`，且 `max(pending[f]) ≤ latestSeq[f]`；
-- I2：`latestSeq[f]` 只增不减；判定「更新」一律用同一字段的 `latestSeq[f]` 与响应 `r` 比较
-  （因 `globalSeq` 全局唯一递增，跨字段比较也有共同基准，但采纳只针对该响应涉及的字段记账）；
-- I3：真实 Host 时序下 `pending[f]` 内序号按序结算；乱序结算只可能来自人工注入（纵深防御，见 §4.4）。
+- I2：`latestSeq[f]` 只增不减；**采纳/回滚判断一律是「该字段自己的 `latestSeq[g]`」与响应
+  `r` 的比较，逐字段独立执行——不同字段的 `latestSeq` 之间不直接互相比较**。`globalSeq`
+  全局唯一递增只保证所有序号处于同一时间轴、先后关系有意义（因此「`> r` = 有更新操作」
+  的判定合法），**不表示可以拿字段 A 的 `latestSeq` 去决定字段 B 的采纳**；
+- I3：真实 Host 时序下 `pending[f]` 内序号按序结算；乱序结算只可能来自人工注入（纵深防御，见 §4.4）；
+- I4：失败回滚的合法范围 = **归属该失败操作的字段**，即 `{ g | latestSeq[g] === r }`
+  （v3 新增，见 R-C4/R-C5）。
 
 ### 4.2 规则
 
 - **R-C1 乐观生效**：`change` 同步完成 `state[f]`、互斥联动、`updateView()`，随后才发起提交。
   运行态零延迟（S13l 的 200ms 窗口、S15 的 350ms、S17 的即时互斥断言均不受 RPC 往返影响）。
-- **R-C2 提交**：单字段 `config.set`；分配 `gseq = ++globalSeq`，置 `latestSeq[f] = gseq`、
-  `pending[f] ∪= {gseq}`。快速连点产生多个在途序号（同一字段可有多个 pending）。
+- **R-C2 提交**：构造操作 `op = { gseq = ++globalSeq, primaryField = f, affectedFields }`
+  （`affectedFields` 含互斥联动字段，见 §4.1）；对 `affectedFields` 中每个 `g` 置
+  `latestSeq[g] = gseq`、`pending[g] ∪= {gseq}`；**请求只发 `primaryField` 的单字段
+  `config.set`**。快速连点产生多个在途序号（同一字段可有多个 pending）。
   **裁决：保留「每次点击立即发起一条单字段 `config.set`」契约**，不采用单字段提交队列
   串行方案（后者会改变既有请求契约与 S13b 断言口径）。
 - **R-C3 成功响应**（携带 `gseq = r`，payload 为**完整归正 config**，Host `configToJson` 全字段）：
-  1. `pending[f]` 中若含 `r` 则移除（`f` = 该请求发起时的字段）；
+  1. 对该操作 `affectedFields` 中每个 `g`：`pending[g]` 中若含 `r` 则移除
+     （v3 修正：联动字段与主字段共享同一 `gseq`，须一并移除，否则其 `pending` 永不清空、
+     第 4 步的采纳条件永久不满足）；
   2. 对每个受管字段 `g`：**若 `latestSeq[g] > r` → 该字段存在更新操作，完全跳过**
      （不更新 `confirmed[g]`、不覆盖 `state[g]`——过期响应不得以任何方式触碰更新的乐观状态）；
   3. **若 `latestSeq[g] ≤ r` → `confirmed[g] = config[g]`**（Host 权威值记账）；
   4. 接着若 `confirmed[g] !== state[g]` 且 `pending[g]` 为空 → 以 Host 值覆盖 `state[g]`
      并刷新 UI（互斥归正、钳制归正由此收敛——页面不复制互斥规则，与既有口径一致）。
-- **R-C4 失败响应（`r === latestSeq[f]`，即该字段最新提交失败且无更新点击在途）**：
-  1. `confirmed[f]` 已知 → 回滚 `state[f] = confirmed[f]`（**不是**点击前的本地快照）；
-  2. `confirmed[f]` 未知（启动 `config.get` 尚未返回或失败）→ **不盲目回滚**，发起一次
-     `config.get` 校准（序号规则见 R-C9）；`updateView()`；反馈行显示 R-F1 文案；
-  3. 校准本身也失败时的状态定义见 **R-C7b**。
-- **R-C5 失败响应（`r < latestSeq[f]`，已有更新的点击在途）**：**不回滚、不覆盖**新乐观状态，
-  仅从 `pending[f]` 移除 `r` + 反馈行提示失败；新值的最终成败由其自身响应决定。
+- **R-C4 失败响应（`r === latestSeq[primaryField]`，主字段仍由本次操作拥有最新乐观值）**：
+  按 **I4 归属回滚**处理 `affectedFields` 中的每个字段 `g`：
+  1. `latestSeq[g] > r` → **跳过**（该字段已被后续用户操作接管，其乐观值不许被旧失败覆盖）；
+  2. `latestSeq[g] === r` 且 `confirmed[g]` 已知 → 回滚 `state[g] = confirmed[g]`
+     （**各字段用各自的 `confirmed[g]`，不是点击前的本地快照**——主字段与互斥联动字段
+     **一并回滚**，防止联动字段残留乐观值造成页面与 Host 分叉）；
+  3. `latestSeq[g] === r` 且 `confirmed[g]` 未知（启动 `config.get` 尚未返回或失败）→
+     **不盲目回滚**，发起一次 `config.get` 校准（序号规则见 R-C9）；
+  4. 对 `affectedFields` 中每个 `g`：`pending[g]` 移除 `r`；
+  5. `updateView()`；反馈行显示 R-F1 文案；校准失败的状态定义见 **R-C7b**（逐字段适用）。
+- **R-C5 失败响应（`r < latestSeq[primaryField]`，主字段已被后续操作接管）**：
+  **主字段不回滚、不覆盖**新乐观状态（新值的最终成败由其自身响应决定）；
+  **但 `affectedFields` 中其余仍归属本次操作（`latestSeq[g] === r`）的字段——尤其是互斥
+  联动字段——仍按上述 1~3 逐字段回滚/校准**（v3 修订：原稿「不回滚任何字段」会使
+  联动关闭字段的乐观值永久残留，与 D5/R-C6 冲突）；各 `pending[g]` 移除 `r`；
+  反馈行仍显示 R-F1 文案。
 - **R-C6 互斥联动与持久化责任（v2 已完成 Host 侧核实，非推定）**：
-  1. 页面侧：`applySwitchExclusion` 关闭的字段同样分配 `gseq`、更新 `latestSeq`/`state`、
-     纳入记账，但**不单独发第二条 `config.set`**（保持「每次点击恰 1 条」契约）；
+  1. 页面侧：`applySwitchExclusion` 关闭的字段并入同一操作的 `affectedFields`、共享同一
+     `gseq`（§4.1），乐观更新 `state` 并纳入 `latestSeq`/`pending` 记账，但
+     **不单独发第二条 `config.set`**（保持「每次点击恰 1 条」契约）；其失败回滚归属
+     由 R-C4/R-C5 的逐字段判定覆盖；
   2. **Host 侧核实结论**：互斥归正由 **Host 配置层**保证并持久化——`config.set` 中
      「仅显式 `autoAppend=true` → 同时写 `autoLock=false`」「仅显式 `autoLock=true` →
      关闭 `autoAppend`」「两者同时 true → autoLock 优先」随**同一次 `configSave` 落盘**
@@ -154,7 +187,8 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
   3. **结论**：单字段 `{autoAppend:true}` 提交不会产生「页面显示关、Host 存开」的分叉；
      响应完整 config 回传归正后的两字段，页面按 R-C3 采纳。**页面不复制该互斥规则**；
   4. 若 Host 侧归正规则将来变动，属 Host 改动，须另行授权（§9）。
-- **R-C7 超时/连接断**：按 R-C4 失败处理，并强制 `config.get` 校准（保守：以 Host 为准）。
+- **R-C7 超时/连接断**：按 **R-C4/R-C5 的逐字段归属回滚**处理（无响应体时按 `pending` 中
+  该操作的 `gseq` 判定归属），并强制 `config.get` 校准（保守：以 Host 为准）。
 - **R-C7b 校准失败的状态定义（v2 新增）**：
   - `confirmed[f]` **已知** → 回滚至该最近已知 Host 确认值（不等校准结果）；
   - `confirmed[f]` **未知且 `config.get` 校准也失败** → **保留当前显示值**（不伪称已还原、
@@ -265,6 +299,7 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 | K3 | 过期成功响应覆盖新乐观值 | R-C3 第 2 步显式跳过（`latestSeq[g] > r` 时不更新 `confirmed`、不覆盖 `state`） |
 | K3b | 同一字段多在途提交的记账漏洞（v2 复审发现） | `pending[f]` 改为序号集合而非单值；`globalSeq` 提供共同比较基准（§4.1/§4.2） |
 | K3c | 互斥联动字段未提交导致重启后恢复错误（v2 复审发现） | R-C6 已核实 Host 配置层归正并随同一 `configSave` 落盘（`rpc.cpp:341-355`），单字段提交无分叉 |
+| K3d | 互斥联动字段在提交失败时不回滚，乐观值残留造成页面与 Host 分叉（v3 复审发现） | R-C4/R-C5 按 I4 归属回滚：`{ g \| latestSeq[g] === r }` 逐字段回滚到各自 `confirmed[g]`，被后续操作接管的字段不回滚；单测 U14 钉住 |
 | K4 | 语言 draft 阶段不预览 | §6 体验约定，写入验收说明，不作为缺陷 |
 | K5 | 反馈行被导入提示覆盖 | R-F3 规则明确为「后触发者显示」，不引入队列 |
 | K6 | 68 项 part4 证据缺口 | 见实施计划「独立验收阶段」：本批纳入归档，但须在 UI-2 专项通过后另行确认执行条件 |
@@ -290,7 +325,8 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 
 ### 第一层：UI-2 专项验收（UI-2C 完成后）
 
-1. 新增断言全部通过：失败回滚 + 反馈行、事务打开期间 5 开关禁用、语言控件 draft 全链路
+1. 新增断言全部通过：失败回滚（**含互斥联动字段一并回滚、被接管字段不回滚**，U14）+ 反馈行、
+   事务打开期间 5 开关禁用、语言控件 draft 全链路
    （改→取消丢弃 / 改→Save→Host 归正采纳）、双入口共存不互相覆盖、并发提交的序号判定
    （**T-A 真实时序**：连续提交按序结算最终一致；**T-B 人工乱序**：过期响应不覆盖新乐观值、
    失败不回滚更新的乐观值——后者为纵深防御测试，见 §4.4）。
@@ -315,3 +351,4 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 |---|---|
 | 2026-12-20 | UI-2A 初稿：D1~D8 决策固化、提交状态机（R-C1~C8）、事务互斥（R-I1~I5）、语言双入口（L1~L4）、反馈规则（R-F1~F4）、Host 顺序性核对结论、两层验收 |
 | 2026-12-20 | **UI-2A 修订稿 v2（按复审意见）**：① §4.1 记账模型改全局序号 + 字段级 `latestSeq`/`pending` 集合，废除单值 `inflight` 与跨字段不可比的 per-field `seq`；② R-C6 补互斥持久化责任核实（Host 配置层 `rpc.cpp:341-355` / `config.cpp:91-92`）；③ R-F1 文案去结果化 + 新增 R-F5 状态未知文案；④ 新增 R-C7b 校准失败状态定义；⑤ 新增 R-C9 `config.get`/Save 与 `textOptionTouched` 协同规则（confirmed 与 state 解耦、gseq 门控）；⑥ 新增 §4.4 T-A/T-B 两类时序测试场景；⑦ §10 增加第一层不依赖第二层条款 |
+| 2026-12-20 | **UI-2A 修订稿 v3（按复审意见）**：① §4.1 新增操作/op 与 `affectedFields` 概念（一次操作一个 gseq 覆盖主字段 + 联动字段）；② R-C4/R-C5 改为**逐字段归属回滚**（`{ g \| latestSeq[g] === r }` 回滚到各自 `confirmed[g]`，被接管字段跳过，confirmed 未知走 R-C7b），废除 R-C5「不回滚任何字段」；③ R-C2/R-C6/R-C7/架构图对齐操作模型；④ I2 澄清「逐字段独立判定，不同字段 latestSeq 不互比」，新增 I4 回滚范围不变式；⑤ 风险新增 K3d；⑥ §10 验收补联动回滚断言；⑦ 连带修正：R-C3/R-C4 的 `pending` 移除须覆盖 `affectedFields` 全部字段（否则联动字段 pending 永不清空） |
