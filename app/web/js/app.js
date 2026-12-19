@@ -123,6 +123,7 @@
   var optionConfirmed = {};
   var optionCalibrating = false;   // config.get 校准同一时刻只允许一条在途
   var optClickSnapshot = null;     // 真实点击先改 state，change 时按点击前快照算 affectedFields
+  var optClickSnapshotField = "";  // 快照所属字段：change 只消费同字段快照，防跨字段残留
   (function initOptionLedger() {
     for (var oi = 0; oi < OPTION_FIELDS.length; oi++) {
       var of = OPTION_FIELDS[oi];
@@ -980,7 +981,12 @@
       }
     }
     updateView();                        // R-C1：乐观生效，不等 RPC
-    if (!window.ClipRPC) return;
+    if (!window.ClipRPC) {
+      // RPC 未初始化：不得乐观生效后静默返回（否则 pending 永久残留、无反馈）。
+      // 统一走失败结算：confirmed 已知 → 回滚到 Host 值 + R-F1；未知 → R-F5。
+      onOptionCommitFailure(gseq, affected);
+      return;
+    }
     // R-C2：请求只发 primaryField 的单字段 patch；联动字段不发第二条
     var patch = {};
     patch[primary] = state[primary];
@@ -2376,7 +2382,9 @@
       if (el && typeof el.checked === "boolean") {
         // UI-2C：先留存点击前的五开关快照——change 分支据此计算
         // affectedFields（含被联动关闭的字段），不把未变化字段计入。
-        if (!optClickSnapshot) optClickSnapshot = optionSnapshot();
+        // 快照与字段绑定（最新一次点击覆盖旧快照），change 只消费同字段快照。
+        optClickSnapshot = optionSnapshot();
+        optClickSnapshotField = textOpt;
         state[textOpt] = (el.checked === true);
         textOptionTouched[textOpt] = true;
         applySwitchExclusion(textOpt, state[textOpt]);
@@ -2611,8 +2619,11 @@
     if (optKey === "autoImport" || optKey === "stripMarkdown" ||
         optKey === "stripUrls" || optKey === "autoLock" ||
         optKey === "autoAppend") {
-      var optBefore = optClickSnapshot || optionSnapshot();
-      optClickSnapshot = null;          // 快照只对紧随其后的这次 change 有效
+      // 只消费同字段的点击快照；异常路径留下的旧快照一律丢弃并现场取
+      var optBefore = (optClickSnapshot && optClickSnapshotField === optKey)
+        ? optClickSnapshot : optionSnapshot();
+      optClickSnapshot = null;
+      optClickSnapshotField = "";
       commitOptionChange(optKey, t.checked === true, optBefore);
       return;
     }
