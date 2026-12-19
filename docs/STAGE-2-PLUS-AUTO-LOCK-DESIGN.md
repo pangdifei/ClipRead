@@ -1,13 +1,13 @@
 # Stage 2.x — 读完当前段再接收（autoLock）状态机设计稿 R1.2
 
-状态：**设计定稿 R1.2（仅设计，未编码）；Q1–Q6 已裁定；已按 R1.1 正式复审「有条件通过」完成三项修订；最终设计验收通过，已冻结为实现依据（基线 `bf743c9`，本行仅同步状态、设计内容未变）；实现需另行授权**
+状态：**设计定稿 R1.2；Q1–Q6 已裁定；设计已冻结为实现依据（基线 `bf743c9`）；C 批实现已正式验收（产品 `cef4d8f`、测试 `b68093e`）；本文件设计正文未变，实现与验收记录见文末 §11**
 来源：Stage A 之后的追加需求（`autoLock`，配置标签「读完当前段再接收」）；R1 评审裁定；R1.1 复审修订要求
 前置：`STAGE-2-PLUS-TEXT-NORMALIZATION-DESIGN.md`（统一入口 `processIncomingText` 与四入口）、
 `STAGE-2-AUTO-IMPORT-MODE-DESIGN.md`（`autoImport` 语义）、`STAGE-2-AUTO-READ-DESIGN.md`（及时语音）
 相关代码（只读核实）：`app/web/js/reader.js`、`app/web/js/app.js`、`app/host/config.{hpp,cpp}`、`app/host/rpc.cpp`
 
-> 本稿只做设计定稿：不修改产品代码、不修改 embed、不进入实现阶段。
-> 当前工作区 `autoLock: false` 仍是未提交 WIP 占位，不属于任何已验收基线。
+> 本稿记录设计定稿；设计正文不再改动。
+> `autoLock` 已随 C 批实现入库（默认 `false`），不再是未提交 WIP 占位；当前实现与验收状态见 §11。
 
 ---
 
@@ -611,3 +611,19 @@ IDLE（旧 token active=false，currentTaskToken=null；自动广播重新可接
 | R1 | 2026-12-17 | 初版设计评审稿：派生锁、应用层令牌雏形、行为表、Q1–Q6 开放问题 |
 | R1.1 | 2026-12-17 | 按评审裁定定稿：①明确双令牌模型——应用层稳定 `taskToken {id,active,phase}` 与 `reader.rev` 严格分离；Reader `play(text,{ownerToken})` 与回调 `{ownerToken,rev,status,reason}` 归属契约；`finishReadTask` 唯一幂等终止入口与显式终止顺序；②Q1–Q6 全部裁定落稿（Paste/Drop 事务与不自动起播、手动导入新 pending token 无空档交接、超长广播丢弃、仅诊断计数、成功写入后才清旧任务、textarea 编辑不解锁）；③补全任务终止路径表（含 loseLease、断连、普通 setText、暂停/恢复/切音色等）；④自动交付统一丢弃门涵盖 sync 补发与 tooLong 前置；⑤AutoLock 应用层状态机；⑥新增 T1–T15 必测项（含连续快速替换两次） |
 | R1.2 | 2026-12-17 | 按 R1.1 正式复审「有条件通过」完成三项必须修订与一致性补齐：①§0/§2.2 将 Reader `rev` 守卫提升为覆盖全部异步入口（utterance onstart/onend/onerror、100ms 首句 timer、暂停 200ms 验证、2s 重试、恢复重排队/断点 timer、setVoice 重启及任何新异步入口）的正式契约——创建时捕获、执行前校验、失效不得 `setState`/发 `onStateChange`；明确 `getExecutionRev()` 只读暴露、同步 `onStateChange` 且 `meta.rev` 恒等于发出时点当前代次；②§2.3 增加应用层第二道防线 `isCurrentReaderMeta`：`ownerToken` 同一性 + `active` + `meta.rev === reader.getExecutionRev()` 三重校验，规定 `ownerToken=null` 清理回调与无效回调处理；③§3/§6/§8 补齐及时语音 ON→OFF 终止路径（PENDING/PLAYING/PAUSED 均可触发，清自动路径状态、`reader.stop()`、解锁，且不修改 `state.autoLock`）并新增 T16 及场景断言；④§4.3 明确 `lastEventSeq` 在丢弃门之前推进、被丢弃自动事件解锁后不会经 `sync` 重放（有意不可恢复丢弃）；T11 拆分两点；§8.1 增加各异步入口过期测试与应用层二次校验测试，§8.3 增加序号不重放断言；§9 同步改动边界 |
+
+---
+
+## 11. 实现与验收记录（非设计变更）
+
+> 本节仅记录实现与验收事实，不修改 R1.2 设计正文。
+
+| 项 | 记录 |
+|---|---|
+| 产品提交 | `cef4d8fa783c9adcd009e6dcc7dc5e96ac53586a` |
+| 测试提交 | `b68093e693c73459fc320b36ea5d1225b2d7cd0c` |
+| 日期 | 2026-12-19 |
+| 单元测试 | 四套件 164 项：app-task 62/62、reader 31/31、import-fail 6/6、normalize 65/65 |
+| 集成门禁 | 113/113 PASS：part4 56/56、clip 18/18、r2 25/25、autoplay 14/14；`sync_timeout=0` |
+| 交付范围 | 自动广播丢弃门、统一文本替换事务（手动导入/Paste/Drop）、Reader 故障状态与恢复、Host testMode 诊断（`CLIP_MSG`/`CLIP_RESULT`/`CLIP_CONFIG`） |
+| 边界说明 | `autoLock` 默认关闭；锁定期自动广播丢弃，但手动导入、Paste、Drop 仍可替换；Host 诊断仅 testMode 生效，不记录正文 |

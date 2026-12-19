@@ -114,5 +114,13 @@ Stage 1 路线（C++ Host + Edge App Mode + JavaScript TTS）已通过真实环�
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | Stage 1 — 技术闭环与基线冻结 | 最终验收 14 项、报告、Git 提交 | **已完成**（`v0.1-stage1-freeze`） |
-| Stage 2 — 日常使用体验 | 需求审查 + UI 原型 + 语音两级筛选（§1）→ 再定实现范围 | 需求收集中 |
+| Stage 2 — 日常使用体验 | 需求审查 + UI 原型 + 语音两级筛选（§1）→ 自动朗读/自动导入/文本处理/autoLock | **核心体验持续交付；autoLock C 批已验收** |
 | Stage 3 — 产品化 | 安装包、自动更新、异常诊断、版本发布、配置迁移 | 未开始 |
+
+### Stage 2.x autoLock C 批完成记录（2026-12-19）
+
+- 产品提交：`cef4d8fa783c9adcd009e6dcc7dc5e96ac53586a`
+- 测试提交：`b68093e693c73459fc320b36ea5d1225b2d7cd0c`
+- 范围：自动广播丢弃门、统一文本替换事务（手动导入/Paste/Drop）、Reader 故障状态与恢复、Host testMode 诊断。
+- 验收：单元四套件 164 项（62+31+6+65）；四道集成门禁 113/113（part4 56/56、clip 18/18、r2 25/25、autoplay 14/14），`sync_timeout=0`。
+- 设计与变更记录：`docs/STAGE-2-PLUS-AUTO-LOCK-DESIGN.md`、`docs/CHANGELOG.md`。
