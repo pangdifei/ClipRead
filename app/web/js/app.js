@@ -631,6 +631,11 @@
       '        <span class="settings-label">' + t("clearAfterReadLabel") + '</span>' +
       '      </label>' +
       '      <p class="settings-note">' + t("clearAfterReadNote") + '</p>' +
+      '      <div class="settings-label">' + t("lang") + '</div>' +
+      '      <select id="selUiLang" class="settings-select" data-setting="uiLang">' +
+      '        <option value="zh">' + t("langZh") + '</option>' +
+      '        <option value="en">' + t("langEn") + '</option>' +
+      '      </select>' +
       '    </div>' +
       '    <div class="settings-section">' +
       '      <div class="settings-label">' + t("limitEtaLabel") + '</div>' +
@@ -866,6 +871,11 @@
     syncSettingsControls(settingsDraft.maxInputChars);
     var chk = document.getElementById("chkClearAfterRead");
     if (chk) chk.checked = settingsDraft.clearAfterRead;
+    var selLang = document.getElementById("selUiLang");
+    if (selLang) selLang.value = settingsDraft.uiLang;
+    // R-C8/R-I1：事务期间 5 个主窗口开关禁用（不产生新 gseq）
+    setSwitchOptionsDisabled(true);
+    setSettingsControlsDisabled(false);   // 新事务：弹窗控件一律可用（含 Save 按钮）
     ov.classList.add("open");
     var inp = document.getElementById("inpMaxChars");
     if (inp) inp.focus();
@@ -883,12 +893,23 @@
     var err = document.getElementById("settingsErr");
     if (err) err.textContent = "";
     closeSettings();
+    setSwitchOptionsDisabled(false);     // R-I5：事务结束恢复 5 开关可点
     if (state.uiLang !== state.uiLangBuilt) applyUiLang();
     else updateView();
   }
 
+  // R-C8：设置事务期间主窗口 5 开关禁用（与弹窗内控件分开管理，Save 失败时保持禁用）
+  var SWITCH_IDS = ["inpAutoImport", "chkStripMarkdown", "chkStripUrls",
+                    "chkAutoLock", "chkAutoAppend"];
+  function setSwitchOptionsDisabled(disabled) {
+    for (var i = 0; i < SWITCH_IDS.length; i++) {
+      var el = document.getElementById(SWITCH_IDS[i]);
+      if (el) el.disabled = disabled === true;
+    }
+  }
+
   function setSettingsControlsDisabled(disabled) {
-    var ids = ["inpMaxChars", "rngMaxChars", "chkClearAfterRead",
+    var ids = ["inpMaxChars", "rngMaxChars", "chkClearAfterRead", "selUiLang",
                "btnSettingsSave", "btnSettingsCancel"];
     for (var i = 0; i < ids.length; i++) {
       var el = document.getElementById(ids[i]);
@@ -919,6 +940,17 @@
     return false;
   }
 
+  // R-C9-5：Save 响应的完整 config 只按 gseq 门控刷新 5 开关的 confirmed，
+  // 不改它们的 state（Save patch 不含开关字段，R-I2）。
+  function applySaveSwitchConfirm(cfg, saveSeq) {
+    for (var i = 0; i < OPTION_FIELDS.length; i++) {
+      var f = OPTION_FIELDS[i];
+      if (optionLatest[f] > saveSeq) continue;   // 有更新操作 → 不刷新
+      var v = optionFromResponse(f, cfg);
+      if (v !== null) optionConfirmed[f] = v;
+    }
+  }
+
   function saveSettings() {
     if (settingsSaving || !settingsDraft) return;
     var inp = document.getElementById("inpMaxChars");
@@ -941,6 +973,7 @@
       return;
     }
     var draft = settingsDraft;
+    var saveSeq = ++optionGlobalSeq;   // R-C9-5：Save 快照序号（与开关提交共用序号空间）
     settingsSaving = true;
     setSettingsControlsDisabled(true);
     if (err) err.textContent = "";
@@ -949,12 +982,14 @@
       return res;
     }).then(function (res) {
       var langChanged = applySettingsSaveResult(res, patch, draft);
+      applySaveSwitchConfirm(res.config, saveSeq);
       settingsDraft = null;
       closeSettings();
+      setSwitchOptionsDisabled(false);   // R-I5：Save 成功后恢复 5 开关可点
       if (langChanged || state.uiLang !== state.uiLangBuilt) applyUiLang();
       else updateView();
     }).catch(function () {
-      // 失败：保留 draft/弹窗，正式状态不变，控件在 finally 恢复
+      // 失败：保留 draft/弹窗与开关禁用，正式状态不变，弹窗控件在 finally 恢复
       if (err) err.textContent = t("settingsSaveFailed");
     }).then(function () {
       settingsSaving = false;
@@ -2379,6 +2414,7 @@
     //     先按原生 checked 提交 state，避免 wake/updateView 把勾选打回旧值；
     //     持久化由随后触发的 change 分支统一完成（单次 config.set）。
     if (textOpt) {
+      if (settingsDraft) return;   // R-C8：事务期间不产生新操作（控件亦为 disabled）
       if (el && typeof el.checked === "boolean") {
         // UI-2C：先留存点击前的五开关快照——change 分支据此计算
         // affectedFields（含被联动关闭的字段），不把未变化字段计入。
@@ -2619,6 +2655,7 @@
     if (optKey === "autoImport" || optKey === "stripMarkdown" ||
         optKey === "stripUrls" || optKey === "autoLock" ||
         optKey === "autoAppend") {
+      if (settingsDraft) { updateView(); return; }   // R-C8：事务期间忽略开关变更
       // 只消费同字段的点击快照；异常路径留下的旧快照一律丢弃并现场取
       var optBefore = (optClickSnapshot && optClickSnapshotField === optKey)
         ? optClickSnapshot : optionSnapshot();
