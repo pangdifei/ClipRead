@@ -1499,6 +1499,165 @@
         report("s18-hold-cleanup", rep18);
       }
 
+      // ---- S19（UI-2B 断言先行）：设置事务提交状态机（设计
+      //      docs/STAGE-2-UI-SETTINGS-TRANSACTION-*.md v3 冻结稿）----
+      //   S19-1 主窗口开关失败路径：注入 config.set 失败 → state 回滚 + 反馈行 R-F1（双语按 uiLang）
+      //   S19-2 事务互斥：打开设置弹窗 → 5 个 data-textopt 开关 disabled；关闭后恢复可点
+      //   S19-3 语言事务：改 draft 不改 state/不重建骨架 → Save 整页切换 + 落盘 → Cancel 不回退
+      //   S19-4 双入口共存：标题旁按钮立即生效落盘；事务打开期间按钮不可用
+      //   S19-5 并发提交记账：快速连点 → 每次恰 1 条单字段 config.set，最终 state/config.get/checkbox 一致
+      var rawCall19 = ClipRPC.call;
+      try {
+        // 注入器：仅 S19-1 失败场景生效，用完即还原（ClipRPC.call 委托原实现）
+        var failSet19 = false;
+        ClipRPC.call = function (m, p) {
+          if (m === "config.set" && failSet19)
+            return Promise.reject({ code: -32099, message: "injected config.set failure" });
+          return rawCall19.apply(this, arguments);
+        };
+
+        // ---- S19-1 主窗口开关失败路径 ----
+        var rep191 = {};
+        var url191 = document.getElementById("chkStripUrls");
+        if (st().stripUrls) { url191.click(); await sleep(500); }   // 归位 off
+        rep191.baselineOff = st().stripUrls === false;
+        failSet19 = true;
+        url191.click();                                             // 乐观 true → 注入失败
+        await sleep(500);
+        failSet19 = false;
+        var fb191 = uiText("importFeedback");
+        rep191.rolledBack = st().stripUrls === false;                // 失败回滚到 confirmed
+        rep191.uiRolledBack = url191.checked === false;
+        rep191.fbZh = fb191.indexOf("保存失败") >= 0;
+        rep191.fbEn = fb191.indexOf("Save failed") >= 0;
+        rep191.fbShown = rep191.fbZh || rep191.fbEn;                 // R-F1 双语按 uiLang
+        report("s19-1", rep191);
+
+        // ---- S19-2 事务互斥（R-I1/R-I5）----
+        var rep192 = {};
+        var sw192 = ["inpAutoImport", "chkStripMarkdown", "chkStripUrls",
+                     "chkAutoLock", "chkAutoAppend"];
+        clickAction("settings"); await sleep(250);
+        rep192.open = document.getElementById("settingsOverlay").classList.contains("open");
+        rep192.disabledAll = sw192.every(function (id) {
+          var el = document.getElementById(id);
+          return !!(el && el.disabled);
+        });
+        clickAction("settings-cancel"); await sleep(250);
+        rep192.closed = !document.getElementById("settingsOverlay").classList.contains("open");
+        rep192.enabledAll = sw192.every(function (id) {
+          var el = document.getElementById(id);
+          return !!(el && !el.disabled);
+        });
+        report("s19-2", rep192);
+
+        // ---- S19-3 语言事务（L2/L3/L4）----
+        // 语言控件契约：settings 弹窗内 [data-setting="uiLang"]，value = "zh"|"en"
+        //（select 或 radio 皆可；change 委托读 t.value → configToUiLang）
+        function setLangDraft19(v) {
+          var ctls = document.querySelectorAll('[data-setting="uiLang"]');
+          if (!ctls.length) return false;
+          var target = null, i;
+          for (i = 0; i < ctls.length; i++) {
+            if (ctls[i].type === "radio") {
+              if (ctls[i].value === v) { target = ctls[i]; break; }
+            } else if (!target) target = ctls[i];
+          }
+          if (!target) target = ctls[0];
+          if (target.type === "radio") target.checked = true;
+          else target.value = v;
+          target.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        }
+        var rep193 = {};
+        var lang1930 = st().uiLang;
+        var other193 = lang1930 === "en" ? "zh" : "en";
+        var html1930 = document.getElementById("app").innerHTML;
+        clickAction("settings"); await sleep(250);
+        rep193.ctlFound = setLangDraft19(other193);
+        await sleep(200);
+        rep193.stateUnchanged = st().uiLang === lang1930;
+        rep193.skeletonKept = document.getElementById("app").innerHTML === html1930;
+        rep193.dialogOpen = document.getElementById("settingsOverlay").classList.contains("open");
+        clickAction("settings-save"); await sleep(800);
+        rep193.langSwitched = st().uiLang === other193 && st().uiLangBuilt === other193;
+        rep193.skeletonRebuilt = document.getElementById("app").innerHTML !== html1930;
+        var cfg193 = null;
+        try { cfg193 = await ClipRPC.call("config.get"); } catch (e) { cfg193 = null; }
+        rep193.persisted = !!cfg193 && ((other193 === "en" && cfg193.uiLang === "en") ||
+          (other193 !== "en" && String(cfg193.uiLang || "").indexOf("zh") === 0));
+        // Cancel：丢 draft，不回退已生效语言
+        clickAction("settings"); await sleep(250);
+        setLangDraft19(lang1930); await sleep(150);
+        clickAction("settings-cancel"); await sleep(400);
+        rep193.cancelKeeps = st().uiLang === other193;
+        // 归位：Save 回原语言（后续场景保持既有语言环境）
+        clickAction("settings"); await sleep(250);
+        setLangDraft19(lang1930); await sleep(150);
+        clickAction("settings-save"); await sleep(800);
+        rep193.restored = st().uiLang === lang1930;
+        report("s19-3", rep193);
+
+        // ---- S19-4 双入口共存（L1/L4）----
+        var rep194 = {};
+        var lang1940 = st().uiLang;
+        var sets194 = [];
+        ClipRPC.call = function (m, p) {
+          if (m === "config.set") sets194.push(p);
+          return rawCall19.apply(this, arguments);
+        };
+        clickAction("uilang"); await sleep(700);
+        rep194.clicked = st().uiLang !== lang1940;
+        rep194.built = st().uiLangBuilt === st().uiLang;
+        rep194.oneSingleSet = sets194.length === 1 &&
+          Object.keys(sets194[0] || {}).length === 1 &&
+          typeof sets194[0].uiLang === "string";
+        var cfg194 = null;
+        try { cfg194 = await ClipRPC.call("config.get"); } catch (e) { cfg194 = null; }
+        rep194.persisted = !!cfg194 && ((st().uiLang === "en" && cfg194.uiLang === "en") ||
+          (st().uiLang === "zh" && String(cfg194.uiLang || "").indexOf("zh") === 0));
+        // 事务打开期间标题旁按钮不可用
+        clickAction("settings"); await sleep(250);
+        var lang194m = st().uiLang;
+        var sets194m = sets194.length;
+        clickAction("uilang"); await sleep(500);
+        rep194.guarded = st().uiLang === lang194m && st().uiLangBuilt === lang194m;
+        rep194.noSetWhileOpen = sets194.length === sets194m;
+        clickAction("settings-cancel"); await sleep(300);
+        ClipRPC.call = rawCall19;
+        if (st().uiLang !== lang1940) { clickAction("uilang"); await sleep(700); }
+        rep194.restored = st().uiLang === lang1940;
+        report("s19-4", rep194);
+
+        // ---- S19-5 并发提交记账（R-C2 每次点击恰 1 条单字段 + 最终三方一致）----
+        var rep195 = {};
+        var md195 = document.getElementById("chkStripMarkdown");
+        if (st().stripMarkdown) { md195.click(); await sleep(600); }   // 归位 off
+        rep195.baselineOff = st().stripMarkdown === false;
+        var sets195 = [];
+        ClipRPC.call = function (m, p) {
+          if (m === "config.set") sets195.push(p);
+          return rawCall19.apply(this, arguments);
+        };
+        md195.click(); md195.click(); md195.click();                   // 快速连点 3 次（on→off→on）
+        await sleep(1500);                                             // 全部在途响应按序结算
+        ClipRPC.call = rawCall19;
+        rep195.setCount = sets195.length;
+        rep195.eachSingle = sets195.length === 3 && sets195.every(function (p) {
+          return !!p && Object.keys(p).length === 1 && typeof p.stripMarkdown === "boolean";
+        });
+        var cfg195 = null;
+        try { cfg195 = await ClipRPC.call("config.get"); } catch (e) { cfg195 = null; }
+        rep195.stateMatchesCfg = !!cfg195 && cfg195.stripMarkdown === st().stripMarkdown;
+        rep195.uiMatches = md195.checked === st().stripMarkdown;
+        // 归位：关掉 stripMarkdown（保持后续/复跑环境一致）
+        if (st().stripMarkdown) { md195.click(); await sleep(700); }
+        rep195.restoredOff = st().stripMarkdown === false;
+        report("s19-5", rep195);
+      } finally {
+        ClipRPC.call = rawCall19;   // 无论何种异常都还原 RPC 注入
+      }
+
       // ---- 完成 ----
       clickAction("stop");
       await sleep(300);
