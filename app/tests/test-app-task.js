@@ -2372,11 +2372,24 @@ async function main() {
     // confirmed 未被 g1 的过期成功污染（仍为最初的 false）→ 回滚到 false
     eq(env.state.autoImport, false, "confirmed 未被过期成功更新 → 回滚到 false");
     eq(fbUI2(env), RF1_ZH, "R-F1");
-    // 第二个探针：g2 的过期成功同样不得写入 confirmed（否则此处回滚成 true）
-    env.changeOpt("autoImport", true);    // g4 → state true
-    env.respond("config.set", { ok: false });
-    await env.flush();
-    eq(env.state.autoImport, false, "g2 过期成功也未更新 confirmed → 回滚到 false");
+    // 第二个探针（独立真实时序场景）：confirmed 先由 g1 成功确立为 true，
+    // g2 的过期成功携带 false——只有「未写入 confirmed」时 g3 失败才会回滚到 true
+    const envB = makeEnv({ boot: true, ui: true });
+    envB.boot();
+    await ui2Connect(envB, cfgUI2({ autoImport: false }));   // confirmed=false
+    envB.changeOpt("autoImport", true);    // g1 → state true
+    envB.respond("config.set", { ok: true, config: cfgUI2({ autoImport: true }) });   // g1 成功 → confirmed=true
+    await envB.flush();
+    eq(envB.state.autoImport, true, "探针2前置：g1 成功确立 confirmed=true");
+    envB.changeOpt("autoImport", false);   // g2 → state false
+    envB.changeOpt("autoImport", true);    // g3 → state true（g2 已被接管）
+    // 真实请求序：先结算过期的 g2 成功（携带 false）；若被错误写入 confirmed，基准变为 false
+    envB.respond("config.set", { ok: true, config: cfgUI2({ autoImport: false }) });  // g2
+    await envB.flush();
+    eq(envB.state.autoImport, true, "探针2：g2 过期成功不覆盖 g3 乐观值");
+    envB.respond("config.set", { ok: false });                                        // g3 失败
+    await envB.flush();
+    eq(envB.state.autoImport, true, "探针2：g2 过期成功未污染 confirmed → 回滚到 true");
   });
 
   await test("U6 confirmed 未知失败 → config.get 校准；校准失败 → 保留显示值 + R-F5（R-C4/R-C7b）", async () => {
