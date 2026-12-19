@@ -1,6 +1,8 @@
 # Stage 2.x 主窗口开关持久化事务化 + 设置弹窗语言控件（UI-2）设计
 
-> 状态：**UI-2A 待复审**（本文档与实施计划为 UI-2A 唯一交付物）
+> 状态：**UI-2A 修订稿 v2，待只读复审**（本文档与实施计划为 UI-2A 唯一交付物；
+> v2 按复审意见修订：全局序号记账模型、互斥持久化责任核实、失败文案去结果化、
+> 校准失败状态定义、config.get/confirmed 协同规则）
 > 前序：`STAGE-2-UI-REFRESH-DESIGN.md`（设置弹窗与设置事务，UI-1）、
 > `STAGE-2-AUTO-IMPORT-MODE-DESIGN.md`（Stage A 三开关移入主窗口）、
 > `STAGE-2-PLUS-AUTO-APPEND-DESIGN.md`（第 5 开关与互斥）
@@ -77,9 +79,10 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
    │ ① 乐观生效（同步，0ms）
    ├─ state[f] = 新值；applySwitchExclusion；updateView()
    │ ② 受跟踪提交（异步）
-   ├─ seq[f]++；config.set { f: value }（单字段，保持"每次点击恰 1 条"契约）
-   │ ③ 响应处理（按 seq 判定有效性）
-   ├─ 成功 → 采纳 Host 归正值（全字段校准 confirmed，见 R-C3）
+   ├─ gseq = ++globalSeq；latestSeq[f]=gseq；pending[f] ∪= {gseq}
+   │  config.set { f: value }（单字段，保持"每次点击恰 1 条"契约）
+   │ ③ 响应处理（以 gseq 与 latestSeq 判定有效性，见 R-C3）
+   ├─ 成功 → 采纳 Host 归正值（全字段按 gseq 校准 confirmed）
    └─ 失败 → 回滚到 confirmed[f] / config.get 校准 + 反馈行（R-C4/C5）
 
 设置弹窗（既有 draft 事务）
@@ -92,41 +95,85 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 
 ## 4. 提交状态机（并发与回滚安全，核心章节）
 
-### 4.1 每字段记账
+### 4.1 记账模型（全局序号 + 字段级记账）
+
+> v2 修订：原稿的 `inflight[f]` 单值无法表达同一字段多个在途提交，且 per-field `seq`
+> 跨字段不可比（不同字段的序号没有共同时间基准）。改为**全局提交序号 + 字段级记账**，
+> 所有新旧比较都发生在同一序号空间内。
 
 对每个受管字段 `f ∈ {autoImport, stripMarkdown, stripUrls, autoLock, autoAppend}` 维护：
 
 | 记账项 | 含义 |
 |---|---|
-| `seq[f]` | 单调递增提交序号（每次用户可见变更 `++`，含互斥联动关闭的字段） |
-| `confirmed[f]` | 最近一次 **Host 确认**的值（初始 = 启动 `config.get` 恢复值） |
-| `inflight[f]` | 最近一次在途提交的序号（无在途 = 0） |
+| `globalSeq` | 全局单调递增序号；**每次发起 `config.set` 或 `config.get` 时分配一个**（提交与校准快照共用同一序号空间） |
+| `latestSeq[f]` | 字段 `f` 最近一次乐观变更被分配的全局序号（从未变更 = 0） |
+| `pending[f]` | 字段 `f` **在途提交的全局序号集合**（无在途 = 空集）；支持同一字段多个在途 |
+| `confirmed[f]` | 最近一次 **Host 确认**的值（初始 = 启动 `config.get` 恢复值，见 R-C9） |
 
 `state[f]` 即乐观值：有在途提交时 `state[f]` 可能领先于 `confirmed[f]`。
 
-> `seq` 只在页面内记账，**不上 wire**（不新增 RPC 字段，Host 无感）。
+**响应与序号的绑定**：页面在发起调用时把该次的 `gseq` 闭包进 Promise 处理链，
+响应到达时按 `gseq = r` 判定——`r` 是页面本地记账，**不上 wire**（不新增 RPC 字段，Host 无感）。
+
+**不变式**：
+
+- I1：`pending[f] ⊆ 已分配给 f 的序号`，且 `max(pending[f]) ≤ latestSeq[f]`；
+- I2：`latestSeq[f]` 只增不减；判定「更新」一律用同一字段的 `latestSeq[f]` 与响应 `r` 比较
+  （因 `globalSeq` 全局唯一递增，跨字段比较也有共同基准，但采纳只针对该响应涉及的字段记账）；
+- I3：真实 Host 时序下 `pending[f]` 内序号按序结算；乱序结算只可能来自人工注入（纵深防御，见 §4.4）。
 
 ### 4.2 规则
 
 - **R-C1 乐观生效**：`change` 同步完成 `state[f]`、互斥联动、`updateView()`，随后才发起提交。
   运行态零延迟（S13l 的 200ms 窗口、S15 的 350ms、S17 的即时互斥断言均不受 RPC 往返影响）。
-- **R-C2 提交**：单字段 `config.set`；`inflight[f] = seq[f]`。快速连点产生多个在途提交。
-- **R-C3 成功响应**：响应携带**完整归正 config**（Host `configToJson` 全字段）。
-  1. 对每个受管字段 `g`：若 `inflight[g] === 0` 或该响应对应 `g` 的最新序号 →
-     `confirmed[g] = config[g]`；
-  2. 对每个 `g`：**若 `g` 存在更新的在途提交（`inflight[g] > 该响应序号`）→ 保留乐观值，
-     不采纳**（过期响应不得覆盖更新的乐观状态）；
-  3. 若采纳后的 `confirmed[g] !== state[g]` 且 `g` 无在途提交 → 以 Host 值覆盖 `state[g]` 并
-     刷新 UI（互斥归正、钳制归正由此收敛——页面不复制互斥规则，与既有口径一致）。
-- **R-C4 失败响应（该字段最新提交）**：回滚 `state[f] = confirmed[f]`（**不是**点击前的本地
-  快照）；若 `confirmed[f]` 未知或与 Host 可能不一致 → 发起一次 `config.get` 以 Host 当前值
-  校准；`updateView()`；反馈行显示失败（R-F1）。
-- **R-C5 失败响应（非最新，已有更新的点击在途）**：**不回滚、不覆盖**新乐观状态，仅记账 +
-  反馈行提示失败；新值的最终成败由其自身响应决定。
-- **R-C6 互斥联动**：`applySwitchExclusion` 关闭的字段同样 `seq++` 并纳入记账（其值变化会
-  由当前提交的完整 config 响应在 R-C3 中校准/采纳）；`textOptionTouched` 语义保留。
+- **R-C2 提交**：单字段 `config.set`；分配 `gseq = ++globalSeq`，置 `latestSeq[f] = gseq`、
+  `pending[f] ∪= {gseq}`。快速连点产生多个在途序号（同一字段可有多个 pending）。
+  **裁决：保留「每次点击立即发起一条单字段 `config.set`」契约**，不采用单字段提交队列
+  串行方案（后者会改变既有请求契约与 S13b 断言口径）。
+- **R-C3 成功响应**（携带 `gseq = r`，payload 为**完整归正 config**，Host `configToJson` 全字段）：
+  1. `pending[f]` 中若含 `r` 则移除（`f` = 该请求发起时的字段）；
+  2. 对每个受管字段 `g`：**若 `latestSeq[g] > r` → 该字段存在更新操作，完全跳过**
+     （不更新 `confirmed[g]`、不覆盖 `state[g]`——过期响应不得以任何方式触碰更新的乐观状态）；
+  3. **若 `latestSeq[g] ≤ r` → `confirmed[g] = config[g]`**（Host 权威值记账）；
+  4. 接着若 `confirmed[g] !== state[g]` 且 `pending[g]` 为空 → 以 Host 值覆盖 `state[g]`
+     并刷新 UI（互斥归正、钳制归正由此收敛——页面不复制互斥规则，与既有口径一致）。
+- **R-C4 失败响应（`r === latestSeq[f]`，即该字段最新提交失败且无更新点击在途）**：
+  1. `confirmed[f]` 已知 → 回滚 `state[f] = confirmed[f]`（**不是**点击前的本地快照）；
+  2. `confirmed[f]` 未知（启动 `config.get` 尚未返回或失败）→ **不盲目回滚**，发起一次
+     `config.get` 校准（序号规则见 R-C9）；`updateView()`；反馈行显示 R-F1 文案；
+  3. 校准本身也失败时的状态定义见 **R-C7b**。
+- **R-C5 失败响应（`r < latestSeq[f]`，已有更新的点击在途）**：**不回滚、不覆盖**新乐观状态，
+  仅从 `pending[f]` 移除 `r` + 反馈行提示失败；新值的最终成败由其自身响应决定。
+- **R-C6 互斥联动与持久化责任（v2 已完成 Host 侧核实，非推定）**：
+  1. 页面侧：`applySwitchExclusion` 关闭的字段同样分配 `gseq`、更新 `latestSeq`/`state`、
+     纳入记账，但**不单独发第二条 `config.set`**（保持「每次点击恰 1 条」契约）；
+  2. **Host 侧核实结论**：互斥归正由 **Host 配置层**保证并持久化——`config.set` 中
+     「仅显式 `autoAppend=true` → 同时写 `autoLock=false`」「仅显式 `autoLock=true` →
+     关闭 `autoAppend`」「两者同时 true → autoLock 优先」随**同一次 `configSave` 落盘**
+     （`rpc.cpp:341-355`）；加载归正同规则（`config.cpp:91-92`）；
+  3. **结论**：单字段 `{autoAppend:true}` 提交不会产生「页面显示关、Host 存开」的分叉；
+     响应完整 config 回传归正后的两字段，页面按 R-C3 采纳。**页面不复制该互斥规则**；
+  4. 若 Host 侧归正规则将来变动，属 Host 改动，须另行授权（§9）。
 - **R-C7 超时/连接断**：按 R-C4 失败处理，并强制 `config.get` 校准（保守：以 Host 为准）。
-- **R-C8 与 draft 互斥**：`settingsDraft !== null` 期间 5 开关 `disabled`（见 §5），不产生新 `seq`。
+- **R-C7b 校准失败的状态定义（v2 新增）**：
+  - `confirmed[f]` **已知** → 回滚至该最近已知 Host 确认值（不等校准结果）；
+  - `confirmed[f]` **未知且 `config.get` 校准也失败** → **保留当前显示值**（不伪称已还原、
+    不回退到初始值），反馈行显示 R-F5「状态未知」文案，等待**下一次成功的 `config.get`**
+    （启动恢复、下次 Save 成功返回、或下次校准成功）再收敛。
+- **R-C8 与 draft 互斥**：`settingsDraft !== null` 期间 5 开关 `disabled`（见 §5），不产生新 `gseq`。
+- **R-C9 `config.get` / Save 完整 config 与 `textOptionTouched` 的协同（v2 新增）**：
+  1. **启动 `config.get`**：发起时分配 `gseq = s`（快照时点）；响应到达时对每个受管字段 `g`：
+     仅当 `latestSeq[g] ≤ s` 才 `confirmed[g] = cfg[g]`（`latestSeq[g] > s` 的字段不更新，
+     避免过期快照覆盖更新的确认状态）；
+  2. **state 采纳门控不变**：`textOptionTouched[g]` 仍阻止迟到的 `config.get` 覆盖用户
+     已操作的 `state[g]`（旧机制 `app.js:2598-2622` 保留）；
+  3. **`confirmed` 更新与 `textOptionTouched` 解耦**：`textOptionTouched` 只挡 `state`，
+     **不挡 `confirmed` 记账**——被阻止采纳的字段仍按第 1 步的 `gseq` 门控更新 `confirmed`
+     （否则旧机制会连带阻止 Host 确认值更新，使回滚基准过期）；
+  4. **运行期间的校准 `config.get`**（R-C4/C7 触发）：同第 1 步规则；
+  5. **设置事务 Save 返回完整 config**：Save 请求分配 `gseq = s`；对受管字段 `g` 仅当
+     `latestSeq[g] ≤ s` 时刷新 `confirmed[g]`（与 R-I3 同一口径）；`state` 采纳仍按
+     既有 `applySettingsSaveResult` 链路。
 
 ### 4.3 Host 顺序性核对结论（实施前已核对，非推定）
 
@@ -140,8 +187,17 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 | 唯一的异步线程缝是 `clip.read` 事件延迟注入（testMode 专用），不涉 `config.*` | `rpc.cpp:24-38` |
 
 **结论**：单页面连接内 **请求序 = 处理序 = 响应序** 成立；成立的原因是「处理同步」，
-不是「TCP/WS 有序」。因此页面侧的 per-field `seq` 属于**纵深防御**（不依赖 Promise 微任务
-顺序作为正确性依据），而非性能妥协。
+不是「TCP/WS 有序」。因此页面侧的 `globalSeq`/`latestSeq`/`pending` 记账属于**纵深防御**
+（不依赖 Promise 微任务顺序作为正确性依据），而非性能妥协。
+
+### 4.4 响应时序的两类测试场景（v2 新增，测试准确性）
+
+真实 Host 时序下同一连接内响应**按请求序返回**，因此：
+
+| 类别 | 场景 | 性质 |
+|---|---|---|
+| T-A 真实时序 | 快速连续提交 → 按序响应 → 最终 `state`/`confirmed`/`config.get` 三方一致 | **常规运行路径**，验收必须覆盖 |
+| T-B 人工乱序 | 人为控制 Promise 完成顺序（延迟/反转某次响应），验证过期响应不覆盖新乐观值、过期失败不回滚新值 | **纵深防御测试**，仅验证状态机健壮性；**不得描述为真实 Host 的常规运行场景** |
 
 **既有边界（本批不修，记录在案）**：`configLoad/configSave` 无全局锁，`config.set` 是
 读-改-写 → **跨连接并发写存在丢失更新**。产品形态为单页面（单连接），故不构成本批风险；
@@ -155,7 +211,7 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 |---|---|
 | R-I1 打开事务 | 快照取**当前乐观 `state`**（`settingsDraft` 初始化口径不变）；同时把主窗口 5 开关置 `disabled`（扩展 `setSettingsControlsDisabled` 的 id 清单，或并列一个 `setMainSwitchesDisabled`） |
 | R-I2 在途提交时打开事务 | **允许**。不等待在途提交；Save 的 patch 只含弹窗管理字段（字段级，`app.js:888-894` 不变），不包含 5 开关字段 |
-| R-I3 Save | 以事务 patch 为准 → Host 返回完整归正 config → `applySettingsSaveResult()` 统一采纳；其中对**无在途提交**的受管字段可顺带刷新 `confirmed`（与 R-C3 同一口径） |
+| R-I3 Save | 以事务 patch 为准 → Host 返回完整归正 config → `applySettingsSaveResult()` 统一采纳；其中对受管字段按 **Save 请求的 `gseq` 门控**刷新 `confirmed`（`latestSeq[g] ≤ s` 才更新，见 R-C9-5） |
 | R-I4 Cancel / Esc / 遮罩 | 只丢 `settingsDraft`；**不得回滚**打开事务之前已经发生的主窗口开关提交（`confirmed`/`state` 不动）；不重建语言骨架（事务期间按钮禁用 ⇒ `state.uiLang` 未变 ⇒ `state.uiLang === uiLangBuilt`，现状 `cancelSettings` 逻辑 `app.js:842` 天然满足，需测试钉住） |
 | R-I5 关闭事务 | 恢复 5 开关可用 |
 
@@ -183,12 +239,20 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 ## 7. 失败反馈（复用反馈行）
 
 - **R-F1**：提交失败（R-C4/C5/C7）→ 反馈行显示新增文案，**保留至下次操作**（与导入错误类
-  同规则）；双语文案入 `STRINGS`（zh/en 各一条，如「保存失败，已还原」/ "Save failed; reverted"）。
+  同规则）；双语文案入 `STRINGS`（zh/en 各一条）。
+  **v2 修订：文案不描述回滚结果**（原稿「保存失败，已还原」在 R-C5（不回滚）与 R-C7b
+  （保留当前值）场景下会产生错误反馈）：
+  - zh：`保存失败，请检查设置。`
+  - en：`Save failed. Please check your settings.`
 - **R-F2**：提交成功 → **不提示**（避免噪音；导入成功提示规则不变）。
 - **R-F3**：与导入反馈共存——同一反馈行，**后触发者显示**；开关提交失败提示不主动清除导入
   错误提示之外的状态（即按现有 `fbLast` 单条语义，不做队列）。
 - **R-F4**：`settingsErr`（弹窗内错误）与反馈行分工不变：弹窗 Save 失败仍走 `settingsErr`；
   主窗口开关失败走反馈行。
+- **R-F5**：R-C7b 的「`confirmed` 未知且校准失败」场景 → 反馈行显示**状态未知**文案
+  （不伪称已还原），待下次成功 `config.get` 后随 R-F1/R-C9 收敛：
+  - zh：`无法确认保存状态，请检查连接。`
+  - en：`Could not confirm save status. Please check the connection.`
 
 ---
 
@@ -197,8 +261,10 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 | # | 风险 | 缓解 |
 |---|---|---|
 | K1 | S13l 要求点击后 **200ms** 内 `st().stripMarkdown === true` | R-C1 乐观生效使 state 同步更新，与 RPC 无关；实施须保证 `change` 处理首行同步完成 state+UI，异步部分不得阻塞 |
-| K2 | 快速连点下的回滚基准过期 | R-C4/C5 以 `confirmed` 为基准 + seq 判新旧 + `config.get` 校准 |
-| K3 | 过期成功响应覆盖新乐观值 | R-C3 第 2 步显式拒绝（`inflight[g] > 响应序号` 时不采纳） |
+| K2 | 快速连点下的回滚基准过期 | R-C4/C5 以 `confirmed` 为基准 + `globalSeq` 判新旧 + `config.get` 校准（R-C9 gseq 门控） |
+| K3 | 过期成功响应覆盖新乐观值 | R-C3 第 2 步显式跳过（`latestSeq[g] > r` 时不更新 `confirmed`、不覆盖 `state`） |
+| K3b | 同一字段多在途提交的记账漏洞（v2 复审发现） | `pending[f]` 改为序号集合而非单值；`globalSeq` 提供共同比较基准（§4.1/§4.2） |
+| K3c | 互斥联动字段未提交导致重启后恢复错误（v2 复审发现） | R-C6 已核实 Host 配置层归正并随同一 `configSave` 落盘（`rpc.cpp:341-355`），单字段提交无分叉 |
 | K4 | 语言 draft 阶段不预览 | §6 体验约定，写入验收说明，不作为缺陷 |
 | K5 | 反馈行被导入提示覆盖 | R-F3 规则明确为「后触发者显示」，不引入队列 |
 | K6 | 68 项 part4 证据缺口 | 见实施计划「独立验收阶段」：本批纳入归档，但须在 UI-2 专项通过后另行确认执行条件 |
@@ -210,8 +276,8 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 
 | 条款 | 本设计影响 |
 |---|---|
-| 不修改 Host/C++ | **遵守**：`config.set` 已支持所需字段与多字段 patch，`configToJson` 已回传全字段；本批零 Host 改动（跨连接写加固如需，另行授权） |
-| 无新 RPC | **遵守**：仅既有 `config.get` / `config.set`；`seq` 不上 wire |
+| 不修改 Host/C++ | **遵守**：`config.set` 已支持所需字段与多字段 patch，`configToJson` 已回传全字段，且互斥归正已由 Host 配置层实现（R-C6 核实 `rpc.cpp:341-355`、`config.cpp:91-92`）——本批零 Host 改动（跨连接写加固如需，另行授权） |
+| 无新 RPC | **遵守**：仅既有 `config.get` / `config.set`；`globalSeq`/`latestSeq`/`pending` 不上 wire |
 | 铁律：失败不动作 | **加强**：失败从「静默」改为「回滚 + 反馈」，不产生额外状态写入 |
 | 配置不存阅读文本 | 遵守（只涉及配置字段） |
 | 无 localStorage / 无剪贴板写入 | 遵守 |
@@ -225,12 +291,15 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 ### 第一层：UI-2 专项验收（UI-2C 完成后）
 
 1. 新增断言全部通过：失败回滚 + 反馈行、事务打开期间 5 开关禁用、语言控件 draft 全链路
-   （改→取消丢弃 / 改→Save→Host 归正采纳）、双入口共存不互相覆盖、并发提交的 seq 判定
-   （过期响应不覆盖新乐观值、失败不回滚更新的乐观值）。
+   （改→取消丢弃 / 改→Save→Host 归正采纳）、双入口共存不互相覆盖、并发提交的序号判定
+   （**T-A 真实时序**：连续提交按序结算最终一致；**T-B 人工乱序**：过期响应不覆盖新乐观值、
+   失败不回滚更新的乐观值——后者为纵深防御测试，见 §4.4）。
 2. 既有回归全部通过：S11、S13（9 项，含 S13b 单字段契约、S13l 200ms、S13m 合并保护）、
    S15、S17/S18；单测 P1-1 ~ P1-4。
-3. 双语文案齐全（zh/en 各一条失败反馈）。
+3. 双语文案齐全：R-F1 保存失败文案与 R-F5 状态未知文案各 zh/en 一条。
 4. `verify-embed` 通过；`web/js/app.js` 与 `tests/reader/js/app.js` 哈希一致。
+5. **第一层验收不依赖第二层**：完整 part4 运行与证据归档属 UI-2D（独立授权），
+   不构成 UI-2C 的前置条件；边界见实施计划 §5/§6。
 
 ### 第二层：完整证据归档（**独立验收阶段**，须另行确认执行条件后运行）
 
@@ -245,3 +314,4 @@ UI-1 建立了「设置事务」：`settingsDraft` 只在内存、Save 单次字
 | 日期 | 修订 |
 |---|---|
 | 2026-12-20 | UI-2A 初稿：D1~D8 决策固化、提交状态机（R-C1~C8）、事务互斥（R-I1~I5）、语言双入口（L1~L4）、反馈规则（R-F1~F4）、Host 顺序性核对结论、两层验收 |
+| 2026-12-20 | **UI-2A 修订稿 v2（按复审意见）**：① §4.1 记账模型改全局序号 + 字段级 `latestSeq`/`pending` 集合，废除单值 `inflight` 与跨字段不可比的 per-field `seq`；② R-C6 补互斥持久化责任核实（Host 配置层 `rpc.cpp:341-355` / `config.cpp:91-92`）；③ R-F1 文案去结果化 + 新增 R-F5 状态未知文案；④ 新增 R-C7b 校准失败状态定义；⑤ 新增 R-C9 `config.get`/Save 与 `textOptionTouched` 协同规则（confirmed 与 state 解耦、gseq 门控）；⑥ 新增 §4.4 T-A/T-B 两类时序测试场景；⑦ §10 增加第一层不依赖第二层条款 |
