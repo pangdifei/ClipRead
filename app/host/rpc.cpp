@@ -37,6 +37,26 @@ void importJoinDelayed() {
     for (auto& t : ts) if (t.joinable()) t.join();
 }
 
+namespace {
+// config.get / config.set 共用的权威配置序列化（config.set 成功时回传给页面，
+// 页面采用 Host 归正后的值，不自行复制互斥规则）。
+mj::Value configToJson(const AppConfig& cfg) {
+    mj::Value r = mj::Value::makeObject();
+    r.set("voiceURI", mj::Value::makeString(cfg.voiceURI));
+    r.set("rate", mj::Value::makeNumber(cfg.rate));
+    r.set("timelyVoice", mj::Value::makeBool(cfg.timelyVoice));
+    r.set("uiLang", mj::Value::makeString(cfg.uiLang));
+    r.set("maxInputChars", mj::Value::makeNumber(cfg.maxInputChars));
+    r.set("autoImport", mj::Value::makeBool(cfg.autoImport));
+    r.set("stripMarkdown", mj::Value::makeBool(cfg.stripMarkdown));
+    r.set("stripUrls", mj::Value::makeBool(cfg.stripUrls));
+    r.set("autoLock", mj::Value::makeBool(cfg.autoLock));
+    r.set("autoAppend", mj::Value::makeBool(cfg.autoAppend));
+    r.set("clearAfterRead", mj::Value::makeBool(cfg.clearAfterRead));
+    return r;
+}
+}
+
 // 白名单：产品方法 8 个（Stage 1 五个 + Stage 2.3 lease×2 + clip.read）
 //   - 文本只经 clipboard.changed 事件进入页面；clip.read 是触发器，响应只含状态
 //   - 无剪贴板回写、无执行类方法（Stage 1 审计框架不变）
@@ -263,17 +283,7 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
     if (method == "config.get") {
         AppConfig cfg;
         configLoad(cfg);
-        mj::Value r = mj::Value::makeObject();
-        r.set("voiceURI", mj::Value::makeString(cfg.voiceURI));
-        r.set("rate", mj::Value::makeNumber(cfg.rate));
-        r.set("timelyVoice", mj::Value::makeBool(cfg.timelyVoice));   // 需求 2.2：默认 false
-        r.set("uiLang", mj::Value::makeString(cfg.uiLang));           // 界面语言："zh" | "en"
-        r.set("maxInputChars", mj::Value::makeNumber(cfg.maxInputChars)); // 单次输入上限（默认 20000）
-        r.set("autoImport", mj::Value::makeBool(cfg.autoImport));       // 自动导入开关（默认 true）
-        r.set("stripMarkdown", mj::Value::makeBool(cfg.stripMarkdown)); // Markdown 符号过滤（默认 false）
-        r.set("stripUrls", mj::Value::makeBool(cfg.stripUrls));         // URL 过滤（默认 false）
-        r.set("autoLock", mj::Value::makeBool(cfg.autoLock));           // 读完当前段再接收（默认 false）
-        resp.set("result", r);
+        resp.set("result", configToJson(cfg));
         return resp;
     }
 
@@ -288,10 +298,11 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
         if (rate >= 0.5 && rate <= 2.0) cfg.rate = rate;   // 合理范围钳制
         // 需求 2.2：合并式写入——缺字段保持原值（向后兼容旧页面）
         cfg.timelyVoice = p->getBool("timelyVoice", cfg.timelyVoice);
-        // 界面语言：仅接受合法值，缺字段保持原值
+        // 界面语言：配置层规范值；兼容旧值 "zh"，缺字段保持原值
         {
             std::string lang = p->getString("uiLang", cfg.uiLang);
-            if (lang == "zh" || lang == "en") cfg.uiLang = lang;
+            if (lang == "zh" || lang == "zh-CN") cfg.uiLang = "zh-CN";
+            else if (lang == "en") cfg.uiLang = "en";
         }
         // 单次输入上限：合并式写入 + 整数范围钳制（缺字段保持原值）
         {
@@ -320,6 +331,28 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
             const mj::Value* al = p->find("autoLock");
             if (al && al->type == mj::Value::Bool) cfg.autoLock = al->boolean;
         }
+        // Stage 2.x autoAppend / clearAfterRead：合并式写入——仅字面 bool 生效，
+        // 缺字段保持原值（D1.5 §6.1）
+        const mj::Value* aa = p->find("autoAppend");
+        const mj::Value* cr = p->find("clearAfterRead");
+        const bool autoAppendSet = (aa && aa->type == mj::Value::Bool);
+        if (autoAppendSet) cfg.autoAppend = aa->boolean;
+        if (cr && cr->type == mj::Value::Bool) cfg.clearAfterRead = cr->boolean;
+        // 互斥归正（D1.5 §1/§6.1）：只保存一次。
+        // - 仅显式 autoAppend=true → 关闭 autoLock（页面单字段写入的主路径）
+        // - 仅显式 autoLock=true   → 关闭 autoAppend
+        // - 两者同时显式 true      → autoLock 优先（与加载归正一致）
+        const mj::Value* al2 = p->find("autoLock");
+        const bool autoLockSet = (al2 && al2->type == mj::Value::Bool);
+        if (autoAppendSet && autoLockSet) {
+            if (cfg.autoAppend && cfg.autoLock) cfg.autoAppend = false;
+        } else if (autoAppendSet) {
+            if (cfg.autoAppend) cfg.autoLock = false;
+        } else if (autoLockSet) {
+            if (cfg.autoLock) cfg.autoAppend = false;
+        } else if (cfg.autoAppend && cfg.autoLock) {
+            cfg.autoAppend = false;
+        }
         bool ok = configSave(cfg);
         const DWORD configTick = (ok && g_app.testMode) ? GetTickCount() : 0;
         if (ok && cfgLoaded && g_app.testMode && cfg.autoImport != autoImportBefore) {
@@ -331,6 +364,7 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
         }
         mj::Value r = mj::Value::makeObject();
         r.set("ok", mj::Value::makeBool(ok));
+        if (ok) r.set("config", configToJson(cfg));   // 归正后的权威配置（字段级 patch 后）
         resp.set("result", r);
         return resp;
     }

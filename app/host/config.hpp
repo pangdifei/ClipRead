@@ -11,8 +11,8 @@ struct AppConfig {
     // Stage 2 需求 2.2：及时语音（自动朗读）开关——仅偏好布尔，绝不存阅读文本。
     // 默认 false：新安装/无字段/读取失败一律关，用户打开才持久化 true（opt-in 原则）
     bool timelyVoice = false;
-    // 界面语言偏好（"zh" | "en"，默认中文）——仅 UI 偏好，不涉阅读内容
-    std::string uiLang = "zh";
+    // 界面语言偏好（配置层规范值："zh-CN" | "en"，默认简体中文；兼容旧值 "zh"）
+    std::string uiLang = "zh-CN";
     // 单次文本输入上限（字符 = 码点，2026-12 UI 整理：可经设置调整）。
     // 严格恢复：非整数 / 越出 [1000,50000] / 缺失 → 一律回默认 kDefaultInputChars。
     // 仅约束输入入口（超限拒绝、绝不截断）；不涉阅读内容本身。
@@ -29,6 +29,13 @@ struct AppConfig {
     // Stage 2.x autoLock（读完当前段再接收）：bool 默认 false；严格恢复——
     // 仅字面 true 开启，缺失/类型不符/解析失败 → false。
     bool autoLock = false;
+    // Stage 2.x autoAppend（朗读/暂停期间自动追加待读队列）：bool 默认 false；
+    // 严格恢复——仅字面 true 开启，缺失/类型不符/解析失败 → false。
+    // 与 autoLock 互斥：加载时两者同为 true → 保留 autoLock，强制本字段 false。
+    bool autoAppend = false;
+    // Stage 2.x clearAfterRead（全部自然读完后清空文本与队列）：bool 默认 false；
+    // 严格恢复——仅字面 true 开启，缺失/类型不符/解析失败 → false。
+    bool clearAfterRead = false;
     // 窗口位置（宿主启动/关闭时读写）
     bool hasWindow = false;
     int  winLeft   = 100;

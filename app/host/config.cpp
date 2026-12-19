@@ -30,6 +30,13 @@ static std::string readFileWide(const std::wstring& path) {
     return os.str();
 }
 
+// 界面语言配置值规范化：兼容旧值 "zh"；未知/缺失一律简体中文。
+static std::string normalizeUiLang(const std::string& v) {
+    if (v == "en") return "en";
+    if (v == "zh" || v == "zh-CN") return "zh-CN";
+    return "zh-CN";
+}
+
 bool configLoad(AppConfig& out) {
     wchar_t appdata[MAX_PATH] = L"";
     DWORD n = GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
@@ -50,10 +57,10 @@ bool configLoad(AppConfig& out) {
     }
     // 需求 2.2：严格恢复——仅字面 true 才开；字段缺失/类型不符一律默认 false
     out.timelyVoice = v.getBool("timelyVoice", false);
-    // 界面语言：仅接受 "en"，其余（缺失/未知值）一律默认中文
+    // 界面语言：配置层规范值 "zh-CN"/"en"，兼容旧配置 "zh"
     {
-        std::string lang = v.getString("uiLang", "zh");
-        out.uiLang = (lang == "en") ? "en" : "zh";
+        std::string lang = v.getString("uiLang", "zh-CN");
+        out.uiLang = normalizeUiLang(lang);
     }
     // 单次输入上限：严格恢复——非整数 / 越界 / 缺失 → 回 kDefaultInputChars
     // （= AppConfig().maxInputChars，经 config.hpp 的 utf8.hpp 引入）
@@ -78,6 +85,11 @@ bool configLoad(AppConfig& out) {
     out.stripUrls = v.getBool("stripUrls", false);
     // Stage 2.x autoLock：严格恢复——仅字面 true 开启，缺失/类型不符 → false
     out.autoLock = v.getBool("autoLock", false);
+    // Stage 2.x autoAppend / clearAfterRead：严格恢复——仅字面 true 开启
+    out.autoAppend = v.getBool("autoAppend", false);
+    out.clearAfterRead = v.getBool("clearAfterRead", false);
+    // 互斥归正（D1.5 §1/§6.1）：两者同为 true 时保留 autoLock，强制 autoAppend=false
+    if (out.autoLock && out.autoAppend) out.autoAppend = false;
     const mj::Value* win = v.find("window");
     if (win && win->type == mj::Value::Obj) {
         out.hasWindow = true;
@@ -96,12 +108,14 @@ bool configSave(const AppConfig& in) {
     voice.set("rate", mj::Value::makeNumber(in.rate));
     root.set("voice", voice);
     root.set("timelyVoice", mj::Value::makeBool(in.timelyVoice));
-    root.set("uiLang", mj::Value::makeString(in.uiLang == "en" ? "en" : "zh"));
+    root.set("uiLang", mj::Value::makeString(in.uiLang == "en" ? "en" : "zh-CN"));
     root.set("maxInputChars", mj::Value::makeNumber(in.maxInputChars));
     root.set("autoImport", mj::Value::makeBool(in.autoImport));
     root.set("stripMarkdown", mj::Value::makeBool(in.stripMarkdown));
     root.set("stripUrls", mj::Value::makeBool(in.stripUrls));
     root.set("autoLock", mj::Value::makeBool(in.autoLock));
+    root.set("autoAppend", mj::Value::makeBool(in.autoAppend));
+    root.set("clearAfterRead", mj::Value::makeBool(in.clearAfterRead));
     mj::Value win = mj::Value::makeObject();
     win.set("left",   mj::Value::makeNumber(in.winLeft));
     win.set("top",    mj::Value::makeNumber(in.winTop));
