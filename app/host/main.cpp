@@ -429,7 +429,8 @@ static bool launchVerified(const std::string& url, std::string& why) {
     return false;
 }
 
-static int runProduct(const std::string& outDir, AppConfig& cfg) {
+// 运行期配置只经 config.set 持久化；退出阶段不得保存启动快照（R1-A）。
+static int runProduct(const std::string& outDir) {
     (void)outDir;   // 事件/日志路径经 g_app.outDir 传递
     clipboardStart();
     SetConsoleCtrlHandler(consoleCtrl, TRUE);
@@ -445,7 +446,6 @@ static int runProduct(const std::string& outDir, AppConfig& cfg) {
                     g_app.outDir.c_str());
         waitConsoleBeforeExit();
         clipboardStop();
-        configSave(cfg);
         serverStop();
         WSACleanup();
         return 2;
@@ -467,7 +467,6 @@ static int runProduct(const std::string& outDir, AppConfig& cfg) {
     serverLog("CLEANUP " + clean);
 
     clipboardStop();
-    configSave(cfg);
     serverStop();
     WSACleanup();
     return 0;
@@ -554,5 +553,5 @@ int main(int argc, char** argv) {
         return runIntegration(g_outDir, TestKind::Clipboard);   // 内部完成 WSACleanup
     }
 
-    return runProduct(g_outDir, cfg);   // 内部完成 WSACleanup
+    return runProduct(g_outDir);   // 内部完成 WSACleanup
 }
