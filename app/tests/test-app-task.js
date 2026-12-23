@@ -223,14 +223,18 @@ function makeEnv(opts) {
     // UI-1：派发设置弹窗 draft 控件 change（data-setting 分支）
     changeSetting(key, value) {
       const target = {
-        id: "", checked: value === true, value: String(value),
+        id: "", value: String(value),
         getAttribute(n) { return n === "data-setting" ? key : null; }
       };
+      if (typeof value === "boolean") target.checked = value;
       (docHandlers.change || []).forEach(fn => fn({ target: target }));
     },
     settingsOpen() {
       const el = uiEls["settingsOverlay"];
       return !!(el && el.classList.contains("open"));
+    },
+    overlayClick() {
+      (docHandlers.click || []).forEach(fn => fn({ target: { id: "settingsOverlay" } }));
     },
     // Phase 1：读取 ui 模式下的持久元素（未创建 → null）
     el(id) { return uiEls[id] || null; },
@@ -1624,45 +1628,53 @@ async function main() {
   });
 
   // ------------------------------------------------------------------ G9
-  console.log("\nG9 Phase 1：autoAppend / clearAfterRead 配置与 UI（D1.5 §6）");
+  console.log("\nG9 配置统一设置：八字段 draft / Save / Cancel");
 
-  await test("P1-1 默认值与骨架：autoAppend/clearAfterRead 默认 false；第 5 开关在主导航、清空开关在设置弹窗", () => {
+  function cfgAll(over) {
+    return Object.assign({
+      autoImport: true, stripMarkdown: false, stripUrls: false,
+      autoLock: false, autoAppend: false, clearAfterRead: false,
+      maxInputChars: 20000, uiLang: "zh-CN"
+    }, over || {});
+  }
+
+  async function initCfg(env, cfg) {
+    env.fireConn("connected");
+    env.respond("config.get", cfg || cfgAll());
+    await env.flush();
+  }
+
+  await test("P1-1 六开关在设置弹窗，主窗口无即时开关", () => {
     const env = makeEnv({ boot: true, ui: true });
     env.boot();
     eq(env.state.autoAppend, false, "默认 autoAppend=false");
     eq(env.state.clearAfterRead, false, "默认 clearAfterRead=false");
-    eq(env.el("chkAutoAppend").checked, false, "第 5 开关默认未勾选");
     const html = env.skeletonHtml();
-    const panelAt = html.indexOf('id="textAuto"');
-    const overlayAt = html.indexOf('id="settingsOverlay"');
-    const appendAt = html.indexOf('id="chkAutoAppend"');
-    const clearAt = html.indexOf('id="chkClearAfterRead"');
-    ok(panelAt >= 0 && overlayAt > panelAt, "骨架含主窗口面板与设置弹窗");
-    ok(appendAt > panelAt && appendAt < overlayAt, "chkAutoAppend 位于主窗口面板");
-    ok(clearAt > overlayAt, "chkClearAfterRead 位于设置弹窗");
-    eq((html.match(/data-textopt="/g) || []).length, 5,
-      "主窗口 5 个即时开关（UI-2 将迁移）");
-    eq((html.match(/data-setting="clearAfterRead"/g) || []).length, 1,
-      "clearAfterRead 为设置弹窗 draft 控件");
+    ok(html.indexOf('id="textAuto"') < 0, "主窗口五开关面板已移除");
+    ok(html.indexOf('data-textopt=') < 0, "主窗口无 data-textopt");
+    const ids = ["inpAutoImport", "chkStripMarkdown", "chkStripUrls",
+                 "chkAutoLock", "chkAutoAppend", "chkClearAfterRead"];
+    for (const id of ids) ok(html.indexOf('id="' + id + '"') >= 0, "设置弹窗含 " + id);
+    eq((html.match(/data-setting="(autoImport|stripMarkdown|stripUrls|autoLock|autoAppend|clearAfterRead)"/g) || []).length,
+      6, "六个配置开关均为 draft 控件");
   });
 
   await test("P1-2 config.get 严格恢复：仅字面 true；同 true 时 autoLock 优先；失败保持默认", async () => {
     const env = makeEnv({ boot: true, ui: true });
     env.boot();
-    env.fireConn("connected");
-    env.respond("config.get", { autoLock: true, autoAppend: true, clearAfterRead: true });
-    await env.flush();
+    await initCfg(env, cfgAll({ autoLock: true, autoAppend: true, clearAfterRead: true }));
     eq(env.state.autoLock, true, "autoLock 保留");
     eq(env.state.autoAppend, false, "互斥归正：autoLock 优先");
     eq(env.state.clearAfterRead, true, "clearAfterRead 恢复");
-    eq(env.el("chkAutoAppend").checked, false, "UI 同步互斥结果");
-    eq(env.el("chkClearAfterRead").checked, true, "UI 同步 clearAfterRead");
+    env.click("settings");
+    eq(env.el("chkAutoLock").checked, true, "设置弹窗 autoLock 已载入");
+    eq(env.el("chkAutoAppend").checked, false, "设置弹窗互斥结果");
+    eq(env.el("chkClearAfterRead").checked, true, "设置弹窗 clearAfterRead");
+    env.click("settings-cancel");
 
     const env2 = makeEnv({ boot: true, ui: true });
     env2.boot();
-    env2.fireConn("connected");
-    env2.respond("config.get", { autoAppend: "true", clearAfterRead: 1 });
-    await env2.flush();
+    await initCfg(env2, cfgAll({ autoAppend: "true", clearAfterRead: 1 }));
     eq(env2.state.autoAppend, false, "字符串类型不符 → false");
     eq(env2.state.clearAfterRead, false, "数字类型不符 → false");
 
@@ -1675,75 +1687,108 @@ async function main() {
     eq(env3.state.clearAfterRead, false, "config.get 失败保持默认 false");
   });
 
-  await test("P1-3 单字段保存 + 互斥切换：开启 autoAppend 关闭 autoLock，仅一个 config.set 参数", () => {
+  await test("P1-3 draft 内互斥，不提前改 state；Save 一次提交八字段", async () => {
     const env = makeEnv({ boot: true, ui: true });
     env.boot();
-    env.state.autoLock = true;
-    env.state.autoAppend = false;
-    env.changeOpt("autoAppend", true);
-    eq(env.state.autoAppend, true, "state 开启 autoAppend");
-    eq(env.state.autoLock, false, "互斥关闭 autoLock");
-    const p1 = env.rpcParams("config.set");
-    eq(Object.keys(p1).length, 1, "只写一个字段");
-    eq(p1.autoAppend, true, "字段为 autoAppend");
-    eq(env.el("chkAutoAppend").checked, true, "UI：autoAppend 勾选");
-    eq(env.el("chkAutoLock").checked, false, "UI：autoLock 已联动关闭");
-
-    env.changeOpt("autoLock", true);
-    eq(env.state.autoLock, true, "state 开启 autoLock");
-    eq(env.state.autoAppend, false, "互斥关闭 autoAppend");
-    const p2 = env.rpcParams("config.set");
-    eq(Object.keys(p2).length, 1, "只写一个字段");
-    eq(p2.autoLock, true, "字段为 autoLock");
-    eq(env.el("chkAutoAppend").checked, false, "UI：autoAppend 已联动关闭");
-  });
-
-  await test("P1-4 设置事务：draft 不提前生效；Save 等 Host ok 后按字段 patch 应用", async () => {
-    const env = makeEnv({ boot: true, ui: true });
-    env.boot();
-    env.state.timelyVoice = true;          // 与事务隔离：不应被 patch/响应覆盖
+    await initCfg(env, cfgAll({ autoLock: true }));
     env.click("settings");
-    eq(env.settingsOpen(), true, "设置弹窗已打开");
-    env.changeSetting("clearAfterRead", true);
-    eq(env.state.clearAfterRead, false, "draft 修改不提前改变运行状态");
+    env.changeSetting("autoAppend", true);
+    eq(env.state.autoLock, true, "draft 修改不改变已保存 state");
+    eq(env.state.autoAppend, false, "draft 修改不改变已保存 state");
+    eq(env.el("chkAutoLock").checked, false, "draft 互斥关闭 autoLock");
+    eq(env.el("chkAutoAppend").checked, true, "draft 开启 autoAppend");
     eq(env.rpcCount("config.set"), 0, "draft 修改不发 RPC");
-    env.el("inpMaxChars").value = "5000";
+
+    env.changeSetting("autoLock", true);
+    eq(env.el("chkAutoAppend").checked, false, "draft 互斥关闭 autoAppend");
+
     env.click("settings-save");
-    eq(env.state.clearAfterRead, false, "Host 响应前不应用正式状态");
-    eq(env.state.maxInputChars, 20000, "Host 响应前不改上限");
-    eq(env.rpcCount("config.set"), 1, "Save 单次提交");
+    eq(env.rpcCount("config.set"), 1, "Save 只发一次 config.set");
     const p = env.rpcParams("config.set");
-    eq(Object.keys(p).length, 2, "只提交本阶段管理字段（字段级 patch）");
-    eq(p.maxInputChars, 5000, "maxInputChars");
-    eq(p.clearAfterRead, true, "clearAfterRead");
-    ok(!Object.prototype.hasOwnProperty.call(p, "timelyVoice"), "patch 不包含 timelyVoice");
-    env.respond("config.set", {
-      ok: true,
-      config: { maxInputChars: 5000, clearAfterRead: true, uiLang: "zh-CN", timelyVoice: false }
-    });
+    eq(Object.keys(p).length, 8, "一次提交八个字段");
+    eq(p.autoLock, true, "autoLock");
+    eq(p.autoAppend, false, "autoAppend");
+    env.respond("config.set", { ok: true, config: cfgAll({ autoLock: true, autoAppend: false }) });
     await env.flush();
-    eq(env.state.maxInputChars, 5000, "采用 Host 归正后的上限");
-    eq(env.state.clearAfterRead, true, "Host 成功后应用 clearAfterRead");
-    eq(env.state.timelyVoice, true, "timelyVoice 不被响应覆盖");
-    eq(env.settingsOpen(), false, "成功后关闭弹窗");
+    eq(env.state.autoLock, true, "Save 后采用 Host 值");
+    eq(env.state.autoAppend, false, "Save 后采用 Host 值");
+    eq(env.settingsOpen(), false, "成功后关闭");
   });
 
-  await test("P1-5 设置取消：丢弃 draft、不发 RPC、运行状态不变", () => {
+  await test("P1-4 Save 成功按 Host 返回应用八字段，不触碰 timelyVoice", async () => {
     const env = makeEnv({ boot: true, ui: true });
     env.boot();
+    await initCfg(env, cfgAll());
+    env.state.timelyVoice = true;
     env.click("settings");
+    env.changeSetting("autoImport", false);
+    env.changeSetting("stripMarkdown", true);
+    env.changeSetting("stripUrls", true);
+    env.changeSetting("autoLock", true);
     env.changeSetting("clearAfterRead", true);
     env.el("inpMaxChars").value = "5000";
-    env.click("settings-cancel");
-    eq(env.settingsOpen(), false, "取消关闭弹窗");
-    eq(env.state.clearAfterRead, false, "clearAfterRead 回滚");
-    eq(env.state.maxInputChars, 20000, "maxInputChars 回滚");
-    eq(env.rpcCount("config.set"), 0, "取消不发 RPC");
+    env.changeSetting("uiLang", "en");
+
+    eq(env.state.autoImport, true, "draft 未提前生效");
+    eq(env.state.maxInputChars, 20000, "draft 未提前生效");
+    env.click("settings-save");
+    eq(env.state.autoImport, true, "Host 响应前 state 不变");
+    eq(env.rpcCount("config.set"), 1, "单次提交");
+    const p = env.rpcParams("config.set");
+    eq(Object.keys(p).length, 8, "八字段 patch");
+    eq(p.autoImport, false, "autoImport");
+    eq(p.stripMarkdown, true, "stripMarkdown");
+    eq(p.stripUrls, true, "stripUrls");
+    eq(p.autoLock, true, "autoLock");
+    eq(p.clearAfterRead, true, "clearAfterRead");
+    eq(p.maxInputChars, 5000, "maxInputChars");
+    eq(p.uiLang, "en", "uiLang");
+    ok(!Object.prototype.hasOwnProperty.call(p, "timelyVoice"), "不提交 timelyVoice");
+
+    env.respond("config.set", { ok: true, config: cfgAll({
+      autoImport: false, stripMarkdown: true, stripUrls: true,
+      autoLock: true, clearAfterRead: true, maxInputChars: 5000, uiLang: "en"
+    }) });
+    await env.flush();
+    eq(env.state.autoImport, false, "采用 Host autoImport");
+    eq(env.state.stripMarkdown, true, "采用 Host stripMarkdown");
+    eq(env.state.stripUrls, true, "采用 Host stripUrls");
+    eq(env.state.autoLock, true, "采用 Host autoLock");
+    eq(env.state.clearAfterRead, true, "采用 Host clearAfterRead");
+    eq(env.state.maxInputChars, 5000, "采用 Host maxInputChars");
+    eq(env.state.uiLang, "en", "采用 Host uiLang");
+    eq(env.state.timelyVoice, true, "timelyVoice 不被覆盖");
+    eq(env.settingsOpen(), false, "成功后关闭");
   });
 
-  await test("P1-6 保存失败：保留弹窗/draft，正式状态不变", async () => {
+  await test("P1-5 Cancel / 遮罩关闭不保存", () => {
     const env = makeEnv({ boot: true, ui: true });
     env.boot();
+    return initCfg(env, cfgAll()).then(() => {
+      env.click("settings");
+      env.changeSetting("autoImport", false);
+      env.el("inpMaxChars").value = "5000";
+      env.changeSetting("uiLang", "en");
+      env.click("settings-cancel");
+      eq(env.settingsOpen(), false, "Cancel 关闭");
+      eq(env.state.autoImport, true, "Cancel 不改 state");
+      eq(env.state.maxInputChars, 20000, "Cancel 不改上限");
+      eq(env.state.uiLang, "zh", "Cancel 不改语言");
+      eq(env.rpcCount("config.set"), 0, "Cancel 不发 RPC");
+
+      env.click("settings");
+      env.changeSetting("clearAfterRead", true);
+      env.overlayClick();
+      eq(env.settingsOpen(), false, "遮罩关闭");
+      eq(env.state.clearAfterRead, false, "遮罩不保存");
+      eq(env.rpcCount("config.set"), 0, "遮罩不发 RPC");
+    });
+  });
+
+  await test("P1-6 保存失败保留 draft/弹窗，正式状态不变", async () => {
+    const env = makeEnv({ boot: true, ui: true });
+    env.boot();
+    await initCfg(env, cfgAll());
     env.click("settings");
     env.changeSetting("clearAfterRead", true);
     env.el("inpMaxChars").value = "5000";
@@ -1754,27 +1799,43 @@ async function main() {
     eq(env.state.maxInputChars, 20000, "失败不应用上限");
     eq(env.settingsOpen(), true, "失败保持弹窗");
     ok(env.el("settingsErr").textContent.length > 0, "显示失败提示");
+    eq(env.el("chkClearAfterRead").checked, true, "draft 保留");
+    eq(env.el("inpMaxChars").value, "5000", "draft 上限保留");
   });
 
-  await test("P1-7 迟到 config.get 不覆盖 draft；保存后采用 Host 值", async () => {
+  await test("P1-7 保存后重新 config.get 恢复已保存值", async () => {
     const env = makeEnv({ boot: true, ui: true });
     env.boot();
-    env.fireConn("connected");             // config.get 在途
+    await initCfg(env, cfgAll());
     env.click("settings");
-    env.changeSetting("clearAfterRead", true);
-    eq(env.el("chkClearAfterRead").checked, true, "draft UI 勾选");
-    env.respond("config.get", { clearAfterRead: false, uiLang: "zh" });
-    await env.flush();
-    eq(env.state.clearAfterRead, false, "正式 state 仍为旧值");
-    eq(env.el("chkClearAfterRead").checked, true, "迟到响应不覆盖 draft UI");
+    env.changeSetting("autoImport", false);
+    env.changeSetting("autoLock", true);
+    env.el("inpMaxChars").value = "5000";
+    env.changeSetting("uiLang", "en");
     env.click("settings-save");
-    env.respond("config.set", {
-      ok: true,
-      config: { maxInputChars: 20000, clearAfterRead: true, uiLang: "zh-CN" }
-    });
+    env.respond("config.set", { ok: true, config: cfgAll({
+      autoImport: false, autoLock: true, maxInputChars: 5000, uiLang: "en"
+    }) });
     await env.flush();
-    eq(env.state.clearAfterRead, true, "保存后才应用");
-    eq(env.state.uiLang, "zh", "页面内部语言保持 zh");
+    eq(env.state.autoImport, false, "保存后 state");
+    eq(env.state.autoLock, true, "保存后 state");
+    eq(env.state.maxInputChars, 5000, "保存后 state");
+    eq(env.state.uiLang, "en", "保存后 state");
+
+    env.fireConn("connected");
+    env.respond("config.get", cfgAll({
+      autoImport: false, autoLock: true, maxInputChars: 5000, uiLang: "en"
+    }));
+    await env.flush();
+    eq(env.state.autoImport, false, "重载 autoImport");
+    eq(env.state.autoLock, true, "重载 autoLock");
+    eq(env.state.maxInputChars, 5000, "重载 maxInputChars");
+    eq(env.state.uiLang, "en", "重载 uiLang");
+    env.click("settings");
+    eq(env.el("inpAutoImport").checked, false, "弹窗重载 autoImport");
+    eq(env.el("chkAutoLock").checked, true, "弹窗重载 autoLock");
+    eq(env.el("inpMaxChars").value, "5000", "弹窗重载 maxInputChars");
+    eq(env.el("selUiLang").value, "en", "弹窗重载 uiLang");
   });
 
   await test("P1-8 uiLang 边界映射：zh/zh-CN/en/未知", async () => {
@@ -2208,461 +2269,89 @@ async function main() {
   });
 
   // ------------------------------------------------------------------ G13
-  // UI-2B 断言先行（设计基线：docs/STAGE-2-UI-SETTINGS-TRANSACTION-DESIGN.md 与
-  // ...-IMPLEMENTATION-PLAN.md 的 v3 冻结稿）。提交状态机 U1~U14 只测可观察行为：
-  // state / 反馈行 / DOM（disabled·骨架·checkbox）/ RPC 记账（条数·参数·投递顺序）。
-  // 旧代码预期红：U2/U3/U4a/U4b/U5/U6/U7/U9/U12/U13/U14；
-  // 保持/钉住（旧代码绿）：U1/U8/U10/U11（U8/U10 为 R-I4/L1/L4 钉住项）。
-  // T-B「人工乱序」纵深防御测试（响应完成顺序由测试人为注入，仅验证状态机健壮性，
-  // 不得表述为真实 Host 可发生的时序；真实 Host：请求序 = 处理序 = 响应序，设计 §4.3）：
-  //   - U4b：完全反转同字段响应完成顺序；
-  //   - U13：Save 响应先于在途 g2 响应到达（配置值合法，被注入的只是到达顺序）。
-  // 其余 U 例均为 T-A 真实时序（含 U5：按请求序结算的过期成功）。
-  console.log("\nG13 UI-2 设置事务提交状态机：U1~U14（R-C*/R-F*/R-I*/L*）");
+  console.log("\nG13 配置统一保存补充：语言入口 / 失败重试 / 延迟 config.get");
 
-  // 设计 §7 失败反馈文案（STRINGS zh/en 各一条，UI-2C 接入反馈行）
-  const RF1_ZH = "保存失败，请检查设置。";
-  const RF1_EN = "Save failed. Please check your settings.";
-  const RF5_ZH = "无法确认保存状态，请检查连接。";
-
-  // 受管 5 字段的完整 config 载荷（R-C3/R-C9：payload 为完整归正 config）
-  function cfgUI2(over) {
-    return Object.assign({
-      autoImport: false, stripMarkdown: false, stripUrls: false,
-      autoLock: false, autoAppend: false,
-      maxInputChars: 20000, clearAfterRead: false, uiLang: "zh-CN"
-    }, over || {});
-  }
-  // 反馈行当前显示文本（importFeedback；旧代码永远为空 → 失败反馈断言红）
-  function fbUI2(env) {
-    const el = env.el("importFeedback");
-    return el ? String(el.textContent || "") : "";
-  }
-  // 连接并结算启动 config.get → confirmed 基线建立（R-C9-1）
-  async function ui2Connect(env, cfg) {
-    env.fireConn("connected");
-    env.respond("config.get", cfg);
-    await env.flush();
-  }
-
-  await test("U1 乐观生效：change 同步改 state/UI，恰 1 条单字段 config.set（R-C1/R-C2）", () => {
+  await test("G13-1 标题语言按钮打开设置并定位语言，不直接保存", async () => {
     const env = makeEnv({ boot: true, ui: true });
     env.boot();
-    env.state.autoLock = false;
-    env.state.autoAppend = false;
-    env.changeOpt("autoAppend", true);
-    eq(env.state.autoAppend, true, "state 同步变更（未 flush）");
-    eq(env.state.autoLock, false, "无联动场景：autoLock 不动");
-    eq(env.el("chkAutoAppend").checked, true, "UI 同步勾选");
-    eq(env.rpcCount("config.set"), 1, "恰 1 条 config.set");
-    const p = env.rpcParams("config.set");
-    eq(Object.keys(p).length, 1, "单字段 patch");
-    eq(p.autoAppend, true, "字段为 autoAppend");
-  });
-
-  await test("U2 成功响应采纳归正值：响应 config 与乐观值不同时以 Host 为准（R-C3）", async () => {
-    const env = makeEnv({ boot: true, ui: true });
-    env.boot();
-    env.state.autoImport = false;
-    env.changeOpt("autoImport", true);
-    eq(env.state.autoImport, true, "前置：乐观值 true");
-    env.respond("config.set", { ok: true, config: cfgUI2({ autoImport: false }) });
-    await env.flush();
-    eq(env.state.autoImport, false, "Host 归正值覆盖乐观值");
-    eq(env.el("inpAutoImport").checked, false, "UI 跟随 Host 值");
-    eq(fbUI2(env), "", "R-F2：成功不提示");
-  });
-
-  await test("U3 失败回滚到 confirmed + 反馈行 R-F1 双语（R-C4/R-F1）", async () => {
-    const env = makeEnv({ boot: true, ui: true });
-    env.boot();
-    await ui2Connect(env, cfgUI2({ autoImport: false }));
-    eq(env.state.autoImport, false, "前置：启动恢复 false");
-    env.changeOpt("autoImport", true);
-    eq(env.state.autoImport, true, "前置：乐观 true");
-    env.respond("config.set", { ok: false });
-    await env.flush();
-    eq(env.state.autoImport, false, "失败回滚到 confirmed");
-    eq(env.el("inpAutoImport").checked, false, "UI 回滚");
-    eq(fbUI2(env), RF1_ZH, "反馈行显示 R-F1（不描述回滚结果的文案）");
-    eq(env.rpcCount("config.get"), 1, "confirmed 已知 → 不触发校准 config.get");
-    // R-F1 双语：切 en 后再失败 → 英文文案
-    env.state.uiLang = "en";
-    env.changeOpt("autoImport", true);
-    env.respond("config.set", { ok: false });
-    await env.flush();
-    eq(env.state.autoImport, false, "回滚");
-    eq(fbUI2(env), RF1_EN, "R-F1 英文文案（按 uiLang）");
-  });
-
-  await test("U4a 真实时序（T-A）：同字段连续提交按序结算，最终 state/confirmed/config.get 一致（R-C2/R-C3）", async () => {
-    const env = makeEnv({ boot: true, ui: true });
-    env.boot();
-    await ui2Connect(env, cfgUI2({ autoImport: false }));
-    env.changeOpt("autoImport", true);    // g1
-    env.changeOpt("autoImport", false);   // g2
-    eq(env.rpcCount("config.set"), 2, "每次点击各发 1 条");
-    eq(env.state.autoImport, false, "乐观值 = 最后一次点击");
-    // 按请求序结算（真实 Host 时序）
-    env.respond("config.set", { ok: true, config: cfgUI2({ autoImport: true }) });   // g1
-    await env.flush();
-    eq(env.state.autoImport, false, "按序结算：第 1 条成功不覆盖第 2 条乐观值");
-    env.respond("config.set", { ok: true, config: cfgUI2({ autoImport: false }) });  // g2
-    await env.flush();
-    eq(env.state.autoImport, false, "第 2 条成功采纳");
-    env.fireConn("connected");
-    env.respond("config.get", cfgUI2({ autoImport: false }));
-    await env.flush();
-    eq(env.state.autoImport, false, "config.get 后 state 一致");
-    // 探针：失败回滚基准 = confirmed（记账错误会在此暴露）
-    env.changeOpt("autoImport", true);    // g3
-    env.respond("config.set", { ok: false });
-    await env.flush();
-    eq(env.state.autoImport, false, "confirmed 记账正确：失败回滚到 false");
-    eq(fbUI2(env), RF1_ZH, "R-F1");
-  });
-
-  await test("U4b 人工乱序（T-B 纵深防御，非真实 Host 场景）：过期失败不回滚新乐观值、过期成功不覆盖新乐观值（R-C3-2/R-C5）", async () => {
-    const env = makeEnv({ boot: true, ui: true });
-    env.boot();
-    await ui2Connect(env, cfgUI2({ autoImport: false }));
-    env.changeOpt("autoImport", true);    // g1
-    env.changeOpt("autoImport", false);   // g2
-    env.changeOpt("autoImport", true);    // g3（最新乐观值 true）
-    eq(env.rpcCount("config.set"), 3, "3 条在途");
-    // ---- 人为反转响应完成顺序（测试注入；真实 Host 不会出现该时序）----
-    // ① 先投递第 2 条的成功（过期成功）——不得覆盖新乐观值
-    env.respondAt("config.set", 1, { ok: true, config: cfgUI2({ autoImport: false }) });
-    await env.flush();
-    eq(env.state.autoImport, true, "过期成功不覆盖新乐观值（R-C3-2）");
-    // ② 再投递第 1 条的失败（过期失败）——不得回滚新乐观值；反馈行仍显示 R-F1
-    env.respondAt("config.set", 0, { ok: false });
-    await env.flush();
-    eq(env.state.autoImport, true, "过期失败不回滚新乐观值（R-C5）");
-    eq(fbUI2(env), RF1_ZH, "R-C5 反馈行仍显示 R-F1");
-    // ③ 最后投递第 3 条成功 → confirmed 收敛到 true
-    env.respond("config.set", { ok: true, config: cfgUI2({ autoImport: true }) });
-    await env.flush();
-    eq(env.state.autoImport, true, "最新成功采纳");
-    // 探针：回滚基准应为 true（过期响应污染 confirmed 会在此暴露）
-    env.changeOpt("autoImport", false);
-    env.respond("config.set", { ok: false });
-    await env.flush();
-    eq(env.state.autoImport, true, "失败回滚到 confirmed=true");
-    eq(fbUI2(env), RF1_ZH, "R-F1");
-  });
-
-  await test("U5 过期成功响应（latestSeq[g] > r）不更新 confirmed、不覆盖 state（R-C3-2，T-A 真实时序）", async () => {
-    const env = makeEnv({ boot: true, ui: true });
-    env.boot();
-    await ui2Connect(env, cfgUI2({ autoImport: false }));   // confirmed=false
-    env.changeOpt("autoImport", true);    // g1 → state true
-    env.changeOpt("autoImport", false);   // g2 → state false
-    // 真实请求序结算：g1 的响应先到，但 latestSeq[autoImport]=g2 > g1 → 过期成功
-    env.respond("config.set", { ok: true, config: cfgUI2({ autoImport: true }) });   // g1
-    await env.flush();
-    eq(env.state.autoImport, false, "过期成功不覆盖 state");
-    // g3 接管字段，g2、g3 按真实请求序结算
-    env.changeOpt("autoImport", true);    // g3 → state true
-    env.respond("config.set", { ok: true, config: cfgUI2({ autoImport: false }) });  // g2（已被 g3 接管）
-    await env.flush();
-    eq(env.state.autoImport, true, "被 g3 接管的 g2 成功不覆盖 g3 乐观值");
-    env.respond("config.set", { ok: false });                                        // g3 失败
-    await env.flush();
-    // confirmed 未被 g1 的过期成功污染（仍为最初的 false）→ 回滚到 false
-    eq(env.state.autoImport, false, "confirmed 未被过期成功更新 → 回滚到 false");
-    eq(fbUI2(env), RF1_ZH, "R-F1");
-    // 第二个探针（独立真实时序场景）：confirmed 先由 g1 成功确立为 true，
-    // g2 的过期成功携带 false——只有「未写入 confirmed」时 g3 失败才会回滚到 true
-    const envB = makeEnv({ boot: true, ui: true });
-    envB.boot();
-    await ui2Connect(envB, cfgUI2({ autoImport: false }));   // confirmed=false
-    envB.changeOpt("autoImport", true);    // g1 → state true
-    envB.respond("config.set", { ok: true, config: cfgUI2({ autoImport: true }) });   // g1 成功 → confirmed=true
-    await envB.flush();
-    eq(envB.state.autoImport, true, "探针2前置：g1 成功确立 confirmed=true");
-    envB.changeOpt("autoImport", false);   // g2 → state false
-    envB.changeOpt("autoImport", true);    // g3 → state true（g2 已被接管）
-    // 真实请求序：先结算过期的 g2 成功（携带 false）；若被错误写入 confirmed，基准变为 false
-    envB.respond("config.set", { ok: true, config: cfgUI2({ autoImport: false }) });  // g2
-    await envB.flush();
-    eq(envB.state.autoImport, true, "探针2：g2 过期成功不覆盖 g3 乐观值");
-    envB.respond("config.set", { ok: false });                                        // g3 失败
-    await envB.flush();
-    eq(envB.state.autoImport, true, "探针2：g2 过期成功未污染 confirmed → 回滚到 true");
-  });
-
-  await test("U6 confirmed 未知失败 → config.get 校准；校准失败 → 保留显示值 + R-F5（R-C4/R-C7b）", async () => {
-    const env = makeEnv({ boot: true, ui: true });
-    env.boot();
-    env.fireConn("connected");
-    env.respond("config.get", new Error("startup-get-failed"), true);   // 启动恢复失败 → confirmed 全未知
-    await env.flush();
-    eq(env.state.autoImport, true, "前置：启动失败保持默认 true");
-    env.changeOpt("autoImport", false);                                 // 乐观 false
-    env.respond("config.set", new Error("set-failed"), true);           // 失败（reject 形态）
-    await env.flush();
-    eq(env.state.autoImport, false, "confirmed 未知 → 不盲目回滚（保留显示值）");
-    eq(env.rpcCount("config.get"), 2, "失败触发 config.get 校准");
-    env.respond("config.get", new Error("calibration-failed"), true);   // 校准也失败
-    await env.flush();
-    eq(env.state.autoImport, false, "R-C7b：保留当前显示值，不回退初始值");
-    eq(fbUI2(env), RF5_ZH, "R-F5 状态未知文案（不伪称已还原）");
-  });
-
-  await test("U7 打开设置事务 → 5 个 data-textopt 控件 disabled；关闭后恢复（R-I1/R-I5）", () => {
-    const env = makeEnv({ boot: true, ui: true });
-    env.boot();
-    const ids = ["inpAutoImport", "chkStripMarkdown", "chkStripUrls", "chkAutoLock", "chkAutoAppend"];
-    env.click("settings");
-    eq(env.settingsOpen(), true, "前置：弹窗打开");
-    ids.forEach(function (id) {
-      const el = env.el(id);
-      ok(!!el, id + " 存在");
-      eq(el.disabled, true, id + " 事务期间 disabled");
-    });
-    eq(env.el("btnSettingsSave").disabled, false, "Save 按钮可用");
-    env.click("settings-cancel");
-    eq(env.settingsOpen(), false, "前置：弹窗关闭");
-    ids.forEach(function (id) {
-      eq(env.el(id).disabled, false, id + " 关闭后恢复可点");
-    });
-  });
-
-  await test("U8 Cancel 不回滚事务打开前已完成的主窗口开关提交（R-I4，钉住项）", async () => {
-    const env = makeEnv({ boot: true, ui: true });
-    env.boot();
-    await ui2Connect(env, cfgUI2({ autoImport: false }));
-    env.changeOpt("autoImport", true);
-    env.respond("config.set", { ok: true, config: cfgUI2({ autoImport: true }) });
-    await env.flush();
-    const setsBefore = env.rpcCount("config.set");
-    env.click("settings");
-    env.changeSetting("clearAfterRead", true);
-    env.click("settings-cancel");
-    eq(env.settingsOpen(), false, "弹窗关闭");
-    eq(env.state.autoImport, true, "已完成的提交不被 Cancel 回滚");
-    eq(env.el("inpAutoImport").checked, true, "UI 不变");
-    eq(env.state.clearAfterRead, false, "draft 丢弃");
-    eq(env.rpcCount("config.set"), setsBefore, "Cancel 不发 RPC");
-  });
-
-  await test("U9 语言控件：draft 不改 state/不重建骨架；Save 采纳并 applyUiLang；Cancel 丢弃（L2/L3/L4）", async () => {
-    const env = makeEnv({ boot: true, ui: true });
-    env.boot();
-    // 本批新增 markup（旧代码无控件 → 此断言红）
-    ok(env.skeletonHtml().indexOf('data-setting="uiLang"') >= 0, "设置弹窗含语言控件 markup（L2）");
-    env.click("settings");
-    const htmlBefore = env.skeletonHtml();
-    env.changeSetting("uiLang", "en");
-    eq(env.state.uiLang, "zh", "draft 不改 state.uiLang");
-    eq(env.skeletonHtml(), htmlBefore, "draft 不重建骨架");
-    eq(env.settingsOpen(), true, "弹窗保持可见");
-    env.el("inpMaxChars").value = "20000";
-    env.click("settings-save");
-    const p = env.rpcParams("config.set");
-    eq(p.uiLang, "en", "Save patch 含 uiLang");
-    env.respond("config.set", { ok: true, config: cfgUI2({ uiLang: "en" }) });
-    await env.flush();
-    eq(env.state.uiLang, "en", "Save 成功后采纳 Host 归正值");
-    eq(env.state.uiLangBuilt, "en", "applyUiLang 重建骨架");
-    eq(env.settingsOpen(), false, "Save 关闭弹窗");
-
-    // Cancel 丢弃 draft
-    const env2 = makeEnv({ boot: true, ui: true });
-    env2.boot();
-    env2.click("settings");
-    const html2 = env2.skeletonHtml();
-    env2.changeSetting("uiLang", "en");
-    env2.click("settings-cancel");
-    eq(env2.settingsOpen(), false, "Cancel 关闭弹窗");
-    eq(env2.state.uiLang, "zh", "Cancel 丢弃 draft 语言");
-    eq(env2.state.uiLangBuilt, "zh", "不重建骨架");
-    eq(env2.skeletonHtml(), html2, "骨架不变");
-  });
-
-  await test("U10 标题旁按钮：事务期间不可用；按钮切换的语言不被 Cancel 覆盖（L1/L4，钉住项）", async () => {
-    const env = makeEnv({ boot: true, ui: true });
-    env.boot();
-    // 事务期间按钮不可用（现状 app.js toggleUiLang 早退）
-    env.click("settings");
-    const html0 = env.skeletonHtml();
-    const sets0 = env.rpcCount("config.set");
+    await initCfg(env, cfgAll());
     env.click("uilang");
-    eq(env.state.uiLang, "zh", "事务期间按钮切换无效");
-    eq(env.rpcCount("config.set"), sets0, "不发 config.set");
-    eq(env.skeletonHtml(), html0, "骨架不重建");
-    env.click("settings-cancel");
-    // 按钮切换立即生效 + 立即持久化（L1）
-    env.click("uilang");
-    eq(env.state.uiLang, "en", "按钮切换生效");
-    eq(env.state.uiLangBuilt, "en", "立即重建骨架");
-    const p = env.rpcParams("config.set");
-    eq(p.uiLang, "en", "立即持久化 {uiLang}");
-    // 事务内改 draft 语言 → Cancel → 不回退按钮已生效的语言（L4）
-    env.click("settings");
-    env.changeSetting("uiLang", "zh");
-    env.click("settings-cancel");
-    eq(env.state.uiLang, "en", "Cancel 不回退 L1 已生效语言");
-    eq(env.state.uiLangBuilt, "en", "骨架保持");
+    eq(env.settingsOpen(), true, "打开设置");
+    eq(env.rpcCount("config.set"), 0, "不直接发 config.set");
+    eq(env.el("selUiLang").value, "zh", "语言控件载入当前值");
   });
 
-  await test("U11 保持项：P1-1 data-textopt 计数 = 5、P1-4 Save patch 字段数 = 2（D1/D3）", async () => {
+  await test("G13-2 Save 失败保留 draft，可再次保存成功", async () => {
     const env = makeEnv({ boot: true, ui: true });
     env.boot();
-    eq((env.skeletonHtml().match(/data-textopt="/g) || []).length, 5, "P1-1：5 个即时开关");
+    await initCfg(env, cfgAll());
     env.click("settings");
+    env.changeSetting("autoImport", false);
     env.el("inpMaxChars").value = "5000";
     env.click("settings-save");
-    const p = env.rpcParams("config.set");
-    eq(Object.keys(p).length, 2, "P1-4：字段级 patch 2 字段");
-    eq(p.maxInputChars, 5000, "maxInputChars");
-    eq(p.clearAfterRead, false, "clearAfterRead");
-  });
-
-  await test("U12 config.get 迟到响应：textOptionTouched 挡 state、confirmed 按 gseq 门控（R-C9-1/2/3）", async () => {
-    const env = makeEnv({ boot: true, ui: true });
-    env.boot();
-    // 启动恢复：confirmed=false 基线
-    await ui2Connect(env, cfgUI2({ autoImport: false }));
-    eq(env.state.autoImport, false, "前置：启动恢复 false");
-    // 迟到快照在途（s1）→ 用户先操作（g1）→ 提交成功 → 再投递过期快照
-    env.fireConn("connected");                                   // s1 在途
-    env.changeOpt("autoImport", true);                           // g1
-    env.respond("config.set", { ok: true, config: cfgUI2({ autoImport: true }) });
-    await env.flush();
-    env.respond("config.get", cfgUI2({ autoImport: false }));    // 过期快照 s1 < g1
-    await env.flush();
-    eq(env.state.autoImport, true, "R-C9-2：textOptionTouched 阻止迟到 config.get 覆盖 state");
-    // 探针1：失败回滚基准 = confirmed（过期快照若错误更新 confirmed → 回滚成 false）
-    env.changeOpt("autoImport", false);                          // g2
     env.respond("config.set", { ok: false });
     await env.flush();
-    eq(env.state.autoImport, true, "R-C9-1：latestSeq > s 的字段不更新 confirmed → 回滚到 true");
-    eq(fbUI2(env), RF1_ZH, "R-F1");
-    // R-C9-3：latestSeq ≤ s 的 config.get 更新 confirmed（touched 不挡 confirmed）
-    env.fireConn("connected");                                   // s2 > g2
-    env.respond("config.get", cfgUI2({ autoImport: false }));
+    eq(env.settingsOpen(), true, "失败保持弹窗");
+    eq(env.el("inpAutoImport").checked, false, "draft 保留 autoImport");
+    eq(env.el("inpMaxChars").value, "5000", "draft 保留上限");
+    eq(env.state.autoImport, true, "正式状态不变");
+
+    env.click("settings-save");
+    eq(env.rpcCount("config.set"), 2, "第二次保存");
+    env.respond("config.set", { ok: true, config: cfgAll({ autoImport: false, maxInputChars: 5000 }) });
     await env.flush();
-    eq(env.state.autoImport, true, "R-C9-2：state 仍不被覆盖");
-    // 探针2：回滚基准应为被迟到 config.get 更新后的 confirmed=false
-    env.changeOpt("autoImport", false);                          // g3
-    env.respond("config.set", { ok: false });
-    await env.flush();
-    eq(env.state.autoImport, false, "R-C9-3：confirmed 已更新 → 回滚到 false");
-    eq(fbUI2(env), RF1_ZH, "R-F1");
+    eq(env.state.autoImport, false, "重试成功应用");
+    eq(env.state.maxInputChars, 5000, "重试成功应用");
+    eq(env.settingsOpen(), false, "成功后关闭");
   });
 
-  await test("U13 互斥持久化采纳 + Save 完整 config 按 gseq 门控刷新 confirmed（R-C6/R-C9-5，T-B 人工乱序）", async () => {
+  await test("G13-3 延迟 config.get 不改已打开 draft", async () => {
     const env = makeEnv({ boot: true, ui: true });
     env.boot();
-    await ui2Connect(env, cfgUI2({ autoLock: true }));
-    eq(env.state.autoLock, true, "前置：启动恢复 autoLock=true");
-    // ① 单字段提交 + 联动 + 采纳 Host 归正值（页面不复制互斥规则：只发 1 条）
-    env.changeOpt("autoAppend", true);
-    eq(env.state.autoAppend, true, "乐观开启 autoAppend");
-    eq(env.state.autoLock, false, "乐观联动关闭 autoLock");
-    eq(env.rpcCount("config.set"), 1, "只发 1 条单字段 config.set（不为联动字段发第二条）");
-    eq(env.rpcParams("config.set").autoAppend, true, "只提交 primaryField");
-    env.respond("config.set", { ok: true, config: cfgUI2({ autoAppend: true, autoLock: false }) });
-    await env.flush();
-    eq(env.state.autoAppend, true, "采纳响应中的 autoAppend");
-    eq(env.state.autoLock, false, "采纳响应中 Host 归正的 autoLock=false");
-    // ② 在途提交期间打开事务（R-I2）：Save 的完整 config 按 gseq 门控刷新 confirmed
-    env.changeOpt("autoLock", true);          // g2：乐观 true；其响应不投递（超时/未达场景）
-    eq(env.state.autoLock, true, "前置：乐观 true");
+    await initCfg(env, cfgAll());
     env.click("settings");
-    env.el("inpMaxChars").value = "20000";
-    env.click("settings-save");               // Save = g3（s）
-    const sp = env.rpcParams("config.set");
-    eq(Object.keys(sp).length, 2, "Save patch 不含 5 开关字段（R-I2）");
-    // ---- T-B 人工乱序（测试注入；真实 Host 单连接响应按请求序，不会出现该到达顺序）----
-    // 人为让 Save 的响应先于在途 g2 的响应到达。Host 已按请求序处理过 g2，
-    // 因此 Save 返回的完整 config 含 autoLock=true——该配置值本身合法，被注入的只是「到达顺序」。
-    // 边界：本段只证明 R-C9-5 的 gseq 门控在乱序下健壮，不得表述为真实 Host 时序下
-    // R-C9-5 的证明；真实时序下 g2 的成功会先写入同一个 autoLock=true，无法独立区分 Save 的贡献。
-    env.respondAt("config.set", 1, { ok: true, config: cfgUI2({ autoLock: true, autoAppend: false }) });
+    env.changeSetting("autoImport", false);
+    env.fireConn("connected");
+    env.respond("config.get", cfgAll({ autoImport: true }));
     await env.flush();
-    eq(env.state.autoLock, true, "Save 不改 5 开关 state");
-    // 探针：失败回滚基准应为 Save 刷新后的 confirmed=true
-    //（若 Save 未按 R-C9-5 刷新 confirmed，基准停留在 g1 后的 false，这里会回滚成 false）
-    env.changeOpt("autoLock", false);         // g4 → queue [g2, g4]
-    env.respondAt("config.set", 1, { ok: false });
+    eq(env.state.autoImport, true, "正式 state 按 config.get 更新");
+    eq(env.el("inpAutoImport").checked, false, "draft 不被迟到响应覆盖");
+    env.click("settings-save");
+    env.respond("config.set", { ok: true, config: cfgAll({ autoImport: false }) });
     await env.flush();
-    eq(env.state.autoLock, true, "R-C9-5：Save 完整 config 刷新 confirmed → 回滚到 true");
-    eq(fbUI2(env), RF1_ZH, "R-F1");
-    // 遗留的 g2 成功（已被 g4 接管，本次为剩余 T-B 注入）：投递后不覆盖状态
-    env.respond("config.set", { ok: true, config: cfgUI2({ autoLock: true, autoAppend: false }) });
-    await env.flush();
-    eq(env.state.autoLock, true, "被接管的旧成功不覆盖状态");
+    eq(env.state.autoImport, false, "Save 以 draft 为准");
   });
 
-  await test("U14 互斥联动提交失败回滚（三例，R-C4/R-C5/I4/R-C7b）", async () => {
-    // 例①：autoLock=true 时开 autoAppend → 提交失败 → 两字段各自回滚到自己的 confirmed + R-F1
+  await test("G13-4 Save 不触碰 rate / voiceURI / timelyVoice", async () => {
     const env = makeEnv({ boot: true, ui: true });
     env.boot();
-    await ui2Connect(env, cfgUI2({ autoLock: true }));
-    env.changeOpt("autoAppend", true);   // 两字段均实际乐观变化 → affectedFields={autoAppend,autoLock}
-    eq(env.state.autoAppend, true, "①前置：乐观 true");
-    eq(env.state.autoLock, false, "①前置：联动关闭");
+    await initCfg(env, cfgAll({ rate: 1.7, voiceURI: "fixture-voice", timelyVoice: true }));
+    eq(env.state.rate, 1.7, "前置 rate");
+    eq(env.state.timelyVoice, true, "前置 timelyVoice");
+    const beforeVoice = env.state.voiceURI;
+    env.click("settings");
+    env.changeSetting("stripUrls", true);
+    env.click("settings-save");
+    env.respond("config.set", { ok: true, config: cfgAll({ stripUrls: true }) });
+    await env.flush();
+    eq(env.state.rate, 1.7, "rate 不变");
+    eq(env.state.voiceURI, beforeVoice, "voiceURI 不变");
+    eq(env.state.timelyVoice, true, "timelyVoice 不变");
+  });
+
+  await test("G13-5 保存失败后 Cancel 丢弃 draft，不再发 RPC", async () => {
+    const env = makeEnv({ boot: true, ui: true });
+    env.boot();
+    await initCfg(env, cfgAll());
+    env.click("settings");
+    env.changeSetting("clearAfterRead", true);
+    env.click("settings-save");
     env.respond("config.set", { ok: false });
     await env.flush();
-    eq(env.state.autoAppend, false, "①autoAppend 回滚到自己的 confirmed=false");
-    eq(env.state.autoLock, true, "①联动字段 autoLock 一并回滚到自己的 confirmed=true");
-    eq(env.el("chkAutoAppend").checked, false, "①UI autoAppend");
-    eq(env.el("chkAutoLock").checked, true, "①UI autoLock");
-    eq(fbUI2(env), RF1_ZH, "①R-F1");
-    eq(env.rpcCount("config.get"), 1, "①confirmed 已知 → 不触发校准");
-    eq(env.rpcCount("config.set"), 1, "①恰 1 条 config.set（联动不发第二条）");
-
-    // 例②：旧操作 g1 同时影响主字段与联动字段；后续 g2 只接管主字段 →
-    // g1 失败时只回滚仍归 g1 所有的联动字段，不回滚已被 g2 接管的主字段（R-C5 核心）
-    const env2 = makeEnv({ boot: true, ui: true });
-    env2.boot();
-    await ui2Connect(env2, cfgUI2({ autoLock: true }));   // confirmed：autoLock=true, autoAppend=false
-    env2.changeOpt("autoAppend", true);    // g1：开 autoAppend 联动关 autoLock
-    //   affectedFields = { autoAppend:true, autoLock:false }
-    eq(env2.state.autoAppend, true, "②前置：g1 后 autoAppend=true");
-    eq(env2.state.autoLock, false, "②前置：g1 联动 autoLock=false");
-    env2.changeOpt("autoAppend", false);   // g2：只改 autoAppend（autoLock 已 false，不再联动）
-    eq(env2.state.autoAppend, false, "②前置：g2 后 autoAppend=false");
-    eq(env2.state.autoLock, false, "②前置：autoLock 仍为 g1 的乐观值");
-    eq(env2.rpcCount("config.set"), 2, "②两次点击各 1 条 config.set");
-    eq(Object.keys(env2.rpcParams("config.set")).length, 1, "②仍为单字段 patch");
-    // g1 失败（真实请求序：g1 先结算）：主字段 autoAppend 已被 g2 接管 → 不回滚；
-    // 联动字段 autoLock 仍归 g1（latestSeq[autoLock]===g1）→ 回滚到自己的 confirmed=true
-    env2.respond("config.set", { ok: false });   // g1
-    await env2.flush();
-    eq(env2.state.autoAppend, false, "②主字段已被 g2 接管，旧失败不触碰");
-    eq(env2.state.autoLock, true, "②联动字段仍归 g1 → 回滚到 confirmed=true");
-    eq(env2.el("chkAutoAppend").checked, false, "②UI autoAppend 保持 g2 值");
-    eq(env2.el("chkAutoLock").checked, true, "②UI autoLock 已回滚");
-    eq(fbUI2(env2), RF1_ZH, "②R-C5 反馈行仍显示 R-F1");
-    eq(env2.rpcCount("config.get"), 1, "②confirmed 已知 → 不触发校准");
-    // g2 成功（Host 归正的完整 config）→ 收敛一致
-    env2.respond("config.set", { ok: true, config: cfgUI2({ autoAppend: false, autoLock: true }) });
-    await env2.flush();
-    eq(env2.state.autoAppend, false, "②g2 成功采纳 autoAppend=false");
-    eq(env2.state.autoLock, true, "②g2 成功采纳 autoLock=true");
-
-    // 例③：两字段 confirmed 均未知 + 校准失败 → 逐字段保留显示值 + R-F5，不盲目恢复初始值
-    const env3 = makeEnv({ boot: true, ui: true });
-    env3.boot();
-    env3.fireConn("connected");
-    env3.respond("config.get", new Error("startup-get-failed"), true);   // confirmed 全未知
-    await env3.flush();
-    env3.changeOpt("autoLock", true);       // g1（响应不投递）→ state (T,F)
-    env3.changeOpt("autoAppend", true);     // g2 联动 → state (F,T); affected={autoAppend,autoLock}
-    env3.respond("config.set", { ok: false });
-    await env3.flush();
-    eq(env3.state.autoAppend, true, "③保留显示值：autoAppend 不回退");
-    eq(env3.state.autoLock, false, "③保留显示值：autoLock 不回退到操作前的 true");
-    eq(env3.rpcCount("config.get"), 2, "③confirmed 未知 → 触发校准 config.get");
-    env3.respond("config.get", new Error("calibration-failed"), true);
-    await env3.flush();
-    eq(env3.state.autoAppend, true, "③R-C7b：保留当前显示值");
-    eq(env3.state.autoLock, false, "③R-C7b：保留当前显示值");
-    eq(fbUI2(env3), RF5_ZH, "③R-F5 状态未知文案（不伪称已还原）");
+    env.click("settings-cancel");
+    eq(env.settingsOpen(), false, "Cancel 关闭");
+    eq(env.state.clearAfterRead, false, "正式状态不变");
+    eq(env.rpcCount("config.set"), 1, "Cancel 不再发 RPC");
   });
 
   // ---------------------------------------------------------------- 汇总

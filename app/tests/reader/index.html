@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
@@ -86,6 +86,32 @@
     var el = document.querySelector('[data-action="' + action + '"]');
     if (el) { el.click(); return true; }
     return false;
+  }
+  var CFG_FIELD_IDS = {
+    autoImport: "inpAutoImport", stripMarkdown: "chkStripMarkdown",
+    stripUrls: "chkStripUrls", autoLock: "chkAutoLock",
+    autoAppend: "chkAutoAppend", clearAfterRead: "chkClearAfterRead",
+    maxInputChars: "inpMaxChars", uiLang: "selUiLang"
+  };
+  async function applyCfg(fields) {
+    clickAction("settings");
+    await sleep(150);
+    for (var k in fields) {
+      if (!Object.prototype.hasOwnProperty.call(fields, k)) continue;
+      var el = document.getElementById(CFG_FIELD_IDS[k]);
+      if (!el) continue;
+      if (typeof fields[k] === "boolean") el.checked = fields[k];
+      else el.value = String(fields[k]);
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    clickAction("settings-save");
+    for (var wi = 0; wi < 30; wi++) {
+      var ov = document.getElementById("settingsOverlay");
+      if (!ov || !ov.classList.contains("open")) break;
+      await sleep(100);
+    }
+    await sleep(150);
+    try { return await ClipRPC.call("config.get"); } catch (e) { return null; }
   }
 
   // ---- 主测试序列（在用户点击“开始测试”后执行） ----
@@ -600,36 +626,24 @@
         saved: !!(cfg10b && cfg10b.maxInputChars === 20000)
       });
 
-      // ---- S11：自动导入开关（Stage 2 autoImport；Stage A 起位于主窗口三开关）：
-      //      关闭后零事件零文本变更、手动导入（按钮）仍可用、开启后恢复自动交付、
-      //      真实点击切换立即持久化（不再依赖设置弹窗保存） ----
+      // ---- S11：autoImport 统一在设置弹窗草稿中保存 ----
       var rep11 = {};
-      var before11 = String(st().text || "");   // S10 收尾文本（EDITED-OK）
-      // ① 主窗口三开关就位：autoImport 预填 true；设置弹窗不再承载该开关
+      var before11 = String(st().text || "");
+      clickAction("settings"); await sleep(200);
       var ai11 = document.getElementById("inpAutoImport");
-      var panel11 = document.getElementById("textAuto");
       var ov11 = document.getElementById("settingsOverlay");
-      rep11.mainSwitchVisible = !!(ai11 && panel11 && panel11.contains(ai11));
-      rep11.prefillOn = !!(ai11 && ai11.checked);
-      rep11.notInDialog = !!(ov11 && !ov11.querySelector("#inpAutoImport"));
-      // 真实点击切换关：click→change 时序下勾选不得被 updateView 打回旧值
-      if (ai11) ai11.click();
-      await sleep(500);
-      var cfg11 = null;
-      try { cfg11 = await ClipRPC.call("config.get"); } catch (e) { cfg11 = null; }
-      rep11.toggledOff = !!(ai11 && !ai11.checked);
-      rep11.savedOff = !!(cfg11 && cfg11.autoImport === false);
-      rep11.stateOff = st().autoImport === false;
+      rep11.inDialog = !!(ov11 && ov11.querySelector("#inpAutoImport"));
+      rep11.prefillOn = !!(ai11 && ai11.checked === true);
+      clickAction("settings-cancel"); await sleep(150);
+      var cfg11 = await applyCfg({ autoImport: false });
+      rep11.savedOff = !!(cfg11 && cfg11.autoImport === false && st().autoImport === false);
       report("autoimport-off", rep11);
 
-      // ② driver 见到标记后推送文本 A → 关闭态：1.2s 内零交付
-      //   （无 clipboard.changed 推进、文本不变——宿主侧读取计数由 driver 断言）
       var seq11a = st().lastEventSeq || 0;
       await sleep(1200);
       rep11.aNotDelivered = (String(st().text || "") === before11) &&
                             ((st().lastEventSeq || 0) === seq11a);
 
-      // ③ 点击「导入剪贴板」→ 手动路径不受开关影响，交付文本 A
       clickAction("import");
       var manOk11 = await waitFor(function () {
         return String(st().text || "").indexOf("AIA-") === 0;
@@ -637,7 +651,6 @@
       rep11.manualDelivered = manOk11;
       report("autoimport-manual", rep11);
 
-      // ④ driver 见到标记后推送文本 B（仍关闭）→ 再次零交付，文本保持 A
       var seq11b = st().lastEventSeq || 0;
       var textAfterA = String(st().text || "");
       await sleep(1200);
@@ -645,48 +658,35 @@
                             ((st().lastEventSeq || 0) === seq11b);
       report("autoimport-still-off", rep11);
 
-      // ⑤ 设置弹窗仍显示状态（读 state，不承载开关）；取消后点击主窗口开关开回 true
-      clickAction("settings");
-      await sleep(200);
-      rep11.reopenOff = !!(ai11 && !ai11.checked);
-      clickAction("settings-cancel");
-      await sleep(150);
-      if (ai11) ai11.click();
-      await sleep(500);
-      var cfg11b = null;
-      try { cfg11b = await ClipRPC.call("config.get"); } catch (e) { cfg11b = null; }
-      rep11.savedOn = !!(cfg11b && cfg11b.autoImport === true);
-      rep11.stateOn = st().autoImport === true && !!(ai11 && ai11.checked);
+      clickAction("settings"); await sleep(200);
+      rep11.reopenOff = !!(ai11 && ai11.checked === false);
+      clickAction("settings-cancel"); await sleep(150);
+      var cfg11b = await applyCfg({ autoImport: true });
+      rep11.savedOn = !!(cfg11b && cfg11b.autoImport === true && st().autoImport === true);
       report("autoimport-on", rep11);
 
-      // ⑥ driver 见到标记后推送文本 C → 开启态：自动交付（恢复现状）
       var cOk11 = await waitFor(function () {
         return String(st().text || "").indexOf("AIC-") === 0;
       }, 8000, 100);
       rep11.cDelivered = cOk11;
       report("autoimport-done", rep11);
-
       // ---- S13（Stage A）：主窗口三开关 + 文本过滤（独立持久化、入口统一、
       //      编辑框与朗读内容同步；autoImport 关闭不影响 paste/drop/手动导入）----
       var rep13 = {};
       await sleep(200);
       var ta13 = document.getElementById("requestText");
+      clickAction("settings"); await sleep(200);
       var ai13 = document.getElementById("inpAutoImport");
       var md13 = document.getElementById("chkStripMarkdown");
       var ur13 = document.getElementById("chkStripUrls");
-      var panel13 = document.getElementById("textAuto");
       var ov13 = document.getElementById("settingsOverlay");
-      rep13.panelVisible = !!(panel13 && getComputedStyle(panel13).display !== "none" &&
-                              panel13.offsetWidth > 0);
-      rep13.threeSwitches = !!(panel13 && ai13 && md13 && ur13 &&
-        panel13.contains(ai13) && panel13.contains(md13) && panel13.contains(ur13));
-      rep13.notInSettings = !!(ov13 && !ov13.querySelector("#inpAutoImport"));
+      rep13.inDialog = !!(ov13 && ov13.querySelector("#inpAutoImport") &&
+        ov13.querySelector("#chkStripMarkdown") && ov13.querySelector("#chkStripUrls"));
       rep13.defaults = !!(ai13 && ai13.checked === true &&
                           md13 && md13.checked === false &&
                           ur13 && ur13.checked === false);
-      rep13.basicNoteNoSwitch = !!(panel13 &&
-        panel13.querySelectorAll(".settings-note input").length === 0 &&
-        (panel13.querySelector(".settings-note") || {}).textContent.length > 0);
+      rep13.noMainPanel = !document.getElementById("textAuto");
+      clickAction("settings-cancel"); await sleep(150);
       var cfg13a = null;
       try { cfg13a = await ClipRPC.call("config.get"); } catch (e) { cfg13a = null; }
       rep13.cfgDefaults = !!(cfg13a && cfg13a.autoImport === true &&
@@ -720,10 +720,7 @@
       }
 
       // ① 真实点击关 autoImport → 立即持久化；关态下 paste/drop 仍可用且基础净化恒定
-      if (ai13) ai13.click();
-      await sleep(500);
-      var cfg13b = null;
-      try { cfg13b = await ClipRPC.call("config.get"); } catch (e) { cfg13b = null; }
+      var cfg13b = await applyCfg({ autoImport: false });
       var rep13off = {};
       rep13off.autoOffClicked = !!(ai13 && !ai13.checked && st().autoImport === false &&
         cfg13b && cfg13b.autoImport === false);
@@ -742,10 +739,7 @@
 
       // ② 独立持久化：先开 stripMarkdown（stripUrls 仍关），再开 stripUrls
       var rep13f = {};
-      if (md13) md13.click();
-      await sleep(400);
-      var cfg13c = null;
-      try { cfg13c = await ClipRPC.call("config.get"); } catch (e) { cfg13c = null; }
+      var cfg13c = await applyCfg({ stripMarkdown: true });
       rep13f.mdOnly = !!(md13 && md13.checked && st().stripMarkdown === true &&
         cfg13c && cfg13c.stripMarkdown === true && cfg13c.stripUrls === false &&
         cfg13c.autoImport === false);
@@ -754,10 +748,7 @@
       rep13f.mdOnlyFiltered = !!(ta13 &&
         ta13.value === "Heading bold text https://example.com/keep" &&
         st().text === "Heading bold text https://example.com/keep");
-      if (ur13) ur13.click();
-      await sleep(400);
-      var cfg13d = null;
-      try { cfg13d = await ClipRPC.call("config.get"); } catch (e) { cfg13d = null; }
+      var cfg13d = await applyCfg({ stripUrls: true });
       rep13f.both = !!(md13 && md13.checked && ur13 && ur13.checked &&
         st().stripMarkdown === true && st().stripUrls === true &&
         cfg13d && cfg13d.stripMarkdown === true && cfg13d.stripUrls === true);
@@ -789,10 +780,7 @@
       });
 
       // ④ 开回 autoImport → 自动广播交付过滤结果；编辑框/计数/朗读内容同步
-      if (ai13) ai13.click();
-      await sleep(500);
-      var cfg13e = null;
-      try { cfg13e = await ClipRPC.call("config.get"); } catch (e) { cfg13e = null; }
+      var cfg13e = await applyCfg({ autoImport: true });
       var autoOnAgain = !!(ai13 && ai13.checked && st().autoImport === true &&
                            cfg13e && cfg13e.autoImport === true);
       report("stagea-push-both-arm", {});
@@ -825,11 +813,7 @@
       });
 
       // ⑤ 归位：关闭两个过滤器并确认持久化；autoImport 保持开
-      if (md13) md13.click();
-      if (ur13) ur13.click();
-      await sleep(500);
-      var cfg13f = null;
-      try { cfg13f = await ClipRPC.call("config.get"); } catch (e) { cfg13f = null; }
+      var cfg13f = await applyCfg({ stripMarkdown: false, stripUrls: false });
       report("stagea-restore", {
         mdOff: !!(md13 && !md13.checked && st().stripMarkdown === false),
         urlsOff: !!(ur13 && !ur13.checked && st().stripUrls === false),
@@ -837,74 +821,14 @@
           cfg13f.stripUrls === false && cfg13f.autoImport === true)
       });
 
-      // ---- S13b（Stage A 复审补测）：三个开关的文字 label 点击——
-      //      checkbox 状态/state/Host 落盘一致，每次点击只产生一条单字段 config.set ----
-      var repL = {};
-      var rawCallL = ClipRPC.call;
-      var setLogL = [];
-      ClipRPC.call = function (method, params, timeoutMs) {
-        if (method === "config.set") {
-          var copyL = {};
-          if (params) for (var kkL in params) copyL[kkL] = params[kkL];
-          setLogL.push(copyL);
-        }
-        return rawCallL.call(ClipRPC, method, params, timeoutMs);
-      };
-      function labelTextClick(id) {
-        var inp = document.getElementById(id);
-        var lab = inp ? inp.closest("label") : null;
-        var span = lab ? lab.querySelector("span") : null;
-        if (span) { span.click(); return true; }
-        if (lab) { lab.click(); return true; }
-        return false;
-      }
-      function patchOnly(entry, key, value) {
-        if (!entry) return false;
-        var n = 0;
-        for (var pk in entry) n++;
-        return n === 1 && entry[key] === value;
-      }
-      async function clickLabelAndCheck(id, key, expected, others) {
-        var inp = document.getElementById(id);
-        var before = setLogL.length;
-        var clicked = labelTextClick(id);
-        await sleep(450);
-        var cfg = null;
-        try { cfg = await rawCallL.call(ClipRPC, "config.get"); } catch (e) { cfg = null; }
-        var lg = setLogL.slice(before);
-        var ok = !!(clicked && inp && inp.checked === expected &&
-          st()[key] === expected && cfg && cfg[key] === expected &&
-          lg.length === 1 && patchOnly(lg[0], key, expected));
-        for (var okk in others) {
-          if (!cfg || cfg[okk] !== others[okk]) ok = false;
-        }
-        return ok;
-      }
-      repL.mdOn = await clickLabelAndCheck("chkStripMarkdown", "stripMarkdown", true,
-        { stripUrls: false, autoImport: true });
-      repL.urlsOn = await clickLabelAndCheck("chkStripUrls", "stripUrls", true,
-        { stripMarkdown: true, autoImport: true });
-      repL.autoOff = await clickLabelAndCheck("inpAutoImport", "autoImport", false,
-        { stripMarkdown: true, stripUrls: true });
-      repL.autoOnAgain = await clickLabelAndCheck("inpAutoImport", "autoImport", true,
-        { stripMarkdown: true, stripUrls: true });
-      repL.mdOff = await clickLabelAndCheck("chkStripMarkdown", "stripMarkdown", false,
-        { stripUrls: true, autoImport: true });
-      repL.urlsOff = await clickLabelAndCheck("chkStripUrls", "stripUrls", false,
-        { stripMarkdown: false, autoImport: true });
-      ClipRPC.call = rawCallL;
-      report("stagea-label-clicks", repL);
+
 
       // ---- S13m（Stage A 复审补测）：配置合并保护——保存 maxInputChars 不
       //      覆盖两个过滤器；切换过滤器不覆盖 maxInputChars/autoImport ----
       var repM = {};
       var mdM = document.getElementById("chkStripMarkdown");
       var urM = document.getElementById("chkStripUrls");
-      if (mdM) mdM.click();
-      if (urM) urM.click();
-      await sleep(500);
-      var cfgM0 = null;
-      try { cfgM0 = await ClipRPC.call("config.get"); } catch (e) { cfgM0 = null; }
+      var cfgM0 = await applyCfg({ stripMarkdown: true, stripUrls: true });
       repM.filtersOnBase = !!(cfgM0 && cfgM0.stripMarkdown === true &&
         cfgM0.stripUrls === true && cfgM0.autoImport === true &&
         cfgM0.maxInputChars === 20000);
@@ -922,17 +846,11 @@
       repM.maxSavedKeepsFilters = !!(cfgM1 && cfgM1.maxInputChars === 21000 &&
         cfgM1.stripMarkdown === true && cfgM1.stripUrls === true &&
         cfgM1.autoImport === true && st().maxInputChars === 21000);
-      if (mdM) mdM.click();
-      await sleep(400);
-      var cfgM2 = null;
-      try { cfgM2 = await ClipRPC.call("config.get"); } catch (e) { cfgM2 = null; }
+      var cfgM2 = await applyCfg({ stripMarkdown: false });
       repM.filterChangeKeepsMax = !!(cfgM2 && cfgM2.maxInputChars === 21000 &&
         cfgM2.stripMarkdown === false && cfgM2.stripUrls === true &&
         cfgM2.autoImport === true);
-      if (urM) urM.click();
-      await sleep(400);
-      var cfgM3 = null;
-      try { cfgM3 = await ClipRPC.call("config.get"); } catch (e) { cfgM3 = null; }
+      var cfgM3 = await applyCfg({ stripUrls: false });
       repM.secondFilterKeepsMax = !!(cfgM3 && cfgM3.maxInputChars === 21000 &&
         cfgM3.stripMarkdown === false && cfgM3.stripUrls === false &&
         cfgM3.autoImport === true);
@@ -978,10 +896,7 @@
         };
         var mdL = document.getElementById("chkStripMarkdown");
         var urL = document.getElementById("chkStripUrls");
-        if (mdL) mdL.click();
-        await sleep(200);
-        if (urL) urL.click();
-        await sleep(250);
+        await applyCfg({ stripMarkdown: true, stripUrls: true });
         var rdL2 = rd();
         repLive.mdOn = !!(document.getElementById("chkStripMarkdown") &&
           document.getElementById("chkStripMarkdown").checked && st().stripMarkdown === true);
@@ -1003,9 +918,7 @@
         await sleep(150);
         var mdL2 = document.getElementById("chkStripMarkdown");
         var urL2 = document.getElementById("chkStripUrls");
-        if (mdL2) mdL2.click();
-        if (urL2) urL2.click();
-        await sleep(450);
+        await applyCfg({ stripMarkdown: false, stripUrls: false });
         var cfgL2 = null;
         try { cfgL2 = await ClipRPC.call("config.get"); } catch (e) { cfgL2 = null; }
         repLive.restored = !!(cfgL2 && cfgL2.stripMarkdown === false &&
@@ -1060,7 +973,7 @@
       var timelyEl15 = document.getElementById("chkTimely");
       // 前置归位：关闭及时语音/AutoLock（防上次中断残留）
       if (timelyEl15 && timelyEl15.checked) { timelyEl15.click(); await sleep(300); }
-      if (lockEl15 && lockEl15.checked) { lockEl15.click(); await sleep(300); }
+      if (st().autoLock) { await applyCfg({ autoLock: false }); }
 
       // 足够长的基线文本：保证 playing/paused/超长三阶段内 A 不会自然结束
       var base15 = "C15BASE-" + Date.now() + " " +
@@ -1079,9 +992,8 @@
       var speakA15 = metrics().speakCalls;
 
       // 真实点击开 AutoLock
-      if (lockEl15) lockEl15.click();
-      await sleep(350);
-      rep15.lockOn = !!(lockEl15 && lockEl15.checked === true && st().autoLock === true);
+      await applyCfg({ autoLock: true });
+      rep15.lockOn = (st().autoLock === true);
       var discard015 = st().autoLockDiscardCount || 0;
 
       // ① 朗读中推送剪贴板：必须丢弃（等待该事件序号被页面处理）
@@ -1221,7 +1133,7 @@
       report("stagec-end", rep15);
 
       // ⑤ 归位：关闭 AutoLock 与及时语音并确认持久化
-      if (lockEl15 && lockEl15.checked) lockEl15.click();
+      if (st().autoLock) await applyCfg({ autoLock: false });
       if (timelyEl15 && timelyEl15.checked) timelyEl15.click();
       await sleep(500);
       var cfg15 = null;
@@ -1231,79 +1143,44 @@
         st().timelyVoice === false);
       report("stagec-restore", rep15);
 
-      // ---- S17（Phase 1）：autoAppend / clearAfterRead 配置与 UI ----
-      //   主窗口第 5 开关 + 设置弹窗清空开关；严格默认 false；autoLock 互斥；
-      //   单字段切换立即持久化。不涉及追加队列/续读（Phase 2+）。
+      // ---- S17：autoAppend / clearAfterRead 统一设置保存 ----
       var rep17 = {};
+      clickAction("settings"); await sleep(200);
       var appendEl17 = document.getElementById("chkAutoAppend");
       var lockEl17 = document.getElementById("chkAutoLock");
       var clearEl17 = document.getElementById("chkClearAfterRead");
-      var panel17 = document.getElementById("textAuto");
       var ov17 = document.getElementById("settingsOverlay");
-      rep17.mainSwitch = !!(appendEl17 && panel17 && panel17.contains(appendEl17));
-      rep17.lockSwitch = !!(lockEl17 && panel17 && panel17.contains(lockEl17));
-      rep17.clearInDialog = !!(clearEl17 && ov17 && ov17.querySelector("#chkClearAfterRead"));
-      rep17.clearNotInPanel = !!(panel17 && !panel17.querySelector("#chkClearAfterRead"));
-      var cfg17a = null;
-      try { cfg17a = await ClipRPC.call("config.get"); } catch (e) { cfg17a = null; }
-      rep17.defaults = !!(cfg17a && cfg17a.autoAppend === false &&
-        cfg17a.clearAfterRead === false && st().autoAppend === false &&
+      rep17.inDialog = !!(ov17 && appendEl17 && lockEl17 && clearEl17 &&
+        ov17.querySelector("#chkAutoAppend") && ov17.querySelector("#chkAutoLock") &&
+        ov17.querySelector("#chkClearAfterRead"));
+      rep17.defaults = (st().autoAppend === false && st().clearAfterRead === false &&
         appendEl17 && appendEl17.checked === false);
+      clickAction("settings-cancel"); await sleep(150);
       report("phase1-layout", rep17);
 
-      // 互斥①：先开 autoLock，再开 autoAppend → autoLock 自动关闭并持久化
-      if (lockEl17 && !lockEl17.checked) { lockEl17.click(); await sleep(400); }
-      if (appendEl17 && !appendEl17.checked) { appendEl17.click(); await sleep(500); }
-      var cfg17b = null;
-      try { cfg17b = await ClipRPC.call("config.get"); } catch (e) { cfg17b = null; }
-      rep17.appendOn = !!(cfg17b && cfg17b.autoAppend === true && cfg17b.autoLock === false);
-      rep17.appendUi = !!(appendEl17 && appendEl17.checked === true &&
-        lockEl17 && lockEl17.checked === false && st().autoLock === false);
-      report("phase1-append-on", rep17);
-
-      // 互斥②：再开 autoLock → autoAppend 自动关闭并持久化
-      if (lockEl17 && !lockEl17.checked) { lockEl17.click(); await sleep(500); }
-      var cfg17c = null;
-      try { cfg17c = await ClipRPC.call("config.get"); } catch (e) { cfg17c = null; }
-      rep17.lockOn = !!(cfg17c && cfg17c.autoLock === true && cfg17c.autoAppend === false);
-      rep17.lockUi = !!(appendEl17 && appendEl17.checked === false &&
-        lockEl17 && lockEl17.checked === true && st().autoAppend === false);
+      var cfg17b = await applyCfg({ autoLock: true });
+      rep17.lockOn = !!(cfg17b && cfg17b.autoLock === true && cfg17b.autoAppend === false &&
+        st().autoLock === true && st().autoAppend === false);
+      rep17.lockUi = (st().autoLock === true && st().autoAppend === false);
       report("phase1-lock-on", rep17);
 
-      // 设置弹窗：clearAfterRead 独立持久化（不触发骨架重建）
-      clickAction("settings");
-      await sleep(200);
-      var clearEl17b = document.getElementById("chkClearAfterRead");
-      var inDialog17 = !!(ov17 && ov17.classList.contains("open") &&
-        ov17.querySelector("#chkClearAfterRead"));
-      if (clearEl17b && !clearEl17b.checked) { clearEl17b.click(); await sleep(250); }
-      clickAction("settings-save");
-      await sleep(500);
-      var cfg17d = null;
-      try { cfg17d = await ClipRPC.call("config.get"); } catch (e) { cfg17d = null; }
+      var cfg17c = await applyCfg({ autoAppend: true });
+      rep17.appendOn = !!(cfg17c && cfg17c.autoAppend === true && cfg17c.autoLock === false &&
+        st().autoAppend === true && st().autoLock === false);
+      rep17.appendUi = (st().autoAppend === true && st().autoLock === false);
+      report("phase1-append-on", rep17);
+
+      var cfg17d = await applyCfg({ clearAfterRead: true });
       rep17.clearSaved = !!(cfg17d && cfg17d.clearAfterRead === true &&
-        st().clearAfterRead === true && inDialog17);
+        st().clearAfterRead === true);
       report("phase1-clear", rep17);
 
-      // 归位：三开关全部关闭并确认持久化
-      var appendEl17c = document.getElementById("chkAutoAppend");
-      var lockEl17c = document.getElementById("chkAutoLock");
-      if (appendEl17c && appendEl17c.checked) { appendEl17c.click(); await sleep(300); }
-      if (lockEl17c && lockEl17c.checked) { lockEl17c.click(); await sleep(300); }
-      clickAction("settings");
-      await sleep(200);
-      var clearEl17c = document.getElementById("chkClearAfterRead");
-      if (clearEl17c && clearEl17c.checked) { clearEl17c.click(); await sleep(250); }
-      clickAction("settings-save");
-      await sleep(500);
-      var cfg17e = null;
-      try { cfg17e = await ClipRPC.call("config.get"); } catch (e) { cfg17e = null; }
+      var cfg17e = await applyCfg({ autoAppend: false, autoLock: false, clearAfterRead: false });
       rep17.restored = !!(cfg17e && cfg17e.autoAppend === false &&
         cfg17e.autoLock === false && cfg17e.clearAfterRead === false &&
         st().autoAppend === false && st().autoLock === false &&
         st().clearAfterRead === false);
       report("phase1-restore", rep17);
-
       // ---- S18（Phase 5）：AutoAppend 集成（不改变产品代码；driver 推送 B/C/D/E/F）----
       //   覆盖：A→B→C FIFO、B acquire 在途 Stop/Clear/手动 Play、clearAfterRead。
       var rep18 = {};
@@ -1354,14 +1231,7 @@
       try {
         clickAction("stop"); await sleep(200);
         clickAction("clear"); await sleep(200);
-        var a18 = document.getElementById("chkAutoAppend");
-        var l18 = document.getElementById("chkAutoLock");
-        if (l18 && l18.checked) { l18.click(); await sleep(200); }
-        if (a18 && !a18.checked) { a18.click(); await sleep(250); }
-        clickAction("settings"); await sleep(150);
-        var c18 = document.getElementById("chkClearAfterRead");
-        if (c18 && c18.checked) { c18.click(); await sleep(200); }
-        clickAction("settings-save"); await sleep(400);
+        await applyCfg({ autoLock: false, autoAppend: true, clearAfterRead: false });
 
         // ① A → B → C FIFO
         var aText = "S18A-" + Date.now() + " alpha one!";
@@ -1458,11 +1328,7 @@
         // ⑤ clearAfterRead：natural-end + 队列空 + 未编辑 → 清空
         clickAction("stop"); await sleep(200);
         clickAction("clear"); await sleep(200);
-        if (a18 && a18.checked) { a18.click(); await sleep(200); }
-        clickAction("settings"); await sleep(150);
-        var c18b = document.getElementById("chkClearAfterRead");
-        if (c18b && !c18b.checked) { c18b.click(); await sleep(250); }
-        clickAction("settings-save"); await sleep(500);
+        await applyCfg({ autoAppend: false, clearAfterRead: true });
         var gText = "S18G-" + Date.now() + " clear after read one!";
         firePaste13(gText);
         clickAction("play");
@@ -1477,11 +1343,7 @@
         // 归位
         clickAction("stop"); await sleep(200);
         clickAction("clear"); await sleep(200);
-        if (a18 && a18.checked) { a18.click(); await sleep(200); }
-        clickAction("settings"); await sleep(150);
-        var c18c = document.getElementById("chkClearAfterRead");
-        if (c18c && c18c.checked) { c18c.click(); await sleep(250); }
-        clickAction("settings-save"); await sleep(500);
+        await applyCfg({ autoAppend: false, clearAfterRead: false });
         rep18.restored = st().autoAppend === false && st().clearAfterRead === false &&
           st().readingSession === null && st().text === "";
         report("s18-restore", rep18);
@@ -1499,167 +1361,79 @@
         report("s18-hold-cleanup", rep18);
       }
 
-      // ---- S19（UI-2B 断言先行）：设置事务提交状态机（设计
-      //      docs/STAGE-2-UI-SETTINGS-TRANSACTION-*.md v3 冻结稿）----
-      //   S19-1 主窗口开关失败路径：注入 config.set 失败 → state 回滚 + 反馈行 R-F1（双语按 uiLang）
-      //   S19-2 事务互斥：打开设置弹窗 → 5 个 data-textopt 开关 disabled；关闭后恢复可点
-      //   S19-3 语言事务：改 draft 不改 state/不重建骨架 → Save 整页切换 + 落盘 → Cancel 不回退
-      //   S19-4 双入口共存：标题旁按钮立即生效落盘；事务打开期间按钮不可用
-      //   S19-5 并发提交记账：快速连点 → 每次恰 1 条单字段 config.set，最终 state/config.get/checkbox 一致
-      var rawCall19 = ClipRPC.call;
-      try {
-        // 注入器：仅 S19-1 失败场景生效，用完即还原（ClipRPC.call 委托原实现）
-        var failSet19 = false;
-        ClipRPC.call = function (m, p) {
-          if (m === "config.set" && failSet19)
-            return Promise.reject({ code: -32099, message: "injected config.set failure" });
-          return rawCall19.apply(this, arguments);
-        };
+      // ---- S19：统一设置保存 / Cancel / 失败保留 / 语言入口 ----
+      var rep19 = {};
+      await applyCfg({ autoImport: false, stripMarkdown: true, autoLock: true,
+                       autoAppend: false, clearAfterRead: false, maxInputChars: 21000 });
+      var cfg19 = null;
+      try { cfg19 = await ClipRPC.call("config.get"); } catch (e) { cfg19 = null; }
+      rep19.saved = !!(cfg19 && cfg19.autoImport === false && cfg19.stripMarkdown === true &&
+        cfg19.autoLock === true && cfg19.autoAppend === false &&
+        cfg19.clearAfterRead === false && cfg19.maxInputChars === 21000 &&
+        st().autoImport === false && st().stripMarkdown === true &&
+        st().autoLock === true && st().autoAppend === false);
+      clickAction("settings"); await sleep(200);
+      rep19.dialogLoaded = !!(document.getElementById("inpAutoImport") &&
+        document.getElementById("inpAutoImport").checked === false &&
+        document.getElementById("chkStripMarkdown").checked === true &&
+        document.getElementById("chkAutoLock").checked === true &&
+        document.getElementById("inpMaxChars").value === "21000");
+      clickAction("settings-cancel"); await sleep(150);
+      report("s19-config", rep19);
 
-        // ---- S19-1 主窗口开关失败路径 ----
-        var rep191 = {};
-        var url191 = document.getElementById("chkStripUrls");
-        if (st().stripUrls) { url191.click(); await sleep(500); }   // 归位 off
-        rep191.baselineOff = st().stripUrls === false;
-        failSet19 = true;
-        url191.click();                                             // 乐观 true → 注入失败
-        await sleep(500);
-        failSet19 = false;
-        var fb191 = uiText("importFeedback");
-        rep191.rolledBack = st().stripUrls === false;                // 失败回滚到 confirmed
-        rep191.uiRolledBack = url191.checked === false;
-        rep191.fbZh = fb191.indexOf("保存失败") >= 0;
-        rep191.fbEn = fb191.indexOf("Save failed") >= 0;
-        rep191.fbShown = rep191.fbZh || rep191.fbEn;                 // R-F1 双语按 uiLang
-        report("s19-1", rep191);
+      var rep19c = {};
+      var cfg19c0 = null;
+      try { cfg19c0 = await ClipRPC.call("config.get"); } catch (e) { cfg19c0 = null; }
+      clickAction("settings"); await sleep(200);
+      var ai19 = document.getElementById("inpAutoImport");
+      ai19.checked = true;
+      ai19.dispatchEvent(new Event("change", { bubbles: true }));
+      clickAction("settings-cancel"); await sleep(200);
+      var cfg19c1 = null;
+      try { cfg19c1 = await ClipRPC.call("config.get"); } catch (e) { cfg19c1 = null; }
+      rep19c.kept = !!(cfg19c0 && cfg19c1 &&
+        cfg19c0.autoImport === cfg19c1.autoImport && st().autoImport === false);
+      report("s19-cancel", rep19c);
 
-        // ---- S19-2 事务互斥（R-I1/R-I5）----
-        var rep192 = {};
-        var sw192 = ["inpAutoImport", "chkStripMarkdown", "chkStripUrls",
-                     "chkAutoLock", "chkAutoAppend"];
-        clickAction("settings"); await sleep(250);
-        rep192.open = document.getElementById("settingsOverlay").classList.contains("open");
-        rep192.disabledAll = sw192.every(function (id) {
-          var el = document.getElementById(id);
-          return !!(el && el.disabled);
-        });
-        clickAction("settings-cancel"); await sleep(250);
-        rep192.closed = !document.getElementById("settingsOverlay").classList.contains("open");
-        rep192.enabledAll = sw192.every(function (id) {
-          var el = document.getElementById(id);
-          return !!(el && !el.disabled);
-        });
-        report("s19-2", rep192);
+      var rep19f = {};
+      var raw19f = ClipRPC.call;
+      var fail19 = true;
+      ClipRPC.call = function (m, p) {
+        if (m === "config.set" && fail19)
+          return Promise.reject({ code: -32099, message: "injected config.set failure" });
+        return raw19f.apply(this, arguments);
+      };
+      clickAction("settings"); await sleep(200);
+      var cl19 = document.getElementById("chkClearAfterRead");
+      cl19.checked = true;
+      cl19.dispatchEvent(new Event("change", { bubbles: true }));
+      clickAction("settings-save"); await sleep(700);
+      fail19 = false;
+      ClipRPC.call = raw19f;
+      rep19f.dialogOpen = document.getElementById("settingsOverlay").classList.contains("open");
+      rep19f.stateUnchanged = st().clearAfterRead === false;
+      rep19f.errorShown = uiText("settingsErr").length > 0;
+      rep19f.draftKept = document.getElementById("chkClearAfterRead").checked === true;
+      clickAction("settings-cancel"); await sleep(200);
+      report("s19-fail", rep19f);
 
-        // ---- S19-3 语言事务（L2/L3/L4）----
-        // 语言控件契约：settings 弹窗内 [data-setting="uiLang"]，value = "zh"|"en"
-        //（select 或 radio 皆可；change 委托读 t.value → configToUiLang）
-        function setLangDraft19(v) {
-          var ctls = document.querySelectorAll('[data-setting="uiLang"]');
-          if (!ctls.length) return false;
-          var target = null, i;
-          for (i = 0; i < ctls.length; i++) {
-            if (ctls[i].type === "radio") {
-              if (ctls[i].value === v) { target = ctls[i]; break; }
-            } else if (!target) target = ctls[i];
-          }
-          if (!target) target = ctls[0];
-          if (target.type === "radio") target.checked = true;
-          else target.value = v;
-          target.dispatchEvent(new Event("change", { bubbles: true }));
-          return true;
-        }
-        var rep193 = {};
-        var lang1930 = st().uiLang;
-        var other193 = lang1930 === "en" ? "zh" : "en";
-        // 快照基准取「弹窗已打开后」：只比较改 draft 前后的 DOM，
-        // 避免把打开设置弹窗本身引起的 DOM 变化误判为 draft 变化
-        clickAction("settings"); await sleep(250);
-        var html1930 = document.getElementById("app").innerHTML;
-        rep193.ctlFound = setLangDraft19(other193);
-        await sleep(200);
-        rep193.stateUnchanged = st().uiLang === lang1930;
-        rep193.skeletonKept = document.getElementById("app").innerHTML === html1930;
-        rep193.dialogOpen = document.getElementById("settingsOverlay").classList.contains("open");
-        clickAction("settings-save"); await sleep(800);
-        rep193.langSwitched = st().uiLang === other193 && st().uiLangBuilt === other193;
-        rep193.skeletonRebuilt = document.getElementById("app").innerHTML !== html1930;
-        var cfg193 = null;
-        try { cfg193 = await ClipRPC.call("config.get"); } catch (e) { cfg193 = null; }
-        rep193.persisted = !!cfg193 && ((other193 === "en" && cfg193.uiLang === "en") ||
-          (other193 !== "en" && String(cfg193.uiLang || "").indexOf("zh") === 0));
-        // Cancel：丢 draft，不回退已生效语言
-        clickAction("settings"); await sleep(250);
-        setLangDraft19(lang1930); await sleep(150);
-        clickAction("settings-cancel"); await sleep(400);
-        rep193.cancelKeeps = st().uiLang === other193;
-        // 归位：Save 回原语言（后续场景保持既有语言环境）
-        clickAction("settings"); await sleep(250);
-        setLangDraft19(lang1930); await sleep(150);
-        clickAction("settings-save"); await sleep(800);
-        rep193.restored = st().uiLang === lang1930;
-        report("s19-3", rep193);
+      var rep19l = {};
+      var sets19 = [];
+      ClipRPC.call = function (m, p) {
+        if (m === "config.set") sets19.push(p);
+        return raw19f.apply(this, arguments);
+      };
+      clickAction("uilang"); await sleep(300);
+      rep19l.opened = document.getElementById("settingsOverlay").classList.contains("open");
+      rep19l.noDirectSave = sets19.length === 0;
+      clickAction("settings-cancel"); await sleep(150);
+      ClipRPC.call = raw19f;
+      report("s19-lang", rep19l);
 
-        // ---- S19-4 双入口共存（L1/L4）----
-        var rep194 = {};
-        var lang1940 = st().uiLang;
-        var sets194 = [];
-        ClipRPC.call = function (m, p) {
-          if (m === "config.set") sets194.push(p);
-          return rawCall19.apply(this, arguments);
-        };
-        clickAction("uilang"); await sleep(700);
-        rep194.clicked = st().uiLang !== lang1940;
-        rep194.built = st().uiLangBuilt === st().uiLang;
-        rep194.oneSingleSet = sets194.length === 1 &&
-          Object.keys(sets194[0] || {}).length === 1 &&
-          typeof sets194[0].uiLang === "string";
-        var cfg194 = null;
-        try { cfg194 = await ClipRPC.call("config.get"); } catch (e) { cfg194 = null; }
-        rep194.persisted = !!cfg194 && ((st().uiLang === "en" && cfg194.uiLang === "en") ||
-          (st().uiLang === "zh" && String(cfg194.uiLang || "").indexOf("zh") === 0));
-        // 事务打开期间标题旁按钮不可用
-        clickAction("settings"); await sleep(250);
-        var lang194m = st().uiLang;
-        var sets194m = sets194.length;
-        clickAction("uilang"); await sleep(500);
-        rep194.guarded = st().uiLang === lang194m && st().uiLangBuilt === lang194m;
-        rep194.noSetWhileOpen = sets194.length === sets194m;
-        clickAction("settings-cancel"); await sleep(300);
-        ClipRPC.call = rawCall19;
-        if (st().uiLang !== lang1940) { clickAction("uilang"); await sleep(700); }
-        rep194.restored = st().uiLang === lang1940;
-        report("s19-4", rep194);
-
-        // ---- S19-5 并发提交记账（R-C2 每次点击恰 1 条单字段 + 最终三方一致）----
-        var rep195 = {};
-        var md195 = document.getElementById("chkStripMarkdown");
-        if (st().stripMarkdown) { md195.click(); await sleep(600); }   // 归位 off
-        rep195.baselineOff = st().stripMarkdown === false;
-        var sets195 = [];
-        ClipRPC.call = function (m, p) {
-          if (m === "config.set") sets195.push(p);
-          return rawCall19.apply(this, arguments);
-        };
-        md195.click(); md195.click(); md195.click();                   // 快速连点 3 次（on→off→on）
-        await sleep(1500);                                             // 全部在途响应按序结算
-        ClipRPC.call = rawCall19;
-        rep195.setCount = sets195.length;
-        rep195.eachSingle = sets195.length === 3 && sets195.every(function (p) {
-          return !!p && Object.keys(p).length === 1 && typeof p.stripMarkdown === "boolean";
-        });
-        var cfg195 = null;
-        try { cfg195 = await ClipRPC.call("config.get"); } catch (e) { cfg195 = null; }
-        rep195.stateMatchesCfg = !!cfg195 && cfg195.stripMarkdown === st().stripMarkdown;
-        rep195.uiMatches = md195.checked === st().stripMarkdown;
-        // 归位：关掉 stripMarkdown（保持后续/复跑环境一致）
-        if (st().stripMarkdown) { md195.click(); await sleep(700); }
-        rep195.restoredOff = st().stripMarkdown === false;
-        report("s19-5", rep195);
-      } finally {
-        ClipRPC.call = rawCall19;   // 无论何种异常都还原 RPC 注入
-      }
-
+      // 归位：恢复统一设置默认值
+      await applyCfg({ autoImport: true, stripMarkdown: false, stripUrls: false,
+                       autoLock: false, autoAppend: false, clearAfterRead: false,
+                       maxInputChars: 20000 });
       // ---- 完成 ----
       clickAction("stop");
       await sleep(300);

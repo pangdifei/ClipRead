@@ -416,13 +416,6 @@ function Check($name, $ok, $detail) {
 $ev = Get-Ev "boot-ready"
 Check "boot: page ready (ws connected + reader)" ($ev -and $ev.connected -eq $true -and $ev.hasReader -eq $true) ($ev | ConvertTo-Json -Compress)
 
-$ev = Get-Ev "stagea-config-race"
-Check "S13 race: stale config.get cannot roll back a switch clicked before it resolved" `
-  ($ev -and $ev.held -eq $true -and $ev.staleFalse -eq $true -and `
-   $ev.clickedBefore -eq $true -and $ev.hostSavedBefore -eq $true -and `
-   $ev.loaded -eq $true -and $ev.stateKept -eq $true -and $ev.uiKept -eq $true -and `
-   $ev.hostKept -eq $true -and $ev.restoredOff -eq $true) `
-  ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "no-autoplay-baseline"
 Check "no autoplay: zero speak before first click" ($ev -and [int]$ev.speakCalls -eq 0) ($ev | ConvertTo-Json -Compress)
@@ -526,10 +519,9 @@ Check "S10 restore 20,000: status normal, reading enabled, persisted" `
 
 # ---- S11: auto-import gate (Stage 2 autoImport; Stage A moved to main window) ----
 $ev = Get-Ev "autoimport-off"
-Check "S11 off: main switch prefill on, toggled off, persisted, no dialog switch" `
-  ($ev -and $ev.mainSwitchVisible -eq $true -and $ev.prefillOn -eq $true -and `
-   $ev.notInDialog -eq $true -and $ev.toggledOff -eq $true -and `
-   $ev.savedOff -eq $true -and $ev.stateOff -eq $true) ($ev | ConvertTo-Json -Compress)
+Check "S11 off: settings dialog prefill on, saved off, state false" `
+  ($ev -and $ev.inDialog -eq $true -and $ev.prefillOn -eq $true -and `
+   $ev.savedOff -eq $true) ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "autoimport-manual"
 Check "S11 off: push A not delivered; manual import button delivers A" `
@@ -541,8 +533,8 @@ Check "S11 off: push B not delivered, text stays A" `
   ($ev -and $ev.bNotDelivered -eq $true) ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "autoimport-on"
-Check "S11 on: reopen shows off, toggled on, persisted, state on" `
-  ($ev -and $ev.reopenOff -eq $true -and $ev.savedOn -eq $true -and $ev.stateOn -eq $true) `
+Check "S11 on: reopen shows off, saved on, state on" `
+  ($ev -and $ev.reopenOff -eq $true -and $ev.savedOn -eq $true) `
   ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "autoimport-done"
@@ -551,10 +543,9 @@ Check "S11 on: push C auto-delivered" `
 
 # ---- S13: Stage A main-window text-processing switches + filters ----
 $ev = Get-Ev "stagea-layout"
-Check "S13 layout: 3 switches in main window, filters default off, basic-clean note has no switch" `
-  ($ev -and $ev.panelVisible -eq $true -and $ev.threeSwitches -eq $true -and `
-   $ev.notInSettings -eq $true -and $ev.defaults -eq $true -and `
-   $ev.basicNoteNoSwitch -eq $true -and $ev.cfgDefaults -eq $true) `
+Check "S13 layout: 3 filter switches in settings dialog; main panel removed; defaults off" `
+  ($ev -and $ev.inDialog -eq $true -and $ev.defaults -eq $true -and `
+   $ev.noMainPanel -eq $true -and $ev.cfgDefaults -eq $true) `
   ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "stagea-off-paste-drop"
@@ -587,12 +578,6 @@ Check "S13 restore: filters toggled off and persisted; autoImport remains on" `
   ($ev -and $ev.mdOff -eq $true -and $ev.urlsOff -eq $true -and $ev.persisted -eq $true) `
   ($ev | ConvertTo-Json -Compress)
 
-$ev = Get-Ev "stagea-label-clicks"
-Check "S13 label clicks: all 3 labels toggle state/UI/Host with one single-field save each" `
-  ($ev -and $ev.mdOn -eq $true -and $ev.urlsOn -eq $true -and `
-   $ev.autoOff -eq $true -and $ev.autoOnAgain -eq $true -and `
-   $ev.mdOff -eq $true -and $ev.urlsOff -eq $true) `
-  ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "stagea-merge"
 Check "S13 config merge: saving maxInputChars keeps filters; toggling filters keeps maxInputChars" `
@@ -663,10 +648,8 @@ Check "S15 restore: AutoLock and timely voice off and persisted" `
 
 # ---- S17 (Phase 1): autoAppend / clearAfterRead config + UI ----
 $ev = Get-Ev "phase1-layout"
-Check "S17 layout: autoAppend main switch, clearAfterRead in dialog, defaults off" `
-  ($ev -and $ev.mainSwitch -eq $true -and $ev.lockSwitch -eq $true -and `
-   $ev.clearInDialog -eq $true -and $ev.clearNotInPanel -eq $true -and `
-   $ev.defaults -eq $true) `
+Check "S17 layout: autoAppend/autoLock/clearAfterRead in settings dialog, defaults off" `
+  ($ev -and $ev.inDialog -eq $true -and $ev.defaults -eq $true) `
   ($ev | ConvertTo-Json -Compress)
 
 $ev = Get-Ev "phase1-append-on"
@@ -735,41 +718,26 @@ Check "S18 hold cleanup: no unresolved acquire stub left behind" `
   ($ev -and $ev.holdCleanupOk -eq $true -and $ev.holdEntered -eq $true) `
   ($ev | ConvertTo-Json -Compress)
 
-# ---- S19 (UI-2B/UI-2C): settings transaction state machine ----
-$ev = Get-Ev "s19-1"
-Check "S19-1 main switch failure: rollback + R-F1 feedback shown (zh or en)" `
-  ($ev -and $ev.baselineOff -eq $true -and $ev.rolledBack -eq $true -and `
-   $ev.uiRolledBack -eq $true -and $ev.fbShown -eq $true) `
+# ---- S19: unified settings save / cancel / failure / language entry ----
+$ev = Get-Ev "s19-config"
+Check "S19 config: eight-field Save persists and settings reload matches" `
+  ($ev -and $ev.saved -eq $true -and $ev.dialogLoaded -eq $true) `
   ($ev | ConvertTo-Json -Compress)
 
-$ev = Get-Ev "s19-2"
-Check "S19-2 settings mutex: five switches disabled while open, enabled after close" `
-  ($ev -and $ev.open -eq $true -and $ev.disabledAll -eq $true -and `
-   $ev.closed -eq $true -and $ev.enabledAll -eq $true) `
+$ev = Get-Ev "s19-cancel"
+Check "S19 cancel: draft change discarded; saved config unchanged" `
+  ($ev -and $ev.kept -eq $true) ($ev | ConvertTo-Json -Compress)
+
+$ev = Get-Ev "s19-fail"
+Check "S19 save failure: dialog/draft retained, state unchanged, error shown" `
+  ($ev -and $ev.dialogOpen -eq $true -and $ev.stateUnchanged -eq $true -and `
+   $ev.errorShown -eq $true -and $ev.draftKept -eq $true) `
   ($ev | ConvertTo-Json -Compress)
 
-$ev = Get-Ev "s19-3"
-Check "S19-3 language transaction: draft only -> Save switches/persists -> Cancel keeps" `
-  ($ev -and $ev.ctlFound -eq $true -and $ev.stateUnchanged -eq $true -and `
-   $ev.skeletonKept -eq $true -and $ev.dialogOpen -eq $true -and `
-   $ev.langSwitched -eq $true -and $ev.skeletonRebuilt -eq $true -and `
-   $ev.persisted -eq $true -and $ev.cancelKeeps -eq $true -and $ev.restored -eq $true) `
+$ev = Get-Ev "s19-lang"
+Check "S19 language entry: header button opens settings without direct config.set" `
+  ($ev -and $ev.opened -eq $true -and $ev.noDirectSave -eq $true) `
   ($ev | ConvertTo-Json -Compress)
-
-$ev = Get-Ev "s19-4"
-Check "S19-4 dual language entry: header button persists, blocked while dialog open" `
-  ($ev -and $ev.clicked -eq $true -and $ev.built -eq $true -and `
-   $ev.oneSingleSet -eq $true -and $ev.persisted -eq $true -and `
-   $ev.guarded -eq $true -and $ev.noSetWhileOpen -eq $true -and $ev.restored -eq $true) `
-  ($ev | ConvertTo-Json -Compress)
-
-$ev = Get-Ev "s19-5"
-Check "S19-5 rapid clicks: exactly 3 single-field sets, state/config/UI consistent" `
-  ($ev -and $ev.baselineOff -eq $true -and [int]$ev.setCount -eq 3 -and `
-   $ev.eachSingle -eq $true -and $ev.stateMatchesCfg -eq $true -and `
-   $ev.uiMatches -eq $true -and $ev.restoredOff -eq $true) `
-  ($ev | ConvertTo-Json -Compress)
-
 # Host-side privacy evidence (design 2.1.1): CLIP_READ counters from host.log.
 $finalAuto = Get-ClipReadN "auto"
 $finalMan  = Get-ClipReadN "manual"
