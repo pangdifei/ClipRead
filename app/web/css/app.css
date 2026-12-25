@@ -468,3 +468,23 @@ h3 {
 .settings-btn:hover { background: #3d7cf5; }
 .settings-btn.secondary { background: #3a3a42; }
 .settings-btn.secondary:hover { background: #47474f; }
+
+/* 二次启动非模态轻提示（页面内 Toast；不阻塞、不抢焦点） */
+.toast-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%) translateY(12px);
+  max-width: 80vw;
+  padding: 9px 16px;
+  background: #1f2430;
+  color: #e8e8ea;
+  border: 1px solid #3a4356;
+  border-radius: 8px;
+  font-size: 13px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s ease, transform .18s ease;
+  z-index: 60;
+}
+.toast-bar.show { opacity: 1; transform: translateX(-50%) translateY(0); }

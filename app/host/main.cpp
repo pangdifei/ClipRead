@@ -10,10 +10,14 @@
 #include "config.hpp"
 #include "clipboard.hpp"
 #include "edge.hpp"
+#include "window.hpp"
+#include "cleanup.hpp"
 #include "minjson.hpp"
 
 #include <winsock2.h>
 #include <windows.h>
+#include <winternl.h>
+#include <sddl.h>
 #include <tlhelp32.h>
 
 #include <string>
@@ -372,12 +376,348 @@ static void waitConsoleBeforeExit() {
     }
 }
 
+// ============================================================================
+// 单实例原子所有权 / 命名管道交接 / SI-6 异常恢复
+// ============================================================================
+static HANDLE g_ownerMutex = nullptr;
+static std::wstring g_pipeName;
+static volatile LONG g_actStop = 0;
+
+static std::wstring lowerW(std::wstring s) {
+    for (auto& c : s) c = static_cast<wchar_t>(towlower(c));
+    return s;
+}
+
+static std::wstring dedicatedProfileW() {
+    wchar_t buf[MAX_PATH] = L"";
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
+    std::wstring base = (n > 0 && n < MAX_PATH) ? std::wstring(buf) : L"";
+    if (base.empty()) {
+        n = GetEnvironmentVariableW(L"APPDATA", buf, MAX_PATH);
+        base = (n > 0 && n < MAX_PATH) ? std::wstring(buf) : L"";
+    }
+    if (base.empty()) return L"";
+    return base + L"\\ClipRead\\EdgeProfile";
+}
+
+static std::wstring pipeNameForSession() {
+    DWORD sid = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &sid);
+    wchar_t b[128];
+    _snwprintf_s(b, _countof(b), _TRUNCATE, L"\\\\.\\pipe\\ClipRead_Activate_%lu", sid);
+    return b;
+}
+
+// ---- 命令行读取（ProcessCommandLineInformation = 60）----
+typedef NTSTATUS(NTAPI* NtQipFn)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+
+static bool procCmdline(HANDLE h, std::wstring& out) {
+    static NtQipFn fn = []() -> NtQipFn {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        return ntdll ? reinterpret_cast<NtQipFn>(
+                   GetProcAddress(ntdll, "NtQueryInformationProcess")) : nullptr;
+    }();
+    if (!fn) return false;
+    ULONG need = 0;
+    fn(h, 60, nullptr, 0, &need);
+    if (need == 0) return false;
+    std::vector<unsigned char> buf(need + 32);
+    if (fn(h, 60, buf.data(), static_cast<ULONG>(buf.size()), &need) < 0) return false;
+    auto* us = reinterpret_cast<UNICODE_STRING*>(buf.data());
+    if (!us->Buffer || us->Length == 0) return false;
+    out.assign(us->Buffer, us->Length / sizeof(wchar_t));
+    return true;
+}
+
+struct LiveEdge {
+    DWORD    pid = 0;
+    FILETIME create{};
+    std::wstring exe;
+    std::wstring cmd;
+    HANDLE   h = nullptr;
+};
+
+// 命令行指向专用 UDD 的存活 msedge 进程（含子进程；用于残留恢复）
+static std::vector<LiveEdge> findResidualEdge(const std::wstring& udd) {
+    std::vector<LiveEdge> out;
+    const std::wstring uddLow = lowerW(udd);
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return out;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (_wcsicmp(pe.szExeFile, L"msedge.exe") != 0) continue;
+            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE,
+                                   pe.th32ProcessID);
+            if (!h) continue;
+            LiveEdge le;
+            le.pid = pe.th32ProcessID;
+            le.h = h;
+            FILETIME c{}, e{}, k{}, u{};
+            if (!GetProcessTimes(h, &c, &e, &k, &u)) { CloseHandle(h); continue; }
+            le.create = c;
+            wchar_t path[MAX_PATH] = L"";
+            DWORD sz = MAX_PATH;
+            if (!QueryFullProcessImageNameW(h, 0, path, &sz)) { CloseHandle(h); continue; }
+            le.exe = path;
+            if (!procCmdline(h, le.cmd) || le.cmd.empty()) { CloseHandle(h); continue; }
+            if (lowerW(le.cmd).find(uddLow) == std::wstring::npos) { CloseHandle(h); continue; }
+            out.push_back(le);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return out;
+}
+
+static bool procAliveSameIdentity(HANDLE h, const FILETIME& create) {
+    if (!h) return false;
+    DWORD code = 0;
+    if (!GetExitCodeProcess(h, &code) || code != STILL_ACTIVE) return false;
+    FILETIME c{}, e{}, k{}, u{};
+    return GetProcessTimes(h, &c, &e, &k, &u) && CompareFileTime(&c, &create) == 0;
+}
+
+// SI-6：所有权取得为 abandoned 时的有界恢复（T = 10,000ms 墙钟上限）
+static bool residualRecovery(double& elapsedMsOut, std::string& why) {
+    LARGE_INTEGER freq{}, start{};
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+    auto nowMs = [&]() -> double {
+        LARGE_INTEGER c{};
+        QueryPerformanceCounter(&c);
+        return static_cast<double>(c.QuadPart - start.QuadPart) * 1000.0 /
+               static_cast<double>(freq.QuadPart);
+    };
+    const double kBudgetMs = 10000.0;
+    const DWORD  kGracefulMs = 2000;
+
+    std::wstring udd = dedicatedProfileW();
+    if (udd.empty()) { why = "udd-unresolved"; elapsedMsOut = nowMs(); return false; }
+
+    std::wstring epath;
+    { std::wstring e; epath = edgeFindPath(e); }
+    if (epath.empty()) { why = "edge-not-found"; elapsedMsOut = nowMs(); return false; }
+
+    std::vector<LiveEdge> live = findResidualEdge(udd);
+    // 主进程判定：Chromium 子进程命令行含 --type=；浏览器主进程不含
+    std::vector<LiveEdge*> mains, others;
+    for (auto& le : live)
+        (le.cmd.find(L"--type=") == std::wstring::npos ? mains : others).push_back(&le);
+
+    if (live.empty()) {
+        serverLog("graceful_skipped reason=no_live_owner");
+        serverLog("force_skipped reason=no_live_owner");
+    } else if (mains.empty()) {
+        // 只有子进程、无主进程：归属链不完整 → fail-closed（不处置）
+        for (auto& le : live) if (le.h) CloseHandle(le.h);
+        why = "identity-incomplete-no-main";
+        elapsedMsOut = nowMs();
+        return false;
+    } else {
+        // 身份确认（四元组：PID / CreateTime / ExePath / Cmdline）
+        for (auto& le : live) {
+            if (!procAliveSameIdentity(le.h, le.create) ||
+                _wcsicmp(le.exe.c_str(), epath.c_str()) != 0) {
+                for (auto& x : live) if (x.h) CloseHandle(x.h);
+                why = "identity-unverified";
+                elapsedMsOut = nowMs();
+                return false;
+            }
+            serverLog("residual_identity pid=" + std::to_string(le.pid) +
+                      " create=" + std::to_string(le.create.dwHighDateTime) + ":" +
+                      std::to_string(le.create.dwLowDateTime) +
+                      " role=" + (le.cmd.find(L"--type=") == std::wstring::npos ? "main"
+                                                                               : "child"));
+        }
+
+        // B1/B2：仅向已确认主进程发送优雅退出请求 → 等待至多 2000ms
+        for (LiveEdge* le : mains) {
+            for (unsigned long long hw : windowListForProcess(le->pid))
+                PostMessageW(reinterpret_cast<HWND>(hw), WM_CLOSE, 0, 0);
+        }
+        bool gone = false;
+        for (DWORD waited = 0; waited < kGracefulMs; waited += 50) {
+            gone = true;
+            for (LiveEdge* le : mains)
+                if (procAliveSameIdentity(le->h, le->create)) { gone = false; break; }
+            if (gone) break;
+            Sleep(50);
+        }
+        if (gone) {
+            serverLog("force_skipped reason=graceful_exit_ok");
+        } else {
+            serverLog("graceful_timeout elapsedMs=" +
+                      std::to_string(static_cast<int>(kGracefulMs)));
+            // 仅对已确认主进程强制结束（子进程随主进程退出，不作为独立处置对象）
+            for (LiveEdge* le : mains) {
+                if (!procAliveSameIdentity(le->h, le->create)) continue;
+                FILETIME c{}, e{}, k{}, u{};
+                if (!GetProcessTimes(le->h, &c, &e, &k, &u) ||
+                    CompareFileTime(&c, &le->create) != 0) continue;   // 二次身份核验
+                TerminateProcess(le->h, 1);
+                serverLog("force_terminate pid=" + std::to_string(le->pid));
+            }
+        }
+        for (auto& le : live) if (le.h) CloseHandle(le.h);
+    }
+
+    // 收敛复枚举：残留 / UDD 占用最多 3 次（含首次）
+    bool converged = false;
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+        if (nowMs() > kBudgetMs) break;
+        std::vector<LiveEdge> left = findResidualEdge(udd);
+        bool busy = edgeProfileInUse();
+        for (auto& le : left) if (le.h) CloseHandle(le.h);
+        if (left.empty() && !busy) { converged = true; break; }
+        Sleep(300 * static_cast<DWORD>(attempt));
+    }
+    elapsedMsOut = nowMs();
+    if (!converged) { why = "residual-not-converged"; return false; }
+    if (elapsedMsOut > kBudgetMs) { why = "budget-exceeded"; return false; }
+    return true;
+}
+
+// ---- 原子所有权 ----
+// 返回：0=owner，1=已交接给 owner，2=交接失败，3=互斥量不可用
+static bool g_wasAbandoned = false;
+
+static int claimOwnership() {
+    g_ownerMutex = CreateMutexW(nullptr, FALSE, L"Local\\ClipRead_SingleInstance_Mutex");
+    if (!g_ownerMutex) {
+        serverLog("OWNERSHIP error=CreateMutex-failed gle=" +
+                  std::to_string(GetLastError()));
+        return 3;
+    }
+    DWORD w = WaitForSingleObject(g_ownerMutex, 0);
+    if (w == WAIT_OBJECT_0) {
+        g_wasAbandoned = false;
+        serverLog("ownership_acquired mode=fresh reason=unknown_or_no_prior_owner");
+        return 0;
+    }
+    if (w == WAIT_ABANDONED) {
+        g_wasAbandoned = true;
+        serverLog("ownership_acquired mode=abandoned reason=prior_owner_died");
+        return 0;
+    }
+    // 非 owner：单次交接请求，2000ms 上限，不重试
+    g_pipeName = pipeNameForSession();
+    ULONGLONG t0 = GetTickCount64();
+    HANDLE p = INVALID_HANDLE_VALUE;
+    while (GetTickCount64() - t0 < 2000) {
+        p = CreateFileW(g_pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                        OPEN_EXISTING, 0, nullptr);
+        if (p != INVALID_HANDLE_VALUE) break;
+        if (GetLastError() == ERROR_PIPE_BUSY)
+            WaitNamedPipeW(g_pipeName.c_str(), 50);
+        else
+            Sleep(25);
+    }
+    if (p == INVALID_HANDLE_VALUE) {
+        serverLog("handoff_timeout reason=pipe-connect-failed elapsedMs=" +
+                  std::to_string(GetTickCount64() - t0));
+        return 2;
+    }
+    DWORD wr = 0;
+    WriteFile(p, "ACTIVATE", 8, &wr, nullptr);
+    const ULONGLONG tWrite = GetTickCount64();   // 计时起点＝请求写入完成（SI-3）
+    // 等待 ACK（按剩余预算轮询，避免阻塞式 ReadFile 破坏上限）
+    bool acked = false;
+    while (GetTickCount64() - tWrite < 2000) {
+        DWORD avail = 0;
+        if (PeekNamedPipe(p, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+            char b[16] = "";
+            DWORD rd = 0;
+            if (ReadFile(p, b, sizeof(b), &rd, nullptr) && rd > 0) { acked = true; break; }
+        }
+        Sleep(10);
+    }
+    CloseHandle(p);
+    if (!acked) {
+        serverLog("handoff_timeout reason=ack-timeout elapsedMs=" +
+                  std::to_string(GetTickCount64() - tWrite));
+        return 2;
+    }
+    serverLog("handoff_received elapsedMs=" + std::to_string(GetTickCount64() - tWrite));
+    return 1;
+}
+
+// ---- owner 侧激活处理 ----
+static void handleActivationRequest() {
+    unsigned long pid = g_app.edgePid;
+    if (pid == 0) {
+        serverLog("ACTIVATE status=starting pid=0 focusRequested=false "
+                  "foregroundAcquired=false");
+        return;
+    }
+    unsigned long long hwnd = windowFindForProcess(pid);
+    if (!hwnd) {
+        serverLog("ACTIVATE status=no-window pid=" + std::to_string(pid));
+        return;
+    }
+    bool requested = false, acquired = false;
+    std::string detail;
+    windowActivate(hwnd, requested, acquired, detail);
+    serverLog("ACTIVATE pid=" + std::to_string(pid) +
+              " focusRequested=" + (requested ? "true" : "false") +
+              " foregroundAcquired=" + (acquired ? "true" : "false") +
+              " detail=" + detail);
+    mj::Value d = mj::Value::makeObject();
+    d.set("reason", mj::Value::makeString("second-launch"));
+    d.set("focusRequested", mj::Value::makeBool(requested));
+    d.set("foregroundAcquired", mj::Value::makeBool(acquired));
+    serverBroadcast("app.activated", nextEventSeq(), d);
+    if (!acquired) windowFlash(hwnd);   // best-effort：前台被拒时的可见途径
+}
+
+static DWORD WINAPI activationThread(LPVOID) {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = FALSE;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;OW)",
+                                                             SDDL_REVISION_1, &sd, nullptr))
+        sa.lpSecurityDescriptor = sd;
+
+    while (InterlockedCompareExchange(&g_actStop, 0, 0) == 0) {
+        HANDLE p = CreateNamedPipeW(
+            g_pipeName.c_str(), PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1, 512, 512, 0,
+            sa.lpSecurityDescriptor ? &sa : nullptr);
+        if (p == INVALID_HANDLE_VALUE) { Sleep(200); continue; }
+        BOOL ok = ConnectNamedPipe(p, nullptr)
+                      ? TRUE
+                      : (GetLastError() == ERROR_PIPE_CONNECTED);
+        if (!ok) { CloseHandle(p); Sleep(100); continue; }
+        char buf[32] = "";
+        DWORD rd = 0;
+        if (ReadFile(p, buf, sizeof(buf) - 1, &rd, nullptr)) {
+            handleActivationRequest();
+            DWORD wr = 0;
+            WriteFile(p, "ACK", 3, &wr, nullptr);
+        }
+        FlushFileBuffers(p);
+        DisconnectNamedPipe(p);
+        CloseHandle(p);
+    }
+    if (sd) LocalFree(sd);
+    return 0;
+}
+
+static void startActivationServer() {
+    g_pipeName = pipeNameForSession();
+    HANDLE th = CreateThread(nullptr, 0, activationThread, nullptr, 0, nullptr);
+    if (th) CloseHandle(th);
+    else serverLog("ACTIVATE error=pipe-thread-create-failed");
+}
+
+
 // bug#1：带核验的启动 + 最多 3 次重试。
 // 旧实现凭 CreateProcess 成功即认为已启动；profile 被占用时新 root 会 handoff 给
 // 既有实例并在 ~1s 内退出，主循环随即结束 → 控制台闪退。现两阶段核验：
 //   阶段 1（0–3s）  ：根进程持续存活 —— handoff / 秒退在此暴露
 //   阶段 2（3–10s） ：引导页 GET / 真正到达 —— "SERVER listening 但零 GET"变体在此暴露
-// profile 忙检测与备选目录在 edgeLaunch 内完成；每次失败写 host.log（LAUNCH_FAIL+原因）。
+// 专用 UDD 唯一且固定（无备选目录）；占用即 fail-closed。每次失败写 host.log（LAUNCH_FAIL+原因）。
 static bool launchVerified(const std::string& url, std::string& why) {
     const int kAttempts = 3;
     for (int i = 1; i <= kAttempts; ++i) {
@@ -523,10 +863,46 @@ int main(int argc, char** argv) {
         std::printf("config: existing file invalid, using defaults\n");
     }
 
+    // ---- 产品模式：单实例原子所有权 → SI-6 恢复 → 激活管道 → 本地服务 ----
+    // 顺序不可交换：所有权必须先于 serverStart / edgeLaunch（SI-1）。
+    if (mode.empty()) {
+        int claim = claimOwnership();
+        if (claim == 1) { WSACleanup(); return 0; }          // 已交接给 owner
+        if (claim != 0) {                                     // 2=交接失败；3=互斥不可用
+            serverLog("EXIT reason=handoff-failed code=" + std::to_string(claim));
+            std::printf("ClipRead is already running but did not respond.\n"
+                        "Log: %s\\host.log\n", g_outDir.c_str());
+            if (claim == 2) waitConsoleBeforeExit();
+            WSACleanup();
+            return claim == 2 ? 3 : 4;
+        }
+        if (g_wasAbandoned) {
+            const ULONGLONG t0 = GetTickCount64();
+            double elapsed = 0.0;
+            std::string why;
+            if (!residualRecovery(elapsed, why)) {
+                serverLog("recovery_check_failed reason=" + why + " elapsedMs=" +
+                          std::to_string(static_cast<long long>(elapsed)));
+                std::printf("ClipRead could not recover the previous session: %s\n"
+                            "Log: %s\\host.log\n", why.c_str(), g_outDir.c_str());
+                waitConsoleBeforeExit();
+                WSACleanup();
+                return 2;
+            }
+            serverLog("recovery_check_passed elapsedMs=" +
+                      std::to_string(static_cast<long long>(elapsed)) +
+                      " wallMs=" + std::to_string(GetTickCount64() - t0));
+        }
+        startActivationServer();   // owner 在初始化阶段即可响应二次启动
+        cleanupLogLegacyProfiles();   // EdgeProfile2/3：只提示，不迁移、不删除
+    }
+
     // 启动本地服务（随机 loopback 端口；token 服务端生成）
     std::string err;
     if (!serverStart(webRoot, err)) {
+        serverLog("LAUNCH_FATAL reason=server-start-failed detail=" + err);
         std::printf("server start failed: %s\n", err.c_str());
+        if (mode.empty()) waitConsoleBeforeExit();
         WSACleanup();
         return 1;
     }

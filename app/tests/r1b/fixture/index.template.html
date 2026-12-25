@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ClipRead R1B __R1B_RUNID__</title>
+<!-- R1-B fixture: no product app.js, no test.event/test.done, no config writes for P1. -->
+<script nonce="__CLIPREAD_NONCE__">
+(function () {
+  "use strict";
+  var runId = "__R1B_RUNID__";
+  var mode = "__R1B_MODE__";
+  // Reserved for future T0-T5 expected-config payloads; P1 does not use it.`r`n  var expected = __R1B_EXPECTED__;
+  var tokenMatch = /token=([0-9a-f]{64})/.exec(location.hash || "");
+  var token = tokenMatch ? tokenMatch[1] : "";
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+
+  function signal(name) {
+    try { fetch("/r1b/" + encodeURIComponent(runId) + "/" + encodeURIComponent(name)).catch(function () {}); } catch (e) {}
+  }
+
+  if (mode !== "P1") {
+    signal("mode-unsupported");
+    return;
+  }
+
+  var ws;
+  try {
+    ws = new WebSocket("ws://" + location.host + "/ws?token=" + token);
+  } catch (e) {
+    signal("connect-fail");
+    return;
+  }
+
+  var settled = false;
+  var timer = setTimeout(function () {
+    if (!settled) { settled = true; signal("connect-timeout"); }
+  }, 10000);
+
+  ws.onopen = function () {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    signal("ready");
+  };
+  ws.onerror = function () {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    signal("connect-fail");
+  };
+  ws.onclose = function () {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    signal("connect-close");
+  };
+})();
+</script>
+</head>
+<body>ClipRead R1B fixture</body>
+</html>

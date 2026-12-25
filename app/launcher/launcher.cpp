@@ -141,6 +141,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             blob += readLogFrom(logPath, off);
             DWORD code = 0;
             GetExitCodeProcess(pi.hProcess, &code);
+            // 二次启动：宿主已把激活请求交给既有实例并退出（exit 0）→ 视为成功，
+            // 不得弹「启动失败」框（D-1/Q-4：用户看到的是原窗口 + 页面内轻提示）
+            if (blob.find("handoff_received") != std::string::npos) {
+                result = kSuccess;
+                break;
+            }
             std::string line = lineWith(blob, "LAUNCH_FATAL");
             failDetail = !line.empty()
                              ? line

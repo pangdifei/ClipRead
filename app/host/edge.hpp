@@ -24,8 +24,14 @@ bool  edgeLaunch(const std::string& url, std::wstring& err);
 // 最近一次启动参数（URL 的 #fragment 已剥离，绝不含会话令牌）
 std::string edgeLaunchArgsSanitized();
 
-// 最近一次 launch 实际使用的 profile 目录（含忙检测后的备选；未 launch 时为空）
+// 最近一次 launch 实际使用的 profile 目录（UTF-8；未 launch 时为空）
 std::string edgeProfileDir();
+
+// 专用 UDD 绝对路径（未 launch 时也按固定规则计算：%LOCALAPPDATA%\ClipRead\EdgeProfile）
+std::string edgeProfilePath();
+
+// 专用 UDD 当前是否被 Edge 占用（独占 lockfile 探测；用于启动前 fail-closed 与清理保护）
+bool edgeProfileInUse();
 
 // 根进程存活（经句柄核验）
 bool  edgeRootAlive();

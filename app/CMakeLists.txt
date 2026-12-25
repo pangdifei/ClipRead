@@ -19,6 +19,7 @@ add_executable(clipread_host
     host/clipboard.cpp
     host/edge.cpp
     host/window.cpp
+    host/cleanup.cpp
 )
 
 target_include_directories(clipread_host PRIVATE host)

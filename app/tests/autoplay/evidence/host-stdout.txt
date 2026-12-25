@@ -1,51 +1,85 @@
-﻿[21:26:45.667] SERVER listening on http://127.0.0.1:6671
-EDGE_LAUNCH pid=6556 args="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --app="http://127.0.0.1:6671/#<fragment-stripped>" --user-data-dir="C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile" --no-first-run --no-default-browser-check --disable-background-mode --window-size=1000,760 --window-position=100,100
+﻿[17:32:44.260] SERVER listening on http://127.0.0.1:1178
+EDGE_LAUNCH pid=21612 args="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --app="http://127.0.0.1:1178/#<fragment-stripped>" --user-data-dir="C:\Users\pdf\AppData\Local\ClipRead\EdgeProfile" --profile-directory=Default --disable-extensions --no-first-run --no-default-browser-check --window-size=1000,760 --window-position=100,100
 Clipboard input window is open; the test auto-starts (button also clickable):
   C1 A/B/C storm / C2 transient lock / C3 persistent read failure
   C4 empty / C5 external clear / C6 non-text / C7 recovery
   C8 refresh: sync must not restore reading text
 Events -> C:\Users\pdf\AppData\Local\Temp\clipread-autoplay\gesture-events.jsonl
 Press Ctrl+C when all scenarios are done.
-[21:26:46.610] HTTP GET /
-[21:26:46.921] HTTP GET /js/rpc.js
-[21:26:47.049] HTTP GET /ws
-[21:26:47.052] WS_CONNECTED
-[21:26:47.576] HTTP GET /favicon.ico
-[21:26:47.854] CLIP_READ path=auto n=1
-[21:26:47.875] CLIP_READ path=auto n=2
-[21:26:47.877] CLIP_READ path=auto n=3
-[21:26:50.123] CLIP_READ path=auto n=4
-[21:26:51.220] CLIP_READ path=auto n=5
-[21:26:51.339] CLIP_READ path=auto n=6
-[21:26:51.341] CLIP_READ path=auto n=7
-[21:26:51.342] CLIP_READ path=auto n=8
-[21:26:56.891] CLIP_READ path=auto n=9
-[21:26:56.894] CLIP_READ path=auto n=10
-[21:26:56.896] CLIP_READ path=auto n=11
-[21:27:48.539] CLIP_READ path=auto n=12
-[21:27:48.541] CLIP_READ path=auto n=13
-[21:27:48.543] CLIP_READ path=auto n=14
-[21:27:54.800] HTTP GET /
-[21:27:54.814] WS_CLOSED by peer
-[21:27:54.856] HTTP GET /js/rpc.js
-[21:27:54.868] HTTP GET /ws
-[21:27:54.869] WS_CONNECTED
-[21:27:55.395] CLIP_READ path=auto n=15
-[21:27:56.505] CLIP_READ path=auto n=16
-[21:27:56.619] CLIP_READ path=auto n=17
-[21:27:56.619] CLIP_READ path=auto n=18
-[21:27:57.858] CLIP_READ path=auto n=19
-[21:27:57.860] CLIP_READ path=auto n=20
-[21:27:57.862] CLIP_READ path=auto n=21
-[21:28:04.334] CLIP_READ path=auto n=22
-[21:28:04.365] CLIP_READ path=auto n=23
-[21:28:04.366] CLIP_READ path=auto n=24
-[21:28:10.769] CLIP_READ path=auto n=25
-[21:28:11.860] CLIP_READ path=auto n=26
-[21:28:11.969] CLIP_READ path=auto n=27
-[21:28:11.972] CLIP_READ path=auto n=28
-[21:28:11.973] CLIP_READ path=auto n=29
-[21:28:17.430] WS_CLOSED (eof/protocol)
+[17:32:45.580] HTTP GET /
+[17:32:45.750] HTTP GET /js/rpc.js
+[17:32:45.816] HTTP GET /ws
+[17:32:45.818] WS_CONNECTED
+[17:32:45.875] HTTP GET /favicon.ico
+[17:32:46.304] CLIP_MSG message_time=432457578 process_tick=432457578 clipboard_seq_at_process=1876 autoImport=1
+[17:32:46.305] CLIP_READ path=auto n=1
+[17:32:46.333] CLIP_RESULT result=read autoImport=1 event_seq=1
+[17:32:46.335] CLIP_MSG message_time=432457578 process_tick=432457609 clipboard_seq_at_process=1885 autoImport=1
+[17:32:46.336] CLIP_READ path=auto n=2
+[17:32:46.337] CLIP_RESULT result=duplicate autoImport=1
+[17:32:46.339] CLIP_MSG message_time=432457578 process_tick=432457609 clipboard_seq_at_process=1885 autoImport=1
+[17:32:46.340] CLIP_READ path=auto n=3
+[17:32:46.341] CLIP_RESULT result=duplicate autoImport=1
+[17:32:48.685] CLIP_MSG message_time=432459968 process_tick=432459968 clipboard_seq_at_process=1888 autoImport=1
+[17:32:48.686] CLIP_READ path=auto n=4
+[17:32:48.687] CLIP_RESULT result=read autoImport=1 event_seq=2
+[17:32:48.688] CLIP_MSG message_time=432459968 process_tick=432459968 clipboard_seq_at_process=1897 autoImport=1
+[17:32:48.689] CLIP_READ path=auto n=5
+[17:32:48.692] CLIP_RESULT result=duplicate autoImport=1
+[17:32:48.693] CLIP_MSG message_time=432459968 process_tick=432459968 clipboard_seq_at_process=1897 autoImport=1
+[17:32:48.694] CLIP_READ path=auto n=6
+[17:32:48.696] CLIP_RESULT result=duplicate autoImport=1
+[17:32:54.357] CLIP_MSG message_time=432465640 process_tick=432465640 clipboard_seq_at_process=1900 autoImport=1
+[17:32:54.359] CLIP_READ path=auto n=7
+[17:32:54.390] CLIP_RESULT result=read autoImport=1 event_seq=3
+[17:32:54.393] CLIP_MSG message_time=432465640 process_tick=432465671 clipboard_seq_at_process=1909 autoImport=1
+[17:32:54.395] CLIP_READ path=auto n=8
+[17:32:54.397] CLIP_RESULT result=duplicate autoImport=1
+[17:32:54.400] CLIP_MSG message_time=432465640 process_tick=432465671 clipboard_seq_at_process=1909 autoImport=1
+[17:32:54.401] CLIP_READ path=auto n=9
+[17:32:54.403] CLIP_RESULT result=duplicate autoImport=1
+[17:33:47.072] CLIP_MSG message_time=432518343 process_tick=432518343 clipboard_seq_at_process=1912 autoImport=1
+[17:33:47.073] CLIP_READ path=auto n=10
+[17:33:47.075] CLIP_RESULT result=read autoImport=1 event_seq=4
+[17:33:47.077] CLIP_MSG message_time=432518343 process_tick=432518359 clipboard_seq_at_process=1921 autoImport=1
+[17:33:47.079] CLIP_READ path=auto n=11
+[17:33:47.080] CLIP_RESULT result=duplicate autoImport=1
+[17:33:47.082] CLIP_MSG message_time=432518343 process_tick=432518359 clipboard_seq_at_process=1921 autoImport=1
+[17:33:47.083] CLIP_READ path=auto n=12
+[17:33:47.085] CLIP_RESULT result=duplicate autoImport=1
+[17:33:53.353] HTTP GET /
+[17:33:53.367] WS_CLOSED by peer
+[17:33:53.376] HTTP GET /js/rpc.js
+[17:33:53.403] HTTP GET /ws
+[17:33:53.404] WS_CONNECTED
+[17:33:53.998] CLIP_MSG message_time=432525281 process_tick=432525281 clipboard_seq_at_process=1924 autoImport=1
+[17:33:53.999] CLIP_READ path=auto n=13
+[17:33:54.026] CLIP_RESULT result=read autoImport=1 event_seq=5
+[17:33:54.028] CLIP_MSG message_time=432525281 process_tick=432525312 clipboard_seq_at_process=1933 autoImport=1
+[17:33:54.029] CLIP_READ path=auto n=14
+[17:33:54.031] CLIP_RESULT result=duplicate autoImport=1
+[17:33:54.033] CLIP_MSG message_time=432525281 process_tick=432525312 clipboard_seq_at_process=1933 autoImport=1
+[17:33:54.035] CLIP_READ path=auto n=15
+[17:33:54.035] CLIP_RESULT result=duplicate autoImport=1
+[17:34:07.720] CLIP_MSG message_time=432539000 process_tick=432539000 clipboard_seq_at_process=1936 autoImport=1
+[17:34:07.721] CLIP_READ path=auto n=16
+[17:34:07.723] CLIP_RESULT result=read autoImport=1 event_seq=6
+[17:34:07.725] CLIP_MSG message_time=432539000 process_tick=432539000 clipboard_seq_at_process=1945 autoImport=1
+[17:34:07.726] CLIP_READ path=auto n=17
+[17:34:07.728] CLIP_RESULT result=duplicate autoImport=1
+[17:34:07.729] CLIP_MSG message_time=432539000 process_tick=432539000 clipboard_seq_at_process=1945 autoImport=1
+[17:34:07.730] CLIP_READ path=auto n=18
+[17:34:07.732] CLIP_RESULT result=duplicate autoImport=1
+[17:34:14.235] CLIP_MSG message_time=432545515 process_tick=432545515 clipboard_seq_at_process=1948 autoImport=1
+[17:34:14.235] CLIP_READ path=auto n=19
+[17:34:14.236] CLIP_RESULT result=read autoImport=1 event_seq=7
+[17:34:14.239] CLIP_MSG message_time=432545515 process_tick=432545515 clipboard_seq_at_process=1957 autoImport=1
+[17:34:14.240] CLIP_READ path=auto n=20
+[17:34:14.242] CLIP_RESULT result=duplicate autoImport=1
+[17:34:14.243] CLIP_MSG message_time=432545515 process_tick=432545515 clipboard_seq_at_process=1957 autoImport=1
+[17:34:14.244] CLIP_READ path=auto n=21
+[17:34:14.245] CLIP_RESULT result=duplicate autoImport=1
+[17:34:20.177] WS_CLOSED (eof/protocol)
 INTEGRATION DONE: 15 events collected
-cleanup: {"killed":["pid 14156: already exited","pid 1396: already exited","pid 13728: already exited","pid 7544: already exited","pid 11608: already exited","pid 1464: already exited","pid 4428: already exited","pid 26184: already exited","pid 2912: already exited","pid 2172: already exited","pid 27408: already exited","pid 19016: already exited","pid 6556 (root)"],"skipped":[],"rootDead":true,"residual":0}
+cleanup: {"killed":["pid 20548: already exited","pid 17876: already exited","pid 17132: already exited","pid 3592: already exited","pid 11692: already exited","pid 9200: already exited","pid 10652: already exited","pid 21612 (root)"],"skipped":[],"rootDead":true,"residual":0}
 

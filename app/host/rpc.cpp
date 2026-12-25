@@ -4,6 +4,7 @@
 #include "server.hpp"
 #include "utf8.hpp"
 #include "clipboard.hpp"
+#include "cleanup.hpp"
 
 #include <windows.h>
 
@@ -57,7 +58,7 @@ mj::Value configToJson(const AppConfig& cfg) {
 }
 }
 
-// 白名单：产品方法 8 个（Stage 1 五个 + Stage 2.3 lease×2 + clip.read）
+// 白名单：产品方法 10 个（Stage 1 五个 + Stage 2.3 lease×2 + clip.read + cleanup×2）
 //   - 文本只经 clipboard.changed 事件进入页面；clip.read 是触发器，响应只含状态
 //   - 无剪贴板回写、无执行类方法（Stage 1 审计框架不变）
 // 部分实现进度：部分1 = ping/app.info/sync/config.*；Stage 2.3 第1步 = lease.*；第3步 = clip.read。
@@ -71,6 +72,8 @@ static const char* kWhitelist[] = {
     "lease.acquire",     // Stage 2.3 §6.2：TTS Owner Lease 申请
     "lease.release",     // Stage 2.3 §6.2：{epoch, reason:"voluntary"|"preempt_ack"}
     "clip.read",         // Stage 2.3 §4.2：显式导入触发器 {requestId}；文本走定向事件
+    "cleanup.inspect",   // CLEAN-1：只读检查（路径/体积/占用/门禁状态）
+    "cleanup.execute",   // CLEAN-1：受门禁保护；未通过 TC-UNI-12 前恒 gate-blocked
 };
 
 std::string rpcWhitelistText() {
@@ -533,6 +536,17 @@ mj::Value rpcDispatch(const mj::Value& req, bool& wantClose, long long connId) {
         r.set("length", mj::Value::makeNumber(static_cast<double>(fullLen)));
         r.set("truncated", mj::Value::makeBool(truncated));
         resp.set("result", r);
+        return resp;
+    }
+
+    // CLEAN-1：专用数据清理（inspect 只读；execute 受门禁保护）
+    if (method == "cleanup.inspect" || method == "cleanup.execute") {
+        std::string raw = (method == "cleanup.inspect") ? cleanupInspectJson()
+                                                       : cleanupExecuteJson();
+        mj::Value v;
+        std::string e;
+        if (!mj::parse(raw, v, e)) return rpcError(idv, -32603, "cleanup result invalid");
+        resp.set("result", v);
         return resp;
     }
 

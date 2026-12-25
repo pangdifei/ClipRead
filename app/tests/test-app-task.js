@@ -159,6 +159,11 @@ function makeEnv(opts) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../web/js/app.js"), "utf8"),
     sandbox, { filename: "app.js" });
 
+  // FR-007 语音就绪门：单元桩无本地语音（localService）且不轮询时钟，
+  // 直接经产品测试探针置为 VOICE_READY；语音清单是否为空仍由各用例
+  // 通过 state.voices / speech.voiceList 独立控制（E8/H8 等边界不受影响）。
+  if (sandbox.__CLIPREAD_VOICE__) sandbox.__CLIPREAD_VOICE__.forceReady();
+
   const env = {
     sandbox: sandbox, rpcCalls: rpcCalls, speech: speech,
     state: sandbox.__CLIPREAD_STATE__,

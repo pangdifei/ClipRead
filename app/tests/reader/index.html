@@ -205,11 +205,13 @@
       // config.set 为合并式写入，只动 maxInputChars，不碰 voice/rate 等。
       // autoImport 同样归位 true（Stage 2 autoImport）：中断残留 false 会让
       // S1 及后续全部自动交付静默失败。
-      try { await ClipRPC.call("config.set", { maxInputChars: 20000, autoImport: true, stripMarkdown: false, stripUrls: false, autoAppend: false, clearAfterRead: false }); } catch (e) {}
+      try { await ClipRPC.call("config.set", { maxInputChars: 20000, autoImport: true, stripMarkdown: false, stripUrls: false, timelyVoice: false, autoLock: false, autoAppend: false, clearAfterRead: false }); } catch (e) {}
       st().maxInputChars = 20000;
       st().autoImport = true;
       st().stripMarkdown = false;
       st().stripUrls = false;
+      st().timelyVoice = false;
+      st().autoLock = false;
       st().autoAppend = false;
       st().clearAfterRead = false;
 

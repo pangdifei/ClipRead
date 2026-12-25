@@ -12,6 +12,7 @@
 #include <set>
 #include <utility>
 #include <cstdio>
+#include <cwctype>
 
 #pragma comment(lib, "version.lib")
 
@@ -74,8 +75,106 @@ bool profileDirBusy(const std::wstring& dir) {
     return false;
 }
 
-std::wstring envW(const wchar_t* name) {
-    wchar_t buf[MAX_PATH] = L"";
+std::wstring lowerW(std::wstring s) {
+    for (auto& c : s) c = static_cast<wchar_t>(towlower(c));
+    return s;
+}
+
+// 引号感知的词法拆分（F8 校验用；参数值内可含空格，如窗口尺寸无空格、路径有空格）
+std::vector<std::wstring> splitCmd(const std::wstring& cmd) {
+    std::vector<std::wstring> out;
+    std::wstring cur;
+    bool inQuote = false;
+    for (wchar_t c : cmd) {
+        if (c == L'"') { inQuote = !inQuote; continue; }
+        if (!inQuote && iswspace(c)) {
+            if (!cur.empty()) { out.push_back(cur); cur.clear(); }
+            continue;
+        }
+        cur.push_back(c);
+    }
+    if (!cur.empty()) out.push_back(cur);
+    return out;
+}
+
+struct CmdValidation {
+    bool ok = false;
+    std::wstring violation;
+};
+
+// F8：进程创建前的最终命令行契约校验（A 类必需 / B-C 白名单 / E 类黑名单）
+CmdValidation validateLaunchCmd(const std::wstring& cmd, const std::wstring& udd) {
+    CmdValidation v;
+    std::vector<std::wstring> toks = splitCmd(cmd);
+    if (toks.empty()) { v.violation = L"empty command line"; return v; }
+    // toks[0] = Edge 可执行文件（不参与参数校验）
+
+    bool haveUdd = false, haveProfile = false, haveDisableExt = false;
+    for (size_t i = 1; i < toks.size(); ++i) {
+        const std::wstring& t = toks[i];
+        std::wstring lt = lowerW(t);
+        if (lt.rfind(L"--user-data-dir=", 0) == 0) {
+            std::wstring val = t.substr(wcslen(L"--user-data-dir="));
+            // 规范化比较：去尾部分隔符后要求与专用 UDD 完全相等
+            while (!val.empty() && (val.back() == L'\\' || val.back() == L'/')) val.pop_back();
+            std::wstring want = udd;
+            while (!want.empty() && (want.back() == L'\\' || want.back() == L'/')) want.pop_back();
+            if (_wcsicmp(val.c_str(), want.c_str()) != 0) {
+                v.violation = L"--user-data-dir is not the dedicated UDD";
+                return v;
+            }
+            haveUdd = true;
+            continue;
+        }
+        if (lt == L"--profile-directory=default") { haveProfile = true; continue; }
+        if (lt == L"--disable-extensions") { haveDisableExt = true; continue; }
+        if (lt.rfind(L"--app=", 0) == 0) continue;                 // B 类
+        if (lt == L"--no-first-run") continue;                     // B 类
+        if (lt == L"--no-default-browser-check") continue;          // B 类
+        if (lt.rfind(L"--window-size=", 0) == 0) continue;          // C 类白名单
+        if (lt.rfind(L"--window-position=", 0) == 0) continue;      // C 类白名单
+
+        // E 类黑名单（前缀/子串）
+        if (lt.rfind(L"--remote-debugging", 0) == 0 ||
+            lt == L"--disable-web-security" ||
+            lt == L"--autoplay-policy" ||
+            lt.rfind(L"--autoplay-policy=", 0) == 0) {
+            v.violation = L"forbidden launch flag: " + t;
+            return v;
+        }
+        if (lt.rfind(L"--disable-features=", 0) == 0) {
+            std::wstring val = lt.substr(wcslen(L"--disable-features="));
+            if (val.find(L"speech") != std::wstring::npos ||
+                val.find(L"audio") != std::wstring::npos ||
+                val.find(L"websocket") != std::wstring::npos ||
+                val.find(L"web-speech") != std::wstring::npos) {
+                v.violation = L"forbidden feature disable: " + t;
+                return v;
+            }
+            v.violation = L"unexpected --disable-features not in whitelist";
+            return v;
+        }
+        v.violation = L"flag not in A/B/C whitelist: " + t;
+        return v;
+    }
+    if (!haveUdd) { v.violation = L"missing --user-data-dir"; return v; }
+    if (!haveProfile) { v.violation = L"missing --profile-directory=Default"; return v; }
+    if (!haveDisableExt) { v.violation = L"missing --disable-extensions"; return v; }
+    v.ok = true;
+    return v;
+}
+
+// 记录用参数：剥离 URL fragment（会话令牌绝不进入日志/报告）
+std::string sanitizeArgs(const std::wstring& cmd) {
+    std::string u8 = utf8FromW(cmd);
+    size_t h = u8.find('#');
+    if (h == std::string::npos) return u8;
+    size_t q = u8.find('"', h);
+    return u8.substr(0, h) + "#<fragment-stripped>" +
+           (q == std::string::npos ? "" : u8.substr(q));
+}
+
+std::wstring envW(const wchar_t* name) {    wchar_t buf[MAX_PATH] = L"";
     DWORD n = GetEnvironmentVariableW(name, buf, MAX_PATH);
     return (n > 0 && n < MAX_PATH) ? std::wstring(buf) : L"";
 }
@@ -316,21 +415,15 @@ bool edgeLaunch(const std::string& url, std::wstring& err) {
     std::wstring clipDir = local + L"\\ClipRead";
     CreateDirectoryW(clipDir.c_str(), nullptr);
 
-    // bug#1：profile 忙检测 + 备选目录。已有 Edge 持有同一 profile 时，新进程会把
-    // 导航 handoff 给既有实例、新 root 在 ~1s 内退出 → 旧实现误判"启动成功"，主循环
-    // 随即结束（首启闪退）。备选 profile 的语音能力已实测与主 profile 完全一致
-    // （stage22r probe4：全新 profile 324 语音含 321 在线，朗读 onstart→onend 成功）。
-    static const wchar_t* kProfileNames[] = { L"EdgeProfile", L"EdgeProfile2",
-                                              L"EdgeProfile3" };
-    std::wstring chosen;
-    for (const wchar_t* name : kProfileNames) {
-        std::wstring cand = clipDir + L"\\" + name;
-        if (!profileDirBusy(cand)) { chosen = cand; break; }
-        serverLog(std::string("PROFILE_BUSY ") + utf8FromW(cand));
-    }
-    if (chosen.empty()) {
-        err = L"all ClipRead profile dirs are in use (EdgeProfile/EdgeProfile2/"
-              L"EdgeProfile3); close the other ClipRead window and retry";
+    // 专用 UDD 唯一且固定（UDD-1/UDD-3）：不再回退 EdgeProfile2/3。
+    // 占用即 fail-closed（FR-016.2 / UDD-4）；异常终止由 main 的 SI-6 恢复流程处理，
+    // 绝不通过换目录来「绕开」占用。
+    std::wstring chosen = clipDir + L"\\EdgeProfile";
+    CreateDirectoryW(chosen.c_str(), nullptr);
+    if (profileDirBusy(chosen)) {
+        serverLog("PROFILE_BUSY " + utf8FromW(chosen));
+        err = L"dedicated profile is in use: " + chosen +
+              L" -- close the other ClipRead window (or residual Edge) and retry";
         return false;
     }
     g_profileDir = chosen;
@@ -339,39 +432,86 @@ bool edgeLaunch(const std::string& url, std::wstring& err) {
     std::wstring cmd = L"\"" + g_edgePath + L"\"";
     cmd += L" --app=\"" + wurl + L"\"";
     cmd += L" --user-data-dir=\"" + g_profileDir + L"\"";
-    cmd += L" --no-first-run --no-default-browser-check --disable-background-mode";
+    cmd += L" --profile-directory=Default";                       // A 类必需
+    cmd += L" --disable-extensions";                              // A 类必需
+    cmd += L" --no-first-run --no-default-browser-check";
     cmd += L" --window-size=" + std::to_wstring(cfg.winWidth) + L"," +
            std::to_wstring(cfg.winHeight);
     cmd += L" --window-position=" + std::to_wstring(cfg.winLeft) + L"," +
            std::to_wstring(cfg.winTop);
 
-    // 自证断言：产品启动参数绝不含特权/调试项（Stage 1 P0-4；正式产品不继承 autoplay）
-    if (cmd.find(L"--autoplay-policy") != std::wstring::npos ||
-        cmd.find(L"--remote-debugging") != std::wstring::npos ||
-        cmd.find(L"--disable-web-security") != std::wstring::npos) {
-        err = L"internal error: forbidden launch flag detected (aborting launch)";
-        return false;
+    g_argsSan = sanitizeArgs(cmd);
+
+    // F8：最终命令行契约校验（进程创建前，整行一次性判定）
+    {
+        CmdValidation cv = validateLaunchCmd(cmd, g_profileDir);
+        if (!cv.ok) {
+            serverLog("PARAM_CONTRACT violation=" + utf8FromW(cv.violation) +
+                      " args=" + g_argsSan);
+            err = L"launch parameter contract violated: " + cv.violation;
+            return false;
+        }
     }
 
-    // 记录用参数：剥离 URL fragment（会话令牌绝不进入日志/报告）
-    // 只截断 --app="...#fragment" 中的 fragment 段（到闭合引号），保留其后参数
-    std::string u8 = utf8FromW(cmd);
-    size_t h = u8.find('#');
-    if (h != std::string::npos) {
-        size_t q = u8.find('"', h);
-        u8 = u8.substr(0, h) + "#<fragment-stripped>" +
-             (q == std::string::npos ? "" : u8.substr(q));
+    // Job 先建（严格 fail-closed：绑定失败不允许降级运行）
+    if (g_jobEnabled) {
+        g_job = CreateJobObjectW(nullptr, nullptr);
+        if (!g_job) {
+            DWORD gle = GetLastError();
+            serverLog("LAUNCH_FATAL reason=job-create-failed gle=" + std::to_string(gle));
+            err = L"CreateJobObjectW failed gle=" + std::to_wstring(gle);
+            return false;
+        }
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION ji{};
+        ji.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!SetInformationJobObject(g_job, JobObjectExtendedLimitInformation,
+                                     &ji, sizeof(ji))) {
+            DWORD gle = GetLastError();
+            CloseHandle(g_job);
+            g_job = nullptr;
+            serverLog("LAUNCH_FATAL reason=job-set-info-failed gle=" + std::to_string(gle));
+            err = L"SetInformationJobObject failed gle=" + std::to_wstring(gle);
+            return false;
+        }
     }
-    g_argsSan = u8;
 
     std::vector<wchar_t> buf(cmd.begin(), cmd.end());
     buf.push_back(L'\0');
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
+    // CREATE_SUSPENDED：先挂 Job，再恢复运行（无竞态窗口）
     if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE,
-                        0, nullptr, nullptr, &si, &pi)) {
-        err = L"CreateProcessW failed gle=" + std::to_wstring(GetLastError());
+                        CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
+        DWORD gle = GetLastError();
+        serverLog("LAUNCH_FATAL reason=create-process-failed gle=" + std::to_string(gle));
+        if (g_job) { CloseHandle(g_job); g_job = nullptr; }
+        err = L"CreateProcessW failed gle=" + std::to_wstring(gle);
+        return false;
+    }
+
+    if (g_jobEnabled && g_job) {
+        if (!AssignProcessToJobObject(g_job, pi.hProcess)) {
+            DWORD gle = GetLastError();
+            TerminateProcess(pi.hProcess, 1);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            CloseHandle(g_job);
+            g_job = nullptr;
+            serverLog("LAUNCH_FATAL reason=job-bind-failed gle=" + std::to_string(gle));
+            err = L"AssignProcessToJobObject failed gle=" + std::to_wstring(gle);
+            return false;
+        }
+    }
+
+    if (ResumeThread(pi.hThread) == static_cast<DWORD>(-1)) {
+        DWORD gle = GetLastError();
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        if (g_job) { CloseHandle(g_job); g_job = nullptr; }
+        serverLog("LAUNCH_FATAL reason=resume-thread-failed gle=" + std::to_string(gle));
+        err = L"ResumeThread failed gle=" + std::to_wstring(gle);
         return false;
     }
     CloseHandle(pi.hThread);
@@ -381,6 +521,7 @@ bool edgeLaunch(const std::string& url, std::wstring& err) {
         err = L"GetProcessTimes failed gle=" + std::to_wstring(GetLastError());
         TerminateProcess(pi.hProcess, 1);
         CloseHandle(pi.hProcess);
+        if (g_job) { CloseHandle(g_job); g_job = nullptr; }
         return false;
     }
 
@@ -392,27 +533,25 @@ bool edgeLaunch(const std::string& url, std::wstring& err) {
     g_pins.insert(pi.dwProcessId);
     g_blacklist.clear();
     g_app.edgePid = pi.dwProcessId;
-
-    // Job 补充（失败仅降级为身份清理，不影响主路径）
-    if (g_jobEnabled) {
-        g_job = CreateJobObjectW(nullptr, nullptr);
-        if (g_job) {
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION ji{};
-            ji.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            bool setOk = SetInformationJobObject(g_job, JobObjectExtendedLimitInformation,
-                                                  &ji, sizeof(ji)) != 0;
-            bool asgOk = setOk && AssignProcessToJobObject(g_job, pi.hProcess) != 0;
-            if (!asgOk) {
-                CloseHandle(g_job);
-                g_job = nullptr;   // 附加失败 → 仅身份清理（仍是主手段）
-            }
-        }
-    }
     return true;
 }
 
 std::string edgeLaunchArgsSanitized() { return g_argsSan; }
 std::string edgeProfileDir()          { return utf8FromW(g_profileDir); }
+
+std::wstring edgeProfilePathW() {
+    std::wstring local = envW(L"LOCALAPPDATA");
+    if (local.empty()) local = envW(L"APPDATA");
+    if (local.empty()) return L"";
+    return local + L"\\ClipRead\\EdgeProfile";
+}
+
+std::string edgeProfilePath() { return utf8FromW(edgeProfilePathW()); }
+
+bool edgeProfileInUse() {
+    std::wstring p = edgeProfilePathW();
+    return !p.empty() && profileDirBusy(p);
+}
 bool        edgeRootAlive()           { return rootAlive(); }
 unsigned long edgeRootPid()           { return g_rootPid; }
 std::string edgeRootCreateTimeIso()   { return ftIso(g_rootCreate); }

@@ -124,6 +124,13 @@
       hintNoZhVoices: "未检测到中文（zh-*）语音，已保留当前语音",
       hintNoEnVoices: "未检测到 English（en-*）语音，已保留当前语音",
       hintVoicesPending: "语音清单尚未就绪，就绪后将自动开始朗读",
+      voiceTimeout: "本地语音在 8 秒内未就绪，朗读未开始（不会自动改用在线语音）",
+      toastActivated: "ClipRead 已在运行，已切换到现有窗口。",
+      cleanupTitle: "清理 ClipRead 专用 Edge 数据",
+      cleanupDesc: "仅清理专用目录，绝不触及日常 Edge 数据。默认保留。",
+      cleanupInspect: "查看占用与路径",
+      cleanupDelete: "删除专用数据",
+      cleanupGateBlocked: "清理执行暂未开放（外部竞争保护尚未通过 TC-UNI-12 验证）",
       // Stage 2.3 §9.3 导入通道（通道 B）文案——显示时由 import.js 内部
       // zh 规范串经 feedbackKey() 映射到这些 key（与既有 STRINGS 同表管理）
       importBtn: "导入剪贴板",
@@ -206,6 +213,13 @@
       hintNoZhVoices: "No Chinese (zh-*) voices detected — current voice kept",
       hintNoEnVoices: "No English (en-*) voices detected — current voice kept",
       hintVoicesPending: "Voice list not ready — reading starts automatically once ready",
+      voiceTimeout: "Local voices were not ready within 8s — reading not started (no online fallback)",
+      toastActivated: "ClipRead is already running — switched to the existing window.",
+      cleanupTitle: "Clean ClipRead dedicated Edge data",
+      cleanupDesc: "Only the dedicated folder is touched; daily Edge data is never modified. Keep is the default.",
+      cleanupInspect: "Inspect usage and paths",
+      cleanupDelete: "Delete dedicated data",
+      cleanupGateBlocked: "Cleanup execution is disabled until external-competition protection passes TC-UNI-12",
       importBtn: "Import clipboard",
       impPending: "Importing…",
       impOk: "Imported {n} chars",
@@ -530,6 +544,8 @@
       '  </div>' +
       '  <div id="metricsText" class="metrics">speak 0 · onstart 0 · onend 0 · onerror 0 · stale 0</div>' +
       '</div>' +
+      // 二次启动非模态提示（D-1/Q-4）：页面内 Toast，不阻塞阅读、不抢焦点
+      '<div id="toastBar" class="toast-bar" role="status" aria-live="polite"></div>' +
       // 2026-12 UI 整理：设置浮层（模态；显隐走 class，CSP 禁内联 style 属性）
       '<div id="settingsOverlay" class="settings-overlay">' +
       '  <div class="settings-dialog" role="dialog" aria-modal="true">' +
@@ -600,6 +616,16 @@
       '      <div id="settingsEta" class="settings-eta"></div>' +
       '      <p class="settings-note">' + t("limitEtaNote") + '</p>' +
       '      <p class="settings-note">' + t("maxCharsHint") + '</p>' +
+      '    </div>' +
+      '    <div class="settings-section">' +
+      '      <div class="settings-label">' + t("cleanupTitle") + '</div>' +
+      '      <p class="settings-note">' + t("cleanupDesc") + '</p>' +
+      '      <p class="settings-note" id="cleanupInfo"></p>' +
+      '      <div class="settings-actions">' +
+      '        <button type="button" id="btnCleanupInspect" class="settings-btn secondary" data-action="cleanup-inspect">' + t("cleanupInspect") + '</button>' +
+      '        <button type="button" id="btnCleanupDelete" class="settings-btn secondary" data-action="cleanup-delete" disabled>' + t("cleanupDelete") + '</button>' +
+      '      </div>' +
+      '      <p class="settings-note" id="cleanupGate"></p>' +
       '    </div>' +
       '    <div class="settings-actions">' +
       '      <button type="button" id="btnSettingsCancel" class="settings-btn secondary" data-action="settings-cancel">' + t("cancel") + '</button>' +
@@ -1029,12 +1055,12 @@
     return out;
   }
 
-  // 默认语音（§4.3）：在当前语言列表内 Online/Natural 优先 → 首个
+  // 默认语音（FR-008 / 守卫 5）：离线本地语音（localService === true）绝对优先；
+  // 不得在本地与在线并存时优先选在线语音。
   function pickPreferredVoice(list) {
     var i;
     for (i = 0; i < list.length; i++)
-      if (/online|natural/i.test(list[i].name) && !/local/i.test(list[i].name))
-        return list[i];
+      if (list[i].localService === true) return list[i];
     return list[0] || null;
   }
 
@@ -1061,8 +1087,22 @@
     updateView();
   }
 
-  function applyVoice(voice) {
-    if (!voice) return;
+  // 二次启动非模态轻提示（D-1/Q-4）：不阻塞阅读、不弹模态框、不抢编辑焦点
+  var toastTimer = null;
+  function showToast(text, ms) {
+    var el = document.getElementById("toastBar");
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      var e2 = document.getElementById("toastBar");
+      if (e2) e2.classList.remove("show");
+      toastTimer = null;
+    }, ms || 6000);
+  }
+
+  function applyVoice(voice) {    if (!voice) return;
     reader.setVoice(voice);
     state.voiceURI = voice.voiceURI || voice.name;
     var sel = document.getElementById("selVoice");
@@ -1095,8 +1135,143 @@
     setLangRadio(state.lang);
   }
 
+  // ---------------------------------------------------------------
+  // FR-007 语音就绪状态机：初始枚举 + voiceschanged + 有界轮询 + 稳定窗 + 总超时
+  // ---------------------------------------------------------------
+  var VoiceReadiness = (function () {
+    var ST = { INIT: "VOICE_INIT", ENUM: "VOICE_ENUM", PARTIAL: "VOICE_PARTIAL",
+               READY: "VOICE_READY", TIMEOUT: "VOICE_TIMEOUT", EMPTY: "VOICE_EMPTY_OFFLINE" };
+    var POLL_MS = 250, STABLE_MS = 500, TIMEOUT_MS = 8000;
+    var st = ST.INIT, startedAt = 0, timer = null, sig = "", sigAt = 0;
+    var events = [];
+    window.__clipVoiceEvents = events;
+
+    function log(name, extra) {
+      var e = { event: name, state: st, at: Date.now() - startedAt };
+      if (extra) {
+        for (var k in extra) {
+          if (Object.prototype.hasOwnProperty.call(extra, k)) e[k] = extra[k];
+        }
+      }
+      events.push(e);
+      try { if (window.console && console.log) console.log("VOICE_EVENT " + JSON.stringify(e)); } catch (x) {}
+      var el = document.getElementById("selVoice");
+      if (el) el.setAttribute("data-voice-state", st);
+    }
+
+    function localSig(lang) {
+      if (!window.speechSynthesis) return "";
+      var vs = speechSynthesis.getVoices() || [];
+      var names = [];
+      for (var i = 0; i < vs.length; i++) {
+        if (vs[i].localService !== true) continue;
+        if (langOf(vs[i]).indexOf(lang) !== 0) continue;
+        names.push(vs[i].voiceURI || vs[i].name);
+      }
+      names.sort();
+      return names.join("|");
+    }
+
+    function stopTimer() {
+      if (timer && typeof clearInterval === "function") clearInterval(timer);
+      timer = null;
+    }
+    function ensureTimer() {
+      if (timer) return;
+      if (typeof setInterval === "function") timer = setInterval(tick, POLL_MS);
+    }
+
+    function fail(target, name) {
+      if (st === target) return;              // 失败态幂等：不重复刷提示/日志
+      st = target;
+      stopTimer();
+      state.pendingStart = null;              // 超时/无本地语音：取消挂起起播，不静默切在线
+      log(name, { lang: state.lang });
+      // 可感知失败：明确提示，且绝不静默改用在线语音
+      showVoiceHint("voiceTimeout", "list");
+    }
+
+    function tick() {
+      if (st === ST.TIMEOUT || st === ST.EMPTY) return;   // 需 restart() 才重新判定
+      var lang = state.lang || "zh";
+      var s = localSig(lang);
+      if (st === ST.READY && s === sig) return;
+      if (st === ST.READY && s !== sig) {
+        st = ST.ENUM; sig = ""; sigAt = 0;
+        log("voice_reenum", { lang: lang });
+        refreshVoices();
+      }
+      if (s) {
+        if (s !== sig) { sig = s; sigAt = Date.now(); st = ST.PARTIAL; log("voice_partial", { lang: lang }); }
+        else if (Date.now() - sigAt >= STABLE_MS) {
+          st = ST.READY;
+          log("voice_ready", { lang: lang, count: s.split("|").length });
+          refreshVoices();
+          return;
+        }
+      }
+      if (st !== ST.READY && Date.now() - startedAt >= TIMEOUT_MS) {
+        var anyLocal = false;
+        if (window.speechSynthesis) {
+          var vs = speechSynthesis.getVoices() || [];
+          for (var i = 0; i < vs.length; i++) {
+            if (vs[i].localService === true) { anyLocal = true; break; }
+          }
+        }
+        if (!anyLocal && navigator.onLine === false) fail(ST.EMPTY, "voice_empty_offline");
+        else fail(ST.TIMEOUT, "voice_timeout");
+      }
+    }
+
+    function start(reason) {
+      startedAt = Date.now(); sig = ""; sigAt = 0; st = ST.ENUM;
+      stopTimer();
+      log("voice_enum", { reason: reason || "boot" });
+      ensureTimer();
+      tick();
+    }
+
+    function restart(reason) {
+      startedAt = Date.now(); sig = ""; sigAt = 0; st = ST.ENUM;
+      log("voice_enum", { reason: reason });
+      ensureTimer();
+      tick();
+    }
+
+    return {
+      start: start,
+      restart: restart,
+      onChange: function () {
+        // 就绪后仍允许 voiceschanged 触发重判（VOICE_READY → VOICE_ENUM）
+        ensureTimer();
+        tick();
+      },
+      state: function () { return st; },
+      // 测试探针：确定性置为 VOICE_READY（不参与产品逻辑；单元测试桩无本地语音）
+      forceReady: function () {
+        st = ST.READY;
+        sig = localSig(state.lang || "zh");
+        sigAt = Date.now();
+        stopTimer();
+        log("voice_force_ready", { lang: state.lang });
+      },
+      ST: ST
+    };
+  })();
+
+  // 测试/诊断探针（产品逻辑不依赖）：供 tests/test-app-task.js 模拟语音就绪
+  window.__CLIPREAD_VOICE__ = {
+    state: function () { return VoiceReadiness.state(); },
+    forceReady: function () { VoiceReadiness.forceReady(); }
+  };
+
   function refreshVoices() {
     if (!window.speechSynthesis) return;
+    var vst = VoiceReadiness.state();
+    if (vst === VoiceReadiness.ST.TIMEOUT || vst === VoiceReadiness.ST.EMPTY) {
+      showVoiceHint("voiceTimeout", "list");
+      return;
+    }
     var voices = speechSynthesis.getVoices();
     if (!voices || !voices.length) return;
     state.voices = voices;
@@ -1108,6 +1283,11 @@
 
     var list = voicesForLang(state.lang);
     sel.innerHTML = "";
+    // 未达 VOICE_READY 前禁止选音与兑现挂起起播（FR-007.1：不得首次非空即定稿）
+    if (vst !== VoiceReadiness.ST.READY) {
+      sel.disabled = true;
+      return;
+    }
     sel.disabled = list.length === 0;
     for (var i = 0; i < list.length; i++) {
       var opt = document.createElement("option");
@@ -1125,10 +1305,16 @@
     // 列表恢复非空：清除 E1 空列表提示（config 回退提示保留，见 §4.4）
     if (state.voiceHintKind === "list") showVoiceHint("");
 
-    // 当前 voiceURI 仍在过滤表内则保持；否则取该语言默认语音（V3/V6）
+    // 当前 voiceURI 仍在过滤表内且（为本地语音或当前无本地语音）则保持；否则优先本地语音
     var chosen = findVoiceByURI(state.voiceURI);
-    if (!chosen || langOf(chosen).indexOf(state.lang) !== 0)
+    var hasLocal = false;
+    for (var j = 0; j < list.length; j++) {
+      if (list[j].localService === true) { hasLocal = true; break; }
+    }
+    if (!chosen || langOf(chosen).indexOf(state.lang) !== 0 ||
+        (hasLocal && chosen.localService !== true)) {
       chosen = pickPreferredVoice(list);
+    }
     applyVoice(chosen);
 
     // R5：清单就绪且音色已按当前语言锁定后，兑现挂起的起播请求
@@ -1265,7 +1451,13 @@
     if (state.readerFault) return "reader-fault";
     if (!state.text) return "empty-text";
     if (textOverLimit()) return "over-limit";
-    if (window.speechSynthesis && !state.voices.length) return "no-voices";
+    if (window.speechSynthesis) {
+      var vst = VoiceReadiness.state();
+      if (vst === VoiceReadiness.ST.TIMEOUT || vst === VoiceReadiness.ST.EMPTY)
+        return "voice-timeout";
+      if (vst !== VoiceReadiness.ST.READY) return "no-voices";
+      if (!state.voices.length) return "no-voices";
+    }
     return "";
   }
 
@@ -1782,6 +1974,11 @@
     var isAppend = (origin === "append");
     var readText = (playText === undefined) ? state.text : playText;
     var blocked = readStartBlocked();   // C 批：共享守卫（reader-fault 优先）
+    if (blocked === "voice-timeout") {
+      if (isAppend) { failAppendStart(appendCtx, "appendResumeFail"); return; }
+      showVoiceHint("voiceTimeout", "list");
+      return;
+    }
     if (blocked === "no-voices") {
       if (isAppend) { failAppendStart(appendCtx, "appendResumeFail"); return; }
       // 第二批 A 已知边界：语音清单等待阶段仅挂 pendingStart，尚不建任务
@@ -2086,8 +2283,18 @@
   }
 
   if (window.speechSynthesis) {
-    speechSynthesis.getVoices();   // 预热
-    speechSynthesis.onvoiceschanged = refreshVoices;
+    // FR-007：先注册监听、后取初始快照（禁止绕过 VoiceReadiness 直连 refreshVoices）
+    var onVoicesChanged = function () {
+      VoiceReadiness.onChange();
+      if (VoiceReadiness.state() === VoiceReadiness.ST.READY) refreshVoices();
+    };
+    if (typeof speechSynthesis.addEventListener === "function") {
+      speechSynthesis.addEventListener("voiceschanged", onVoicesChanged);
+    } else {
+      speechSynthesis.onvoiceschanged = onVoicesChanged;
+    }
+    speechSynthesis.getVoices();   // 初始枚举（不据此定稿）
+    VoiceReadiness.start("boot");
   }
 
   // ---------------------------------------------------------------
@@ -2140,7 +2347,38 @@
       saveSettings();
     } else if (action === "settings-cancel") {
       cancelSettings();
+    } else if (action === "cleanup-inspect") {
+      cleanupInspect();
+    } else if (action === "cleanup-delete") {
+      // 清理执行在外部竞争保护通过 TC-UNI-12 前保持禁用（§6.3.1 / §5.1）
+      var gate = document.getElementById("cleanupGate");
+      if (gate) gate.textContent = t("cleanupGateBlocked");
     }
+  }
+
+  // ---- CLEAN-1：专用数据清理（仅检查；执行由 Host 门禁控制）----
+  function cleanupInspect() {
+    var info = document.getElementById("cleanupInfo");
+    var gate = document.getElementById("cleanupGate");
+    if (!window.ClipRPC) return;
+    ClipRPC.call("cleanup.inspect", {}).then(function (res) {
+      var lines = [];
+      if (res && res.paths) {
+        for (var i = 0; i < res.paths.length; i++) {
+          var p = res.paths[i];
+          lines.push(p.path + (p.exists ? " (exists)" : " (missing)") +
+                     (p.legacy ? " [legacy]" : "") + " — " + (p.bytes || 0) + " B");
+        }
+      }
+      if (info) info.textContent = lines.join(" · ");
+      if (gate) {
+        gate.textContent = (res && res.executionEnabled === true) ? "" : t("cleanupGateBlocked");
+      }
+      var del = document.getElementById("btnCleanupDelete");
+      if (del) del.disabled = !(res && res.executionEnabled === true && res.inUse !== true);
+    }).catch(function () {
+      if (gate) gate.textContent = t("rpcFail");
+    });
   }
 
   // 按当前语言重建界面并同步全部动态控件状态（切换是显式用户操作，允许重建）
@@ -2482,6 +2720,7 @@
       if (!t.checked) return;
       state.lang = (t.value === "en") ? "en" : "zh";
       showVoiceHint("");          // 用户主动操作：清除 E2/E3 回退提示
+      VoiceReadiness.restart("lang-switch");   // FR-007：先重置为 VOICE_ENUM 再刷新 UI
       refreshVoices();
       saveConfig();
       return;
@@ -2725,6 +2964,7 @@
 
     // 重连 sync：仅信息上报（状态所有权规则）——绝不覆盖页面阅读文本
     ClipRPC.on("__sync__", function () { updateView(); });
+    ClipRPC.on("app.activated", function () { showToast(t("toastActivated"), 6000); });
 
     ClipRPC.connect("ws://" + location.host + "/ws?token=" + token);
   }
